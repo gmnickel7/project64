@@ -28,26 +28,12 @@ void CSupportWindow::Show(HWND hParent, bool Delay)
     m_Delay = Delay;
     if (Delay)
     {
-        if (m_Support.Validated())
-        {
-            return;
-        }
-
-        m_Support.IncrementRunCount();
-        if (m_Support.RunCount() < 7 || !m_Support.ShowSupportWindow())
-        {
-            return;
-        }
-        m_hParent = hParent;
-        m_this = this;
-        UISettingsSaveBool(UserInterface_ShowingNagWindow, true);
-        ::SetTimer(nullptr, 0, 2500, TimerProc);
+        // Rollback netplay fork: the timed support window is never shown on startup.
+        // It still opens when someone picks "Support Project64" from the Help menu.
+        return;
     }
-    else
-    {
-        UISettingsSaveBool(UserInterface_ShowingNagWindow, true);
-        DoModal(hParent);
-    }
+    UISettingsSaveBool(UserInterface_ShowingNagWindow, true);
+    DoModal(hParent);
 }
 
 void CSupportWindow::EnableContinue()

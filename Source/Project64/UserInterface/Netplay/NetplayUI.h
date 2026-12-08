@@ -3,9 +3,11 @@
 // "Match host settings?" popup. Layout rules are in Netplay.rc2 and
 // NetplayModel.h; strings are English only for now.
 
+#include <Project64-core/N64System/Netplay/NetplaySession.h>
 #include <Project64/UserInterface/Netplay/NetplayGames.h>
 #include <Project64/UserInterface/Netplay/NetplayResource.h>
 #include <map>
+#include <memory>
 
 // Tooltips that show the full text of a control that may be cut off with "..."
 class CNetplayTips
@@ -294,13 +296,14 @@ private:
     void SetButtonText(int Id, const std::string & Text);
     void Refresh();
     void FillSaveList(const char * Status);
-    void PeerArrived();
+    void StartNetwork();
+    void NetTick();
+    void PeerConnected();
+    void PeerInfoArrived(const NetplayPeerInfo & Info);
+    void PeerLeft(const std::string & Reason);
+    void SendLocalInfo();
     void RunCompatibilityCheck();
-    void BeginStart();
-
-    // Stand-in for the connect-code server until networking exists: a
-    // pretend other player so the whole lobby can be tried on one PC.
-    void StubTick();
+    void Launch();
 
     bool m_IsHost;
     NetplayGameFile m_Game;
@@ -311,8 +314,9 @@ private:
     Netplay::CompatInfo m_Local, m_Peer;
     Netplay::SessionOverrides m_Overrides;
     int m_InputDelay;
-    int m_StubTicks = 0;
-    int m_SyncPercent = 0;
+    std::shared_ptr<CNetplaySession> m_Session;
+    bool m_NetworkFailed = false;
+    bool m_PopupOpen = false;
     NetplayLaunch m_Result;
     CNetplayTips m_Tips;
     std::map<int, std::string> m_Texts;

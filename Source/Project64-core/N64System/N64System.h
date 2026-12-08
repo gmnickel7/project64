@@ -26,6 +26,8 @@ class CRecompiler;
 
 class VideoInterfaceHandler;
 class CRollbackSyncTest;
+class CRollbackDriver;
+class CNetplayDriver;
 
 struct ROLLBACK_SECTION
 {
@@ -111,6 +113,8 @@ public:
     // True while replaying frames behind the current one after a rollback: nothing is
     // drawn, no audio is sent to the plugin, and the speed limiter does not wait
     bool IsRollbackResimulating() const;
+    // True during an online game (the netplay driver paces the game)
+    bool IsNetplayActive() const;
     // True when rollback (the sync test, later netplay) is in use for this session
     bool IsRollbackActive() const
     {
@@ -167,6 +171,7 @@ private:
     friend class CCodeBlock;
     friend class CMipsMemoryVM;
     friend class CRollbackSyncTest;
+    friend class CNetplayDriver;
     friend class R4300iOp;
     friend class CSystemEvents;
     friend class VideoInterfaceHandler;
@@ -218,6 +223,7 @@ private:
     CSystemTimer m_SystemTimer;
     bool m_bCleanFrameBox;
     uint32_t m_Buttons[4];
+    mutable bool m_RollbackPadRead; // the game read the pads since the rollback driver last asked
     bool m_TestTimer;
     PIPELINE_STAGE m_PipelineStage;
     uint64_t m_JumpToLocation;
@@ -227,7 +233,7 @@ private:
     uint32_t m_SyncCount;
     bool m_SyncSystem;
     CRandom m_Random;
-    CRollbackSyncTest * m_RollbackTest;
+    CRollbackDriver * m_RollbackTest; // sync test or netplay, nullptr when rollback is off
 
     // When syncing cores this is the PC where it last synced correctly
     uint64_t m_LastSuccessSyncPC[10];

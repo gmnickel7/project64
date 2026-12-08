@@ -1,0 +1,226 @@
+#pragma once
+// The GGPO/Slippi style rollback loop, written against a small machine
+// interface so the same code runs Project64 (CNetplayDriver) and the
+// deterministic fake machine in the tests.
+//
+// Every live tick (VI refresh), OnTickStart:
+//  1. Wait for this tick's start time (our own pacing, so time sync can slow
+//     us down precisely; Project64's speed limiter is off).
+//  2. If we are more than 7 ticks past the other player's newest input, stall
+//     here until it arrives (7 s, or 60 s while both games boot).
+//  3. Read our controller, queue it for tick + input delay, send every input
+//     the other side has not acknowledged.
+//  4. Return the four controller words for this tick: host = port 1, joiner
+//     = port 2, the remote one real or predicted.
+// At the safe point after each tick, OnTickEnd:
+//  5. Snapshot the machine into a ring of 10.
+//  6. If a remote input arrived that differs from what an earlier tick used,
+//     load the snapshot before that tick and re-run up to now without drawing
+//     or sound (the machine checks IsResimulating()).
+//  7. Every 30 ticks whose inputs are final on both sides, hash the snapshot
+//     and compare with the other player's hash (desync check).
+#include "NetplayInputs.h"
+#include "NetplaySession.h"
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+class INetplayMachine
+{
+public:
+    virtual ~INetplayMachine()
+    {
+    }
+    virtual bool SaveState(std::vector<uint8_t> & Data) = 0;
+    virtual bool LoadState(const std::vector<uint8_t> & Data) = 0;
+    // Hash of the parts of a snapshot both machines must agree on
+    virtual uint64_t HashState(const std::vector<uint8_t> & Data) = 0;
+    // The local player's controller, read now
+    virtual uint32_t ReadLocalController() = 0;
+    // Replaces the controller words the machine latched for the current tick
+    // (after loading a snapshot, or when a correction arrives before the
+    // game used them)
+    virtual void SetTickInputs(const uint32_t Buttons[4]) = 0;
+    // Whether the game read the controllers since the last call: 1 yes, 0 no,
+    // -1 the machine can't tell (then every misprediction rolls back).
+    virtual int TakePadRead()
+    {
+        return -1;
+    }
+    // Called at the start of every live tick (Project64: re-applies the
+    // netplay controller layout in case the plugin was reconfigured)
+    virtual void PrepareLiveTick()
+    {
+    }
+    // The emulator is shutting down: stop waiting
+    virtual bool StopRequested() = 0;
+    virtual void ShowStatus(const std::string & Text) = 0;
+    // The session is over (left, lost or desynced): show it and pause
+    virtual void SessionEnded(const std::string & Text) = 0;
+    virtual void LogLine(const std::string & Line) = 0;
+    // Called when a desync is found, with the local snapshot of that tick
+    virtual void DumpDesync(uint64_t /*Tick*/, const std::vector<uint8_t> & /*Snapshot*/)
+    {
+    }
+};
+
+class CNetplayLoop
+{
+public:
+    CNetplayLoop(INetplayMachine & Machine, const std::shared_ptr<CNetplaySession> & Session);
+
+    bool IsResimulating() const
+    {
+        return m_Tick < m_LiveTick || m_SkipDraw;
+    }
+    // At each VI refresh; fills the four controller words for the tick
+    void OnTickStart(uint32_t Buttons[4]);
+    // At the safe point after it
+    void OnTickEnd();
+
+    // Ends the session with a message (also used when the save didn't arrive)
+    void EndSession(const std::string & Message);
+    bool Ended() const
+    {
+        return m_Ended;
+    }
+
+    // Stats, for logs and tests
+    uint64_t Tick() const
+    {
+        return m_Tick;
+    }
+    uint64_t LiveTick() const
+    {
+        return m_LiveTick;
+    }
+    uint64_t Rollbacks() const
+    {
+        return m_Rollbacks;
+    }
+    // Mispredictions on ticks where the game never read the pad: no rollback
+    uint64_t SkippedRollbacks() const
+    {
+        return m_SkippedRollbacks;
+    }
+    uint64_t Snapshots() const
+    {
+        return m_Snapshots;
+    }
+    uint64_t RollbackTicks() const
+    {
+        return m_RollbackTicks;
+    }
+    uint64_t Stalls() const
+    {
+        return m_Stalls;
+    }
+    uint64_t HashesMatched() const
+    {
+        return m_HashesMatched;
+    }
+    uint64_t ConfirmedTick() const
+    {
+        return m_Inputs.Confirmed();
+    }
+    // Where this side is, in ticks (for time sync)
+    double Position(double NowUs) const;
+    double AdvantageTicks() const
+    {
+        return m_LastAdvantage;
+    }
+
+    // Tests: run without waiting for real time between ticks
+    void SetUnpaced(bool Unpaced)
+    {
+        m_Unpaced = Unpaced;
+    }
+
+private:
+    CNetplayLoop();
+    CNetplayLoop(const CNetplayLoop &);
+    CNetplayLoop & operator=(const CNetplayLoop &);
+
+    enum
+    {
+        SnapshotSlots = CNetplaySession::MaxRollbackTicks + 5,
+        TimeSamples = 30,
+        ReadSlots = 64,
+    };
+
+    struct SNAPSHOT
+    {
+        uint64_t Tick;
+        std::vector<uint8_t> Data;
+    };
+
+    SNAPSHOT * FindSnapshot(uint64_t Tick);
+    SNAPSHOT * NewestSnapshotAtOrBefore(uint64_t Tick);
+    bool ShouldSnapshot(uint64_t Tick);
+    // -1 unknown, 0 the game didn't read the pad during the tick, 1 it did
+    int PadRead(uint64_t Tick) const;
+    void RecordPadRead(uint64_t Tick, int Read);
+
+    void Receive();
+    void SendInputs();
+    bool WaitForRemote();
+    void Pace();
+    void TimeSyncSample(const NetplayInputPacket & Packet);
+    void TimeSyncUpdate();
+    void HashConfirmedTicks();
+    void CompareHashes();
+    void ShowStatus();
+    void Log(const char * Format, ...);
+
+    INetplayMachine & m_Machine;
+    std::shared_ptr<CNetplaySession> m_Session;
+    CNetplayInputs m_Inputs;
+    bool m_Ended;
+    bool m_Unpaced;
+
+    // Timeline
+    uint64_t m_Tick;              // tick being run now (lower than m_LiveTick while re-simulating)
+    uint64_t m_LiveTick;          // newest tick ever started
+    bool m_SkipDraw;              // the live tick is being re-run after a rollback: already shown
+    std::vector<SNAPSHOT> m_Ring; // newest snapshots, oldest overwritten first
+    uint64_t m_LastSnapshotTick;
+    std::vector<uint8_t> m_Scratch;
+    std::vector<uint64_t> m_Mispredicted;
+    uint64_t m_ReadTick[ReadSlots];
+    int8_t m_Read[ReadSlots];
+
+    // Network
+    uint64_t m_PeerAck; // the other side has our inputs up to here
+    bool m_HeardInputs; // any input packet received yet (false while booting)
+    double m_LastSendUs;
+
+    // Pacing and time sync
+    double m_PeriodUs;
+    double m_NextDeadlineUs;
+    double m_SlowdownUs; // added to each tick's period while ahead
+    uint32_t m_SyncStallTicks;
+    uint64_t m_StartedTick; // newest live tick that got past pacing and stalls
+    double m_StartedTickUs;
+    double m_AdvantageSamples[TimeSamples]; // ticks we are ahead (negative: behind)
+    uint32_t m_SampleCount;
+    double m_LastAdvantage;
+
+    // Desync check
+    uint64_t m_NextHashTick;
+    uint64_t m_LastHashTick;
+    uint64_t m_LastHash;
+    std::map<uint64_t, uint64_t> m_LocalHashes;
+    std::map<uint64_t, uint64_t> m_RemoteHashes;
+    std::vector<uint8_t> m_LastHashedSnapshot;
+
+    // Stats
+    uint64_t m_Rollbacks;
+    uint64_t m_SkippedRollbacks;
+    uint64_t m_Snapshots;
+    uint64_t m_RollbackTicks;
+    uint64_t m_Stalls;
+    uint64_t m_HashesMatched;
+    uint32_t m_RollbacksThisSecond;
+    double m_ResimStartUs;
+};

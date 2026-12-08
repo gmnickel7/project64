@@ -131,7 +131,23 @@ bool CControl_Plugin::Initiate(CN64System * System, RenderWindow * Window)
             m_Initialized = true;
         }
     }
+    if (m_Initialized && m_NetplayLayout)
+    {
+        ApplyNetplayLayout();
+    }
     return m_Initialized;
+}
+
+bool CControl_Plugin::m_NetplayLayout = false;
+
+void CControl_Plugin::ApplyNetplayLayout(void)
+{
+    for (int32_t i = 0; i < 4; i++)
+    {
+        m_PluginControllers[i].Present = i < 2 ? PRESENT_CONT : PRESENT_NONE;
+        m_PluginControllers[i].RawData = false;
+        m_PluginControllers[i].Plugin = PLUGIN_NONE;
+    }
 }
 
 void CControl_Plugin::UnloadPluginDetails(void)

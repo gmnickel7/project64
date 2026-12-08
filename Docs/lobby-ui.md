@@ -11,8 +11,8 @@ Code: `Source/Project64/UserInterface/Netplay/`. Spec: the "host lobby and save 
 - The game window has no menu bar during netplay (keyboard shortcuts still work).
 
 ## Stubbed / not done yet
-- Networking: the other player is pretend (`CNetplayLobbyDlg::StubTick`). Connect codes are made up locally.
-- Save sync rows and progress are cosmetic; no bytes are sent.
+- Networking is real now (see `Docs/netplay.md`), by address only: the host's lobby shows `LAN-IP:port`, the joiner types it. Connect codes are recognised but need the matchmaking server, which doesn't exist yet.
+- The save list rows show status text only; the save itself is sent when the game boots, not from the lobby.
 - `puppy.bmp` is the CC0 Wikimedia Commons photo "Fawn and white Welsh Corgi puppy" (Pixabay 3389729), cropped to 240x240 by `Tools/make_puppy_bitmap.py`. CC0 needs no attribution; credited here anyway.
 - Strings are English only.
 

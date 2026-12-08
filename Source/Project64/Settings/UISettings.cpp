@@ -8,6 +8,7 @@
 #include <Project64-core/Settings/SettingType/SettingsType-RomDatabase.h>
 #include <Project64-core/Settings/SettingType/SettingsType-SelectedDirectory.h>
 #include <Project64-core/Settings/SettingType/SettingsType-TempBool.h>
+#include <Project64/UserInterface/Netplay/NetplayModel.h>
 
 void AddUISetting(UISettingID TypeID, CSettingType * Handler)
 {
@@ -76,6 +77,15 @@ void RegisterUISettings(void)
     AddUISetting(DebuggerUI_SymbolsPos, new CSettingTypeApplication("Debugger UI", "Symbols Pos", Default_None));
     AddUISetting(DebuggerUI_TLBPos, new CSettingTypeApplication("Debugger UI", "TLB Pos", Default_None));
     AddUISetting(DebuggerUI_ExceptionBPPos, new CSettingTypeApplication("Debugger UI", "Exception BP Pos", Default_None));
+
+    // Netplay lobby
+    AddUISetting(Netplay_Nickname, new CSettingTypeApplication("Netplay", "Nickname", ""));
+    AddUISetting(Netplay_GameDir, new CSettingTypeApplication("Netplay", "Game Folder", ""));
+    AddUISetting(Netplay_LastFileDir, new CSettingTypeApplication("Netplay", "Last File Folder", ""));
+    AddUISetting(Netplay_LastGameFile, new CSettingTypeApplication("Netplay", "Last Game", ""));
+    AddUISetting(Netplay_InputDelay, new CSettingTypeApplication("Netplay", "Input Delay", (uint32_t)Netplay::InputDelayDefault));
+    AddUISetting(Netplay_ServerAddress, new CSettingTypeApplication("Netplay", "Server Address", ""));
+    AddUISetting(Netplay_DirectPort, new CSettingTypeApplication("Netplay", "Direct Port", (uint32_t)Netplay::DirectPortDefault));
 }
 
 float DPIScale(void)

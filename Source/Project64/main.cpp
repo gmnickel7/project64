@@ -1,6 +1,7 @@
 #include "stdafx.h"
 
 #include "Settings/UISettings.h"
+#include "UserInterface/Netplay/NetplayUI.h"
 #include "UserInterface/WelcomeScreen.h"
 #include <Project64-core/AppInit.h>
 
@@ -69,25 +70,33 @@ int WINAPI WinMain(HINSTANCE /*hInstance*/, HINSTANCE /*hPrevInstance*/, LPSTR /
             }
         }
 
+        bool RunMainWindow = true;
         if (!isROMLoaded)
         {
-            if (UISettingsLoadBool(RomBrowser_Enabled))
+            // Rollback N64: with no game on the command line, open straight into
+            // the netplay start screen (Host / Join / Settings) instead of the
+            // ROM browser. Passing a game on the command line still starts it
+            // directly, which the rollback test launchers rely on.
+            WriteTrace(TraceUserInterface, TraceDebug, "Show netplay start screen");
+            CNetplayStartScreen StartScreen;
+            NetplayLaunch Launch = StartScreen.Run();
+            if (Launch.Play)
             {
-                WriteTrace(TraceUserInterface, TraceDebug, "Show ROM browser");
-                MainWindow.ShowRomList();
                 MainWindow.Show(true);
-                MainWindow.HighLightLastRom();
+                isROMLoaded = CN64System::RunFileImage(Launch.RomPath.c_str());
             }
             else
             {
-                WriteTrace(TraceUserInterface, TraceDebug, "Show main window");
-                MainWindow.Show(true);
+                RunMainWindow = false;
             }
         }
 
-        WriteTrace(TraceUserInterface, TraceDebug, "Entering message loop");
-        MainWindow.ProcessAllMessages();
-        WriteTrace(TraceUserInterface, TraceDebug, "Message loop finished");
+        if (RunMainWindow)
+        {
+            WriteTrace(TraceUserInterface, TraceDebug, "Entering message loop");
+            MainWindow.ProcessAllMessages();
+            WriteTrace(TraceUserInterface, TraceDebug, "Message loop finished");
+        }
 
         if (g_BaseSystem)
         {

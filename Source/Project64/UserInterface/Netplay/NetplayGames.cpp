@@ -288,6 +288,37 @@ private:
     std::string m_OldKey;
 };
 
+static std::string ReadTextFile(const std::string & Path)
+{
+    std::string Text;
+    FILE * File = _wfopen(stdstr(Path).ToUTF16().c_str(), L"rb");
+    if (File == nullptr)
+    {
+        return Text;
+    }
+    char Buffer[4096];
+    size_t Read;
+    while ((Read = fread(Buffer, 1, sizeof(Buffer), File)) > 0 && Text.size() < 4 * 1024 * 1024)
+    {
+        Text.append(Buffer, Read);
+    }
+    fclose(File);
+    return Text;
+}
+
+// GLideN64 (zilmar-spec build) keeps both ini files next to its DLL
+static std::string LocalGlidenSyncProblem(const NetplayGameFile & Game)
+{
+    CPath PluginDir(CPath(g_Settings->LoadStringVal(Directory_Plugin)).NormalizePath(CPath(CPath::MODULE_DIRECTORY)));
+    CPath Dll((const char *)PluginDir, Netplay::LockedGfxPlugin);
+    std::string Folder = Dll.GetDriveDirectory();
+    if (!Folder.empty() && Folder[Folder.size() - 1] != '\\')
+    {
+        Folder += '\\';
+    }
+    return Netplay::GlidenSyncProblem(ReadTextFile(Folder + "GLideN64.ini"), ReadTextFile(Folder + "GLideN64.custom.ini"), Game.Header.InternalName);
+}
+
 Netplay::CompatInfo NetplayLocalCompatInfo(const NetplayGameFile & Game)
 {
     Netplay::CompatInfo Info;
@@ -308,6 +339,7 @@ Netplay::CompatInfo NetplayLocalCompatInfo(const NetplayGameFile & Game)
         Setting.Value = DisplayValue(g_NetplayGameSettings[i], Setting.Raw);
         Info.Settings.push_back(Setting);
     }
+    Info.Settings.push_back(Netplay::GlidenSyncSetting(LocalGlidenSyncProblem(Game)));
     return Info;
 }
 

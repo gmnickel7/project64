@@ -536,7 +536,8 @@ void CNetplayLobbyDlg::RunCompatibilityCheck()
             Text += " " + Result.Blockers[i];
         }
         SetBanner(Text);
-        SetText(IDC_NP_LOBBY_ROM_CHECK, "ROM check: does not match");
+        bool RomMatches = Host.RomCrc1 == Joiner.RomCrc1 && Host.RomCrc2 == Joiner.RomCrc2;
+        SetText(IDC_NP_LOBBY_ROM_CHECK, RomMatches ? "ROM check: match" : "ROM check: does not match");
         Refresh();
         return;
     }

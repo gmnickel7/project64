@@ -402,6 +402,10 @@ struct Scenario
     double LagMs, JitterMs, LossPercent;
     uint64_t Ticks;
     bool Paced;
+    // One player with bad internet: only the joiner's side is slow
+    bool JoinerOnly;
+    // Hiccups: every EverySec, packets stop for HoldMs then DropMs are lost
+    double EverySec, HoldMs, DropMs;
 };
 
 // One player's side of a session: (joiner) receive the save, then run ticks
@@ -415,6 +419,7 @@ struct SIDE
     bool SaveOk;
     uint64_t Rollbacks;
     uint64_t HashesMatched;
+    double Ahead;
 };
 
 static void PlaySide(SIDE * Side)
@@ -438,6 +443,7 @@ static void PlaySide(SIDE * Side)
            (unsigned long long)Loop.HashesMatched(), Loop.AdvantageTicks());
     Side->Rollbacks = Loop.Rollbacks();
     Side->HashesMatched = Loop.HashesMatched();
+    Side->Ahead = Loop.AdvantageTicks();
     Side->Machine->m_Loop = nullptr;
     // Stay reachable a little so the other side can finish its last ticks
     std::this_thread::sleep_for(std::chrono::milliseconds(300));
@@ -445,19 +451,32 @@ static void PlaySide(SIDE * Side)
 
 static void RunScenario(const Scenario & s)
 {
-    printf("Session: %s (delay %u, lag %.0f ms each way, jitter %.0f, loss %.0f%%, %llu ticks%s)\n", s.Name, s.Delay, s.LagMs, s.JitterMs,
-           s.LossPercent, (unsigned long long)s.Ticks, s.Paced ? ", real time" : "");
+    printf("Session: %s (delay %u, lag %.0f ms %s, jitter %.0f, loss %.0f%%, %llu ticks%s)\n", s.Name, s.Delay, s.LagMs,
+           s.JoinerOnly ? "into the joiner only" : "each way", s.JitterMs, s.LossPercent, (unsigned long long)s.Ticks, s.Paced ? ", real time" : "");
+    if (s.EverySec > 0)
+    {
+        printf("  hiccup every %.0f s: %.0f ms frozen, then %.0f ms lost\n", s.EverySec, s.HoldMs, s.DropMs);
+    }
     SessionPair Pair;
     if (!Connect(Pair, s.Delay, s.LagMs, s.JitterMs, s.LossPercent))
     {
         CHECK(!"connect");
         return;
     }
+    if (s.JoinerOnly)
+    {
+        Pair.Host->Link().SetSimulation(0, 0, 0);
+    }
+    Pair.Joiner->Link().SetSpikes(s.EverySec, s.HoldMs, s.DropMs);
+    if (!s.JoinerOnly)
+    {
+        Pair.Host->Link().SetSpikes(s.EverySec, s.HoldMs, s.DropMs);
+    }
 
     CFakeMachine HostMachine("host", 0x1111), JoinMachine("joiner", 0x2222);
     std::vector<uint8_t> Save(4096, 0xAB);
-    SIDE Host = {&HostMachine, Pair.Host, s.Ticks, s.Paced, nullptr, true, 0, 0};
-    SIDE Joiner = {&JoinMachine, Pair.Joiner, s.Ticks, s.Paced, &Save, false, 0, 0};
+    SIDE Host = {&HostMachine, Pair.Host, s.Ticks, s.Paced, nullptr, true, 0, 0, 0};
+    SIDE Joiner = {&JoinMachine, Pair.Joiner, s.Ticks, s.Paced, &Save, false, 0, 0, 0};
     Pair.Host->SendSave(Save);
     std::thread JoinThread(PlaySide, &Joiner);
     PlaySide(&Host);
@@ -467,7 +486,13 @@ static void RunScenario(const Scenario & s)
     CHECK(Host.HashesMatched > 0 && Joiner.HashesMatched > 0);
     if (s.LagMs >= 20)
     {
-        CHECK(Host.Rollbacks > 0); // lag this large must cause some
+        CHECK(Host.Rollbacks + Joiner.Rollbacks > 0); // lag this large must cause some
+    }
+    if (s.Paced)
+    {
+        // Settled again by the end: neither side runs far ahead of the other
+        CHECK(Host.Ahead > -3 && Host.Ahead < 3);
+        CHECK(Joiner.Ahead > -3 && Joiner.Ahead < 3);
     }
     CHECK(HostMachine.m_EndText.empty());
     CHECK(JoinMachine.m_EndText.empty());
@@ -532,6 +557,8 @@ int main(int argc, char ** argv)
         {"default delay, 50 ms lag, jitter and loss", 2, 50, 15, 5, 3000, false},
         {"delay 1, 70 ms lag, 10% loss", 1, 70, 10, 10, 2000, false},
         {"real time, 40 ms lag", 2, 40, 8, 2, 600, true},
+        {"real time, one player on bad Wi-Fi", 2, 80, 25, 5, 1200, true, true, 4, 300, 150},
+        {"lag spikes both ways", 2, 30, 5, 1, 3000, false, false, 3, 250, 100},
     };
     for (size_t i = 0; i < sizeof(Scenarios) / sizeof(Scenarios[0]); i++)
     {

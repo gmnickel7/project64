@@ -71,6 +71,9 @@ CNetplayDriver::CNetplayDriver(CN64System & System, const std::shared_ptr<CNetpl
         p = *End == ',' ? End + 1 : End;
     }
 
+    std::string Code = m_Session->Link().SecurityCode();
+    LogLine(Code.empty() ? std::string("secure,0,,,,NOT encrypted") : "secure,0,,,," + m_Session->Link().CipherSuite() + " security code " + Code);
+
     CControl_Plugin::SetNetplayLayout(true);
     m_Loop.reset(new CNetplayLoop(*this, m_Session));
     SyncSave();

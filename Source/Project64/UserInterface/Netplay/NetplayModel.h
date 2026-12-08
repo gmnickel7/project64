@@ -278,7 +278,7 @@ enum
 struct LobbyLayout
 {
     // Header
-    LayoutRect Title, Code, Copy, Ping, Leave;
+    LayoutRect Title, Code, Copy, Secure, Ping, Leave;
     // Message banner, its own row under the header
     LayoutRect Banner;
     // Player cards, index 0 = port 1 (host, always left), 1 = port 2

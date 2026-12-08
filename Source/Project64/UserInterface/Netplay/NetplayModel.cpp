@@ -686,7 +686,7 @@ LobbyLayout ComputeLobbyLayout(int ClientWidth, int ClientHeight, const DialogUn
     const int Left = MarginX, Right = W - MarginX;
     LobbyLayout L;
 
-    // Header: Lobby [code][Copy] .......... Ping 38 ms [Leave]
+    // Header: Lobby [code][Copy] Encrypted, code 1B99-... Ping 38 ms [Leave]
     int y = MarginY;
     L.Title = MakeRect(Left, y + TextOffset, u.X(28), TextH);
     // Wide enough for the host's address, e.g. "192.168.100.200:51064"
@@ -694,6 +694,8 @@ LobbyLayout ComputeLobbyLayout(int ClientWidth, int ClientHeight, const DialogUn
     L.Copy = MakeRect(L.Code.Right + GapX, y, u.X(40), ButtonH);
     L.Leave = MakeRect(Right - u.X(50), y, u.X(50), ButtonH);
     L.Ping = MakeRect(L.Leave.Left - GapX - u.X(80), y + TextOffset, u.X(80), TextH);
+    // The security code both players see (the link is encrypted)
+    L.Secure = MakeRect(L.Copy.Right + GapX, y + TextOffset, L.Ping.Left - GapX - (L.Copy.Right + GapX), TextH);
     y += ButtonH + GapY;
 
     // Banner row (errors, "you need file X"). Reserved even when empty so
@@ -745,6 +747,7 @@ std::vector<NamedRect> LobbyLeafControls(const LobbyLayout & L)
         {"Title", L.Title, -1},
         {"Code", L.Code, -1},
         {"Copy", L.Copy, -1},
+        {"Secure", L.Secure, -1},
         {"Ping", L.Ping, -1},
         {"Leave", L.Leave, -1},
         {"Banner", L.Banner, -1},

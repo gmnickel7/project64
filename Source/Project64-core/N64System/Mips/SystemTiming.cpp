@@ -5,6 +5,7 @@
 #include <Project64-core/N64System/Mips/Register.h>
 #include <Project64-core/N64System/Mips/SystemTiming.h>
 #include <Project64-core/N64System/N64System.h>
+#include <Project64-core/N64System/Recompiler/BlockProfiler.h>
 #include <Project64-core/N64System/SystemGlobals.h>
 
 CSystemTimer::CSystemTimer(CN64System & System) :
@@ -188,6 +189,7 @@ void CSystemTimer::UpdateTimers()
 
 void CSystemTimer::TimerDone()
 {
+    CBlockProfilerEventScope ProfileEvent; // PJ64_PROFILE_BLOCKS only
     UpdateTimers();
 
     switch (m_Current)

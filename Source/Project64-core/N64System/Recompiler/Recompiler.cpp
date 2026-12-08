@@ -1,6 +1,7 @@
 #include "stdafx.h"
 
 #include <Project64-core/N64System/N64System.h>
+#include <Project64-core/N64System/Recompiler/BlockProfiler.h>
 #include <Project64-core/N64System/Recompiler/Recompiler.h>
 #include <Project64-core/N64System/SystemGlobals.h>
 
@@ -136,6 +137,7 @@ void CRecompiler::RecompilerMain_VirtualTable_validate()
 void CRecompiler::RecompilerMain_Lookup()
 {
     uint32_t PhysicalAddr;
+    const bool Profile = CBlockProfiler::Enabled();
 
     while (!m_EndEmulation)
     {
@@ -165,7 +167,19 @@ void CRecompiler::RecompilerMain_Lookup()
                 JumpTable()[PhysicalAddr >> 2] = info;
             }
             TryPatchExitNativeLinkBeforeExec(info);
-            (info->Function())();
+            if (Profile)
+            {
+                uint32_t VirtualAddr = (uint32_t)PROGRAM_COUNTER;
+                uint64_t EventsBefore = CBlockProfiler::EventCycles();
+                uint64_t Start = CBlockProfiler::Now();
+                (info->Function())();
+                uint64_t Spent = CBlockProfiler::Now() - Start - (CBlockProfiler::EventCycles() - EventsBefore);
+                CBlockProfiler::AddBlock(PhysicalAddr, VirtualAddr, Spent);
+            }
+            else
+            {
+                (info->Function())();
+            }
         }
         else
         {
@@ -183,6 +197,10 @@ void CRecompiler::RecompilerMain_Lookup()
                 m_System.SyncSystem();
             }
         }
+    }
+    if (Profile)
+    {
+        CBlockProfiler::Dump(m_MMU.Rdram(), m_MMU.RdramSize());
     }
 }
 

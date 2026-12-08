@@ -138,6 +138,7 @@ void CNetplayLobbyDlg::Layout()
     Place(m_hWnd, IDC_NP_LOBBY_TITLE, L.Title);
     Place(m_hWnd, IDC_NP_LOBBY_CODE, L.Code);
     Place(m_hWnd, IDC_NP_LOBBY_COPY, L.Copy);
+    Place(m_hWnd, IDC_NP_LOBBY_SECURE, L.Secure);
     Place(m_hWnd, IDC_NP_LOBBY_PING, L.Ping);
     Place(m_hWnd, IDC_NP_LOBBY_LEAVE, L.Leave);
     Place(m_hWnd, IDC_NP_LOBBY_BANNER, L.Banner);
@@ -259,6 +260,10 @@ void CNetplayLobbyDlg::Refresh()
     CProgressBarCtrl(GetDlgItem(IDC_NP_P2_PROGRESS)).SetPos(0);
 
     double Rtt = s.PeerPresent && m_Session ? m_Session->Link().RttMs() : 0;
+    // Both players see the same code; if the codes differ, someone is in
+    // between
+    std::string Code = s.PeerPresent && m_Session ? m_Session->Link().SecurityCode() : std::string();
+    SetText(IDC_NP_LOBBY_SECURE, Code.empty() ? std::string() : "Encrypted, code " + Code);
     SetText(IDC_NP_LOBBY_PING, Rtt > 0 ? std::string(stdstr_f("Ping %d ms", (int)(Rtt + 0.5))) : std::string("Ping -"));
     SetButtonText(IDC_NP_LOBBY_READY, Netplay::ReadyButtonLabel(s));
     GetDlgItem(IDC_NP_LOBBY_READY).EnableWindow(Netplay::CanToggleReady(s));

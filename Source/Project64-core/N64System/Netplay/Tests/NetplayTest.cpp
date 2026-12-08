@@ -105,6 +105,7 @@ static void TestWire()
     }
     In.AckTick = 42;
     In.LiveTick = 99;
+    In.PositionMilli = 98500;
     In.SentUs = 5555;
     In.HashTick = 90;
     In.Hash = 0xDEADBEEFCAFEF00DULL;
@@ -112,7 +113,7 @@ static void TestWire()
     CNetplaySession::EncodeInputPacket(In, Data);
     NetplayInputPacket Out;
     CHECK(CNetplaySession::DecodeInputPacket(Data, Out));
-    CHECK(Out.FirstTick == In.FirstTick && Out.Inputs == In.Inputs && Out.AckTick == 42 && Out.LiveTick == 99);
+    CHECK(Out.FirstTick == In.FirstTick && Out.Inputs == In.Inputs && Out.AckTick == 42 && Out.LiveTick == 99 && Out.PositionMilli == 98500);
     CHECK(Out.HashTick == 90 && Out.Hash == In.Hash);
     Data.resize(Data.size() - 3);
     CHECK(!CNetplaySession::DecodeInputPacket(Data, Out));
@@ -279,6 +280,7 @@ public:
         m_InputSeed(InputSeed),
         m_LiveReads(0),
         m_PadRead(false),
+        m_ResimCostUs(0),
         m_Loop(nullptr)
     {
         m_State.Acc = 0x1234;
@@ -367,6 +369,11 @@ public:
     {
         uint32_t Buttons[4];
         m_Loop->OnTickStart(Buttons);
+        if (m_ResimCostUs > 0 && m_Loop->IsResimulating())
+        {
+            // A replayed Stadium 2 VI costs about 3.6 ms on Garrett's PC
+            std::this_thread::sleep_for(std::chrono::microseconds(m_ResimCostUs));
+        }
         memcpy(m_State.Latched, Buttons, sizeof(Buttons));
         m_Loop->OnTickEnd();
         // The frame's work, after the snapshot. Like Stadium it reads the pads
@@ -389,6 +396,7 @@ public:
     uint32_t m_InputSeed;
     uint64_t m_LiveReads;
     bool m_PadRead;
+    int m_ResimCostUs;
     CNetplayLoop * m_Loop;
     STATE m_State;
     std::string m_EndText;
@@ -474,6 +482,10 @@ static void RunScenario(const Scenario & s)
     }
 
     CFakeMachine HostMachine("host", 0x1111), JoinMachine("joiner", 0x2222);
+    if (s.Paced)
+    {
+        HostMachine.m_ResimCostUs = JoinMachine.m_ResimCostUs = 3600;
+    }
     std::vector<uint8_t> Save(4096, 0xAB);
     SIDE Host = {&HostMachine, Pair.Host, s.Ticks, s.Paced, nullptr, true, 0, 0, 0};
     SIDE Joiner = {&JoinMachine, Pair.Joiner, s.Ticks, s.Paced, &Save, false, 0, 0, 0};
@@ -559,10 +571,17 @@ int main(int argc, char ** argv)
         {"real time, 40 ms lag", 2, 40, 8, 2, 600, true},
         {"real time, one player on bad Wi-Fi", 2, 80, 25, 5, 1200, true, true, 4, 300, 150},
         {"lag spikes both ways", 2, 30, 5, 1, 3000, false, false, 3, 250, 100},
+        {"real time, lag spikes both ways", 2, 30, 5, 1, 1500, true, false, 5, 300, 150},
     };
     for (size_t i = 0; i < sizeof(Scenarios) / sizeof(Scenarios[0]); i++)
     {
         if (Quick && Scenarios[i].Paced)
+        {
+            continue;
+        }
+        // NETPLAY_TEST_ONLY="part of a session name": run just those
+        const char * Only = getenv("NETPLAY_TEST_ONLY");
+        if (Only != nullptr && strstr(Scenarios[i].Name, Only) == nullptr)
         {
             continue;
         }

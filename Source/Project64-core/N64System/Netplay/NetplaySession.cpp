@@ -111,6 +111,7 @@ void CNetplaySession::EncodeInputPacket(const NetplayInputPacket & Packet, std::
     }
     w.U64(Packet.AckTick);
     w.U64(Packet.LiveTick);
+    w.U64(Packet.PositionMilli);
     w.U64((uint64_t)Packet.SentUs);
     w.U64(Packet.HashTick);
     w.U64(Packet.Hash);
@@ -132,6 +133,7 @@ bool CNetplaySession::DecodeInputPacket(const std::vector<uint8_t> & Data, Netpl
     }
     Packet.AckTick = r.U64();
     Packet.LiveTick = r.U64();
+    Packet.PositionMilli = r.U64();
     Packet.SentUs = (double)r.U64();
     Packet.HashTick = r.U64();
     Packet.Hash = r.U64();

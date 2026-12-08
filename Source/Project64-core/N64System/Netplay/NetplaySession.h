@@ -46,6 +46,7 @@ struct NetplayInputPacket
     std::vector<uint32_t> Inputs; // the sender's inputs, FirstTick onwards
     uint64_t AckTick = 0;         // the sender has all of our inputs up to this tick
     uint64_t LiveTick = 0;        // the newest tick the sender has started
+    uint64_t PositionMilli = 0;   // where the sender is, in 1/1000 ticks (0 = not started)
     double SentUs = 0;            // the sender's clock (only used for loss stats)
     uint64_t HashTick = 0;        // 0 = no hash yet
     uint64_t Hash = 0;            // state hash of HashTick, confirmed inputs only

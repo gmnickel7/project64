@@ -156,6 +156,7 @@ void CNetplayLoop::SendInputs()
     Packet.AckTick = m_Inputs.RemoteConfirmed();
     Packet.LiveTick = m_LiveTick;
     Packet.SentUs = CNetplayLink::NowUs();
+    Packet.PositionMilli = (uint64_t)(Position(Packet.SentUs) * 1000.0);
     Packet.HashTick = m_LastHashTick;
     Packet.Hash = m_LastHash;
     m_Session->SendInputPacket(Packet);
@@ -202,8 +203,11 @@ bool CNetplayLoop::WaitForRemote()
     {
         Log("stall,%llu,%.1f,%llu,,ms waited / remote confirmed", (unsigned long long)m_Tick, StallMs, (unsigned long long)m_Inputs.RemoteConfirmed());
     }
-    // Don't race to make up the lost time: start pacing again from now
-    m_NextDeadlineUs = CNetplayLink::NowUs();
+    // Don't race to make up the lost time: the next tick comes a full period
+    // after this one starts. (Running it at once put a side that was ahead
+    // straight back against the rollback limit, so it waited on every tick
+    // and time sync could never pull it back.)
+    m_NextDeadlineUs = std::max(m_NextDeadlineUs, CNetplayLink::NowUs() + m_PeriodUs + m_SlowdownUs);
     return true;
 }
 
@@ -251,17 +255,31 @@ void CNetplayLoop::Pace()
 
 void CNetplayLoop::TimeSyncSample(const NetplayInputPacket & Packet)
 {
-    if (m_StartedTick == 0 || Packet.LiveTick == 0)
+    if (m_StartedTick == 0 || Packet.PositionMilli == 0)
     {
         return;
     }
     // Where each of us is right now, in ticks. The packet left the other side
-    // at the start of its tick, half a round trip ago.
+    // half a round trip ago (guess: the same lag both ways).
     double Now = CNetplayLink::NowUs();
-    double OurPos = (double)m_StartedTick + (Now - m_StartedTickUs) / m_PeriodUs;
-    double TheirPos = (double)Packet.LiveTick + (m_Session->Link().RttMs() * 500.0) / m_PeriodUs;
+    double OurPos = Position(Now);
+    double TheirPos = Packet.PositionMilli / 1000.0 + (m_Session->Link().RttMs() * 500.0) / m_PeriodUs;
     m_AdvantageSamples[m_SampleCount % TimeSamples] = OurPos - TheirPos;
     m_SampleCount += 1;
+}
+
+double CNetplayLoop::Position(double NowUs) const
+{
+    // The last tick started plus how far into it we are, at most one tick:
+    // a side waiting for inputs is not moving, however long it waits.
+    // (Counting the wait made a waiting side look further and further ahead,
+    // so time sync stalled it even more and it stayed stuck at the limit.)
+    if (m_StartedTick == 0)
+    {
+        return 0;
+    }
+    double Into = (NowUs - m_StartedTickUs) / m_PeriodUs;
+    return (double)m_StartedTick + std::min(1.0, std::max(0.0, Into));
 }
 
 void CNetplayLoop::TimeSyncUpdate()

@@ -13,7 +13,7 @@ Code: `Source/Project64/UserInterface/Netplay/`. Spec: the "host lobby and save 
 ## Stubbed / not done yet
 - Networking: the other player is pretend (`CNetplayLobbyDlg::StubTick`). Connect codes are made up locally.
 - Save sync rows and progress are cosmetic; no bytes are sent.
-- `puppy.bmp` is a placeholder; run `Tools/make_puppy_bitmap.py corgi.jpg` with the CC0 Commons photo.
+- `puppy.bmp` is the CC0 Wikimedia Commons photo "Fawn and white Welsh Corgi puppy" (Pixabay 3389729), cropped to 240x240 by `Tools/make_puppy_bitmap.py`. CC0 needs no attribution; credited here anyway.
 - Strings are English only.
 
 ## Checks that run without Windows

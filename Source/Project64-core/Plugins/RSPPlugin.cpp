@@ -9,6 +9,7 @@
 #include <Project64-core/N64System/N64Disk.h>
 #include <Project64-core/N64System/N64Rom.h>
 #include <Project64-core/N64System/N64System.h>
+#include <Project64-core/N64System/Rollback/RollbackProfile.h>
 #include <Project64-core/N64System/SystemGlobals.h>
 #include <Project64-core/Plugins/AudioPlugin.h>
 
@@ -546,8 +547,13 @@ void CRSP_Plugin::RunRSP()
     uint32_t DataPtr = 0;
     Memory.MemoryValue32(0xA4000FF0, DataPtr);
     bool ExecuteCycles = true;
+    const bool RollbackActive = m_System->IsRollbackActive();
+    const bool Resimulating = RollbackActive && m_System->IsRollbackResimulating();
+    const double TaskStartUs = RollbackActive ? RollbackNowUs() : 0;
     if (TaskType == 1 && g_GameSettings.useHleGfx && DataPtr != 0)
     {
+        // Replayed frames still run the graphics plugin: GLideN64 writes fills and draws into
+        // RDRAM frame buffers even with its buffer copies off, so skipping lists desyncs
         if (m_Plugins->Gfx()->ProcessDList != nullptr)
         {
             m_Plugins->Gfx()->ProcessDList();
@@ -601,6 +607,23 @@ void CRSP_Plugin::RunRSP()
             WriteTrace(TraceRSP, TraceDebug, "Do cycles - starting");
             m_DoRspCycles(100);
             WriteTrace(TraceRSP, TraceDebug, "Do cycles - done");
+        }
+    }
+    if (RollbackActive)
+    {
+        RollbackProfile & Profile = Resimulating ? g_RollbackResimProfile : g_RollbackLiveProfile;
+        double TaskUs = RollbackNowUs() - TaskStartUs;
+        switch (TaskType)
+        {
+        case 1:
+            Profile.DlistUs += TaskUs;
+            Profile.Dlists += 1;
+            break;
+        case 2:
+            Profile.AlistUs += TaskUs;
+            Profile.Alists += 1;
+            break;
+        default: Profile.RspOtherUs += TaskUs; break;
         }
     }
     if (g_DebugSettings.recordExecutionTimes || g_SystemSettings.showCpuPer)

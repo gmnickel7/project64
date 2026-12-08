@@ -1,10 +1,13 @@
 #include "stdafx.h"
 
 #include <Project64-core/N64System/N64System.h>
+#include <Project64-core/N64System/Rollback/RollbackProfile.h>
 #include <Project64-core/N64System/Rollback/RollbackSyncTest.h>
 #include <Project64-core/N64System/Rollback/StateStream.h>
 #include <Project64-core/N64System/SystemGlobals.h>
 #include <Project64-core/Plugin.h>
+#include <chrono>
+#include <stdlib.h>
 
 // In-memory machine snapshots for rollback netplay (prototype).
 //
@@ -120,7 +123,7 @@ bool CN64System::SaveStateToBuffer(std::vector<uint8_t> & Buffer, ROLLBACK_SECTI
     return true;
 }
 
-bool CN64System::LoadStateFromBuffer(const std::vector<uint8_t> & Buffer, uint32_t * DirtyPages)
+bool CN64System::LoadStateFromBuffer(const std::vector<uint8_t> & Buffer, uint32_t * DirtyPages, uint32_t * CodePages)
 {
     CStateReader State(Buffer.data(), Buffer.size());
 
@@ -183,14 +186,17 @@ bool CN64System::LoadStateFromBuffer(const std::vector<uint8_t> & Buffer, uint32
 
     // RDRAM: copy back only pages that changed since the snapshot, and drop any
     // compiled code in those pages. A full memcpy + ResetRecompCode would force
-    // the recompiler to rebuild every block after each rollback.
+    // the recompiler to rebuild every block after each rollback. Pages with no
+    // compiled code are left alone: clearing one would still unlink every
+    // block-to-block jump the recompiler has patched, slowing the replay down.
     const uint8_t * SavedRdram = State.Skip(RdramSize);
     if (State.Overrun() || SavedRdram == nullptr)
     {
         return false;
     }
     uint8_t * LiveRdram = m_MMU_VM.Rdram();
-    uint32_t Dirty = 0;
+    static const bool AlwaysClear = getenv("PJ64_ROLLBACK_ALWAYS_CLEAR") != nullptr; // A/B timing only
+    uint32_t Dirty = 0, Code = 0;
     for (uint32_t Offset = 0; Offset < RdramSize; Offset += RollbackPageSize)
     {
         if (memcmp(LiveRdram + Offset, SavedRdram + Offset, RollbackPageSize) == 0)
@@ -198,15 +204,20 @@ bool CN64System::LoadStateFromBuffer(const std::vector<uint8_t> & Buffer, uint32
             continue;
         }
         memcpy(LiveRdram + Offset, SavedRdram + Offset, RollbackPageSize);
-        if (m_Recomp != nullptr)
+        if (m_Recomp != nullptr && (AlwaysClear || m_Recomp->HasCompiledCode_Phys(Offset, RollbackPageSize)))
         {
             m_Recomp->ClearRecompCode_Phys(Offset, RollbackPageSize, CRecompiler::Remove_DMA);
+            Code += 1;
         }
         Dirty += 1;
     }
     if (DirtyPages != nullptr)
     {
         *DirtyPages = Dirty;
+    }
+    if (CodePages != nullptr)
+    {
+        *CodePages = Code;
     }
 
     // Same fix-ups LoadState performs after reading a .pj file
@@ -241,6 +252,14 @@ bool CN64System::LoadStateFromBuffer(const std::vector<uint8_t> & Buffer, uint32
 bool CN64System::IsRollbackResimulating() const
 {
     return m_RollbackTest != nullptr && m_RollbackTest->IsResimulating();
+}
+
+RollbackProfile g_RollbackResimProfile = {};
+RollbackProfile g_RollbackLiveProfile = {};
+
+double RollbackNowUs()
+{
+    return std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
 void CN64System::RollbackFrameEvent()

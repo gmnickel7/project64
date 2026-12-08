@@ -105,7 +105,8 @@ public:
     // Rollback prototype: whole-machine snapshot to/from RAM, no file IO, no Reset(),
     // and no full recompiler flush (only RDRAM pages that differ are invalidated).
     bool SaveStateToBuffer(std::vector<uint8_t> & Buffer, ROLLBACK_SECTIONS * Sections = nullptr);
-    bool LoadStateFromBuffer(const std::vector<uint8_t> & Buffer, uint32_t * DirtyPages = nullptr);
+    // DirtyPages: RDRAM pages restored; CodePages: those of them that held compiled code
+    bool LoadStateFromBuffer(const std::vector<uint8_t> & Buffer, uint32_t * DirtyPages = nullptr, uint32_t * CodePages = nullptr);
     void RollbackFrameEvent();
     // True while replaying frames behind the current one after a rollback: nothing is
     // drawn, no audio is sent to the plugin, and the speed limiter does not wait

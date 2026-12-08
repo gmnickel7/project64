@@ -5,6 +5,7 @@
 
 #include <Project64/UserInterface/Netplay/NetplayGames.h>
 #include <Project64/UserInterface/Netplay/NetplayResource.h>
+#include <map>
 
 // Tooltips that show the full text of a control that may be cut off with "..."
 class CNetplayTips
@@ -62,6 +63,7 @@ public:
         COMMAND_ID_HANDLER_EX(IDC_NP_HOST, OnHost);
         COMMAND_ID_HANDLER_EX(IDC_NP_JOIN, OnJoin);
         COMMAND_ID_HANDLER_EX(IDC_NP_SETTINGS, OnSettings);
+        COMMAND_HANDLER_EX(IDC_NP_START_NICK, EN_CHANGE, OnNicknameChange);
         COMMAND_ID_HANDLER_EX(IDCANCEL, OnQuit);
         NOTIFY_HANDLER_EX(IDC_NP_START_STATUS, NM_CLICK, OnLinkClick);
         NOTIFY_HANDLER_EX(IDC_NP_START_STATUS, NM_RETURN, OnLinkClick);
@@ -78,6 +80,8 @@ private:
     void OnHost(UINT Code, int Id, CWindow Control);
     void OnJoin(UINT Code, int Id, CWindow Control);
     void OnSettings(UINT Code, int Id, CWindow Control);
+    void OnNicknameChange(UINT Code, int Id, CWindow Control);
+    bool SaveNickname();
     void OnQuit(UINT Code, int Id, CWindow Control);
     LRESULT OnLinkClick(LPNMHDR Header);
 
@@ -93,6 +97,7 @@ private:
     bool m_HasSingleFile = false;
     NetplayGameFile m_SingleFile;
     NetplayLaunch m_Launch;
+    bool m_FixingNickname = false;
     CFont m_TitleFont, m_BigButtonFont;
     CNetplayTips m_Tips;
 };
@@ -286,6 +291,7 @@ private:
     void Layout();
     void SetText(int Id, const std::string & Text);
     void SetBanner(const std::string & Text);
+    void SetButtonText(int Id, const std::string & Text);
     void Refresh();
     void FillSaveList(const char * Status);
     void PeerArrived();
@@ -309,5 +315,6 @@ private:
     int m_SyncPercent = 0;
     NetplayLaunch m_Result;
     CNetplayTips m_Tips;
+    std::map<int, std::string> m_Texts;
     CFont m_BoldFont;
 };

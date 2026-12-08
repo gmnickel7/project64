@@ -70,8 +70,53 @@ BOOL CNetplayStartScreen::OnInitDialog(CWindow /*Focus*/, LPARAM /*InitParam*/)
 
 void CNetplayStartScreen::RefreshPlayingAs()
 {
-    std::string Text = "Playing as: " + NetplayNickname();
-    GetDlgItem(IDC_NP_PLAYING_AS).SetWindowText(stdstr(Text).ToUTF16().c_str());
+    m_FixingNickname = true;
+    CEdit Nick(GetDlgItem(IDC_NP_START_NICK));
+    Nick.LimitText(Netplay::NicknameMaxLength);
+    Nick.SetWindowText(stdstr(NetplayNickname()).ToUTF16().c_str());
+    m_FixingNickname = false;
+}
+
+void CNetplayStartScreen::OnNicknameChange(UINT /*Code*/, int /*Id*/, CWindow Control)
+{
+    // Only letters and digits get in, as they are typed
+    if (m_FixingNickname)
+    {
+        return;
+    }
+    std::string Typed = GetCWindowText(Control);
+    std::string Filtered = Netplay::FilterNickname(Typed);
+    if (Filtered != Typed)
+    {
+        m_FixingNickname = true;
+        CEdit Edit(Control);
+        int Start = 0, End = 0;
+        Edit.GetSel(Start, End);
+        int Caret = End - (int)(Typed.size() - Filtered.size());
+        Edit.SetWindowText(stdstr(Filtered).ToUTF16().c_str());
+        Edit.SetSel(Caret < 0 ? 0 : Caret, Caret < 0 ? 0 : Caret);
+        MessageBeep(MB_OK);
+        m_FixingNickname = false;
+    }
+    bool Valid = Netplay::IsValidNickname(Filtered);
+    GetDlgItem(IDC_NP_START_NICK_HINT).SetWindowText(Valid ? L"3 to 16 letters (A-Z) and digits (0-9)." : L"Needs 3 to 16 letters or digits.");
+    if (Valid)
+    {
+        UISettingsSaveString(Netplay_Nickname, Filtered);
+    }
+}
+
+bool CNetplayStartScreen::SaveNickname()
+{
+    std::string Nickname = Netplay::FilterNickname(GetCWindowText(GetDlgItem(IDC_NP_START_NICK)));
+    if (!Netplay::IsValidNickname(Nickname))
+    {
+        SetStatus("Set a nickname first: 3 to 16 letters (A-Z) or digits (0-9).");
+        GetDlgItem(IDC_NP_START_NICK).SetFocus();
+        return false;
+    }
+    UISettingsSaveString(Netplay_Nickname, Nickname);
+    return true;
 }
 
 void CNetplayStartScreen::SetStatus(const std::string & Text)
@@ -259,6 +304,10 @@ void CNetplayStartScreen::RunLobby(bool IsHost, const std::string & Code)
 
 void CNetplayStartScreen::OnHost(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)
 {
+    if (!SaveNickname())
+    {
+        return;
+    }
     if (SelectedGame() == nullptr)
     {
         SetStatus("Pick Pokemon Stadium 2 first: choose your games folder or open a game file.");
@@ -269,6 +318,10 @@ void CNetplayStartScreen::OnHost(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)
 
 void CNetplayStartScreen::OnJoin(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)
 {
+    if (!SaveNickname())
+    {
+        return;
+    }
     CNetplayJoinDlg Join;
     if (Join.DoModal(m_hWnd) != IDOK)
     {

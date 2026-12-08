@@ -1,4 +1,5 @@
 #pragma once
+#include <Common/path.h>
 #include <Project64-core/N64System/Rollback/StateStream.h>
 #include <Project64-core/Settings/DebugSettings.h>
 #include <vector>
@@ -32,6 +33,17 @@ public:
     {
         m_RollbackMode = Enabled;
     }
+    // Netplay: both players run from the host's save, frozen when the game
+    // starts. With an image set, rollback mode reads the chip from it instead
+    // of the .fla file (an empty image is an erased chip). nullptr clears it.
+    static void SetNetplayImage(const std::vector<uint8_t> * Image);
+    // Joiner: the host's save is still on its way. The first read of the chip
+    // calls Wait, which must call SetNetplayImage before it returns.
+    typedef void (*WaitForImageFn)(void * Context);
+    static void SetNetplayImagePending(WaitForImageFn Wait, void * Context);
+    // Reads this game's .fla file without creating or changing it. False and
+    // an empty Data when there is no save yet.
+    static bool ReadSaveFile(std::vector<uint8_t> & Data);
     static uint32_t WritesSinceReset;
     enum
     {
@@ -47,7 +59,13 @@ private:
     bool LoadMemoryImage();
     void WriteBlock(const uint8_t * Data, uint32_t Size);
 
+    static CPath SaveFilePath();
+
     static bool m_RollbackMode;
+    static bool m_HasNetplayImage;
+    static WaitForImageFn m_WaitForImage;
+    static void * m_WaitContext;
+    static std::vector<uint8_t> m_NetplayImage;
     std::vector<uint8_t> m_Memory; // whole chip, only used in rollback mode
     uint8_t * m_FlashRamPointer;
     Modes m_FlashFlag;

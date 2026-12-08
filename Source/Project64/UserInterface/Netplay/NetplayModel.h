@@ -52,6 +52,22 @@ std::string FilterNickname(const std::string & Text);
 std::string NormalizeConnectCode(const std::string & Text);
 bool IsValidConnectCode(const std::string & Code);
 
+// What the joiner typed: a connect code, or the host's address while there
+// is no connect-code server ("192.168.1.20", "192.168.1.20:51064",
+// "localhost", "my-pc.local:51064").
+struct JoinTarget
+{
+    enum Kind
+    {
+        Invalid,
+        ConnectCode,
+        Address,
+    };
+    Kind What = Invalid;
+    std::string Text; // normalized code, or the address as typed without spaces
+};
+JoinTarget ParseJoinText(const std::string & Text);
+
 // ---------------------------------------------------------------------------
 // ROM files
 // ---------------------------------------------------------------------------
@@ -151,6 +167,18 @@ struct CompatResult
 };
 
 CompatResult CheckCompatibility(const CompatInfo & Host, const CompatInfo & Joiner);
+
+// GLideN64 can copy what it drew back into N64 memory (copyToRDRAM,
+// copyDepthToRDRAM). That depends on the PC's graphics card and timing, so it
+// makes the two games drift apart. Netplay needs both off for the game. Each
+// player checks their own GLideN64.ini / GLideN64.custom.ini (the text of the
+// files; empty if missing) and sends the answer as the synced setting below,
+// so the other side can show it too.
+extern const char * const GfxSyncKey; // SyncedSetting::Key
+extern const char * const GfxSyncOk;  // SyncedSetting::Value when it is safe
+// Empty when safe, otherwise one sentence for the lobby banner.
+std::string GlidenSyncProblem(const std::string & MainIni, const std::string & CustomIni, const std::string & InternalName);
+SyncedSetting GlidenSyncSetting(const std::string & Problem);
 
 // Keeps the joiner's own values so they come back when the joiner leaves.
 class SessionOverrides

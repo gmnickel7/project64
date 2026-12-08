@@ -205,14 +205,15 @@ void CSystemEvents::ExecuteEvents()
             }
             break;
         case SysEvent_PauseCPU_AppLostFocus:
-            if (!g_Settings->LoadBool(GameRunning_CPU_Paused))
+            // Netplay never pauses on its own: the other player would stall and drop
+            if (!g_Settings->LoadBool(GameRunning_CPU_Paused) && !m_System.IsNetplayActive())
             {
                 g_Settings->SaveDword(GameRunning_CPU_PausedType, PauseType_AppLostFocus);
                 bPause = true;
             }
             break;
         case SysEvent_PauseCPU_AppLostActive:
-            if (!g_Settings->LoadBool(GameRunning_CPU_Paused))
+            if (!g_Settings->LoadBool(GameRunning_CPU_Paused) && !m_System.IsNetplayActive())
             {
                 g_Settings->SaveDword(GameRunning_CPU_PausedType, PauseType_AppLostActive);
                 bPause = true;

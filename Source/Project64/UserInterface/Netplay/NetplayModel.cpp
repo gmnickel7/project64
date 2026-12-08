@@ -1,6 +1,10 @@
 #include "stdafx.h"
 
 #include "NetplayModel.h"
+#include <ctype.h>
+#include <map>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 namespace Netplay
@@ -97,6 +101,56 @@ std::string NormalizeConnectCode(const std::string & Text)
 bool IsValidConnectCode(const std::string & Code)
 {
     return !Code.empty() && NormalizeConnectCode(Code) == Code;
+}
+
+JoinTarget ParseJoinText(const std::string & Text)
+{
+    JoinTarget Target;
+    std::string Code = NormalizeConnectCode(Text);
+    if (!Code.empty())
+    {
+        Target.What = JoinTarget::ConnectCode;
+        Target.Text = Code;
+        return Target;
+    }
+    std::string Address;
+    for (size_t i = 0; i < Text.size(); i++)
+    {
+        if (Text[i] != ' ' && Text[i] != '\t')
+        {
+            Address += Text[i];
+        }
+    }
+    size_t Colon = Address.find(':');
+    std::string Host = Address.substr(0, Colon);
+    if (Host.empty() || Host.size() > 253 || Host[0] == '.' || Host[0] == '-')
+    {
+        return Target;
+    }
+    for (size_t i = 0; i < Host.size(); i++)
+    {
+        char c = Host[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-'))
+        {
+            return Target;
+        }
+    }
+    if (Colon != std::string::npos)
+    {
+        std::string Port = Address.substr(Colon + 1);
+        if (Port.empty() || Port.size() > 5 || Port.find_first_not_of("0123456789") != std::string::npos)
+        {
+            return Target;
+        }
+        long Value = atol(Port.c_str());
+        if (Value < 1 || Value > 65535)
+        {
+            return Target;
+        }
+    }
+    Target.What = JoinTarget::Address;
+    Target.Text = Address;
+    return Target;
 }
 
 static uint32_t ReadBigEndian32(const uint8_t * p)
@@ -311,9 +365,172 @@ static std::string CrcText(uint32_t Crc1, uint32_t Crc2)
     return Text;
 }
 
+// ---------------------------------------------------------------------------
+// GLideN64 frame buffer copies
+// ---------------------------------------------------------------------------
+
+const char * const GfxSyncKey = "GfxSync";
+const char * const GfxSyncOk = "OK";
+
+typedef std::map<std::string, std::map<std::string, std::string>> IniSections;
+
+static std::string TrimText(const std::string & Text)
+{
+    size_t Start = Text.find_first_not_of(" \t\r\n");
+    if (Start == std::string::npos)
+    {
+        return "";
+    }
+    size_t End = Text.find_last_not_of(" \t\r\n");
+    return Text.substr(Start, End - Start + 1);
+}
+
+static IniSections ParseIni(const std::string & Text)
+{
+    IniSections Sections;
+    std::string Section;
+    size_t Pos = 0;
+    while (Pos < Text.size())
+    {
+        size_t End = Text.find('\n', Pos);
+        if (End == std::string::npos)
+        {
+            End = Text.size();
+        }
+        std::string Line = TrimText(Text.substr(Pos, End - Pos));
+        Pos = End + 1;
+        if (Line.empty() || Line[0] == ';' || Line[0] == '#')
+        {
+            continue;
+        }
+        if (Line[0] == '[' && Line[Line.size() - 1] == ']')
+        {
+            Section = Line.substr(1, Line.size() - 2);
+            Sections[Section];
+            continue;
+        }
+        size_t Equals = Line.find('=');
+        if (Equals != std::string::npos)
+        {
+            Sections[Section][TrimText(Line.substr(0, Equals))] = TrimText(Line.substr(Equals + 1));
+        }
+    }
+    return Sections;
+}
+
+static bool FindIniValue(const IniSections & Ini, const std::string & Section, const std::string & Key, std::string & Value)
+{
+    IniSections::const_iterator s = Ini.find(Section);
+    if (s == Ini.end())
+    {
+        return false;
+    }
+    std::map<std::string, std::string>::const_iterator k = s->second.find(Key);
+    if (k == s->second.end())
+    {
+        return false;
+    }
+    Value = k->second;
+    return true;
+}
+
+// GLideN64 keeps settings as "group\key" inside a profile section ([User]).
+// Files older than profiles have [group] sections with plain keys instead.
+static void ReadGlidenValue(const IniSections & Ini, const std::string & Profile, const char * Group, const char * Key, int & Value)
+{
+    std::string Text;
+    if (FindIniValue(Ini, Profile, std::string(Group) + "\\" + Key, Text) || FindIniValue(Ini, Group, Key, Text))
+    {
+        Value = atoi(Text.c_str());
+    }
+}
+
+// How GLideN64 names a game's section in GLideN64.custom.ini: the header name
+// in capitals, spaces as %20. Files saved by the Qt build also encode other
+// symbols (& as %26), so both spellings are tried.
+static std::string GlidenRomSection(const std::string & InternalName, bool EncodeAll)
+{
+    std::string Name;
+    for (size_t i = 0; i < InternalName.size(); i++)
+    {
+        unsigned char c = (unsigned char)InternalName[i];
+        if (c == ' ' || (EncodeAll && !isalnum(c) && c < 0x80 && c != '-' && c != '_' && c != '.' && c != '\''))
+        {
+            char Hex[4];
+            snprintf(Hex, sizeof(Hex), "%%%02X", c);
+            Name += Hex;
+        }
+        else
+        {
+            Name += (char)toupper(c);
+        }
+    }
+    return Name;
+}
+
+std::string GlidenSyncProblem(const std::string & MainIni, const std::string & CustomIni, const std::string & InternalName)
+{
+    // GLideN64's own defaults: per-game settings on, both copies on
+    int EnableCustom = 1, CopyColor = 2, CopyDepth = 2;
+    IniSections Main = ParseIni(MainIni);
+    std::string Profile = "User";
+    FindIniValue(Main, "General", "profile", Profile);
+    ReadGlidenValue(Main, Profile, "generalEmulation", "enableCustomSettings", EnableCustom);
+    ReadGlidenValue(Main, Profile, "frameBufferEmulation", "copyToRDRAM", CopyColor);
+    ReadGlidenValue(Main, Profile, "frameBufferEmulation", "copyDepthToRDRAM", CopyDepth);
+
+    if (EnableCustom != 0)
+    {
+        IniSections Custom = ParseIni(CustomIni);
+        std::string Section = GlidenRomSection(InternalName, false);
+        if (Custom.find(Section) == Custom.end())
+        {
+            Section = GlidenRomSection(InternalName, true);
+        }
+        ReadGlidenValue(Custom, Section, "frameBufferEmulation", "copyToRDRAM", CopyColor);
+        ReadGlidenValue(Custom, Section, "frameBufferEmulation", "copyDepthToRDRAM", CopyDepth);
+    }
+    if (CopyColor == 0 && CopyDepth == 0)
+    {
+        return "";
+    }
+    std::string Which = "\"Copy depth buffer to RDRAM\"";
+    if (CopyColor != 0 && CopyDepth != 0)
+    {
+        Which = "\"Copy color buffer to RDRAM\" and \"Copy depth buffer to RDRAM\"";
+    }
+    else if (CopyColor != 0)
+    {
+        Which = "\"Copy color buffer to RDRAM\"";
+    }
+    return "GLideN64's " + Which + " must be off for netplay (they make the two games drift apart). Turn them off in GLideN64's Frame buffer settings, or turn on its per-game settings.";
+}
+
+SyncedSetting GlidenSyncSetting(const std::string & Problem)
+{
+    SyncedSetting Setting;
+    Setting.Key = GfxSyncKey;
+    Setting.Label = "Graphics memory copies";
+    Setting.Value = Problem.empty() ? GfxSyncOk : Problem;
+    return Setting;
+}
+
 CompatResult CheckCompatibility(const CompatInfo & Host, const CompatInfo & Joiner)
 {
     CompatResult Result;
+    // GLideN64 copies are a per-PC problem the popup can't fix: each player
+    // has to change their own graphics settings
+    for (int Side = 0; Side < 2; Side++)
+    {
+        const CompatInfo & Info = Side == 0 ? Host : Joiner;
+        for (size_t i = 0; i < Info.Settings.size(); i++)
+        {
+            if (Info.Settings[i].Key == GfxSyncKey && Info.Settings[i].Value != GfxSyncOk)
+            {
+                Result.Blockers.push_back((Side == 0 ? "Host: " : "Player 2: ") + Info.Settings[i].Value);
+            }
+        }
+    }
     if (Host.RomCrc1 != Joiner.RomCrc1 || Host.RomCrc2 != Joiner.RomCrc2)
     {
         Result.Blockers.push_back("You need the same game file as the host: " + Host.RomName + " (" + CrcText(Host.RomCrc1, Host.RomCrc2) + ").");
@@ -330,6 +547,10 @@ CompatResult CheckCompatibility(const CompatInfo & Host, const CompatInfo & Join
     for (size_t h = 0; h < Host.Settings.size(); h++)
     {
         const SyncedSetting & HostSetting = Host.Settings[h];
+        if (HostSetting.Key == GfxSyncKey)
+        {
+            continue; // handled above
+        }
         std::string Yours = "(not set)";
         for (size_t j = 0; j < Joiner.Settings.size(); j++)
         {
@@ -435,7 +656,8 @@ LobbyLayout ComputeLobbyLayout(int ClientWidth, int ClientHeight, const DialogUn
     // Header: Lobby [code][Copy] .......... Ping 38 ms [Leave]
     int y = MarginY;
     L.Title = MakeRect(Left, y + TextOffset, u.X(28), TextH);
-    L.Code = MakeRect(L.Title.Right + GapX, y, u.X(60), ButtonH);
+    // Wide enough for the host's address, e.g. "192.168.100.200:51064"
+    L.Code = MakeRect(L.Title.Right + GapX, y, u.X(100), ButtonH);
     L.Copy = MakeRect(L.Code.Right + GapX, y, u.X(40), ButtonH);
     L.Leave = MakeRect(Right - u.X(50), y, u.X(50), ButtonH);
     L.Ping = MakeRect(L.Leave.Left - GapX - u.X(80), y + TextOffset, u.X(80), TextH);

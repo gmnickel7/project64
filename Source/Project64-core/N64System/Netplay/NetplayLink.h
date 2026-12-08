@@ -1,0 +1,160 @@
+#pragma once
+// One UDP connection between the host and the joiner.
+//
+// Two kinds of messages travel over it, as in the design doc's two channels:
+//  - Reliable: delivered once, in order (lobby info, save data, start, quit).
+//    Resent until acknowledged, at most 64 in flight.
+//  - Unreliable: sent once, may be lost or reordered (input packets, which
+//    repeat every unacknowledged input so a lost packet costs nothing).
+//
+// Guess: the design names ENet for this. A small built-in layer keeps the
+// build free of a new library; it can be swapped for ENet without touching
+// the rollback code, since only CNetplaySession uses this class.
+//
+// A background thread receives packets, acknowledges them, answers pings and
+// resends, so the link stays alive while the game is loading or paused.
+// All public methods are safe to call from any thread.
+#include "NetplaySocket.h"
+#include <atomic>
+#include <condition_variable>
+#include <deque>
+#include <map>
+#include <mutex>
+#include <stdint.h>
+#include <string>
+#include <thread>
+#include <vector>
+
+class CNetplayLink
+{
+public:
+    enum State
+    {
+        State_Idle,
+        State_Listening,  // host, waiting for a joiner
+        State_Connecting, // joiner, saying hello until the host answers
+        State_Connected,
+        State_Closed, // see CloseReason()
+    };
+
+    enum
+    {
+        ProtocolVersion = 1,
+        MaxPayload = 1100, // keeps every datagram under common path MTUs
+    };
+
+    CNetplayLink();
+    ~CNetplayLink();
+
+    bool Host(uint16_t Port);
+    bool Join(const NetAddress & HostAddress);
+    // Sends a goodbye (best effort) and closes the socket
+    void Close(const std::string & Reason);
+
+    // Waits up to TimeoutMs for a message (reliable or unreliable) to be
+    // waiting, or the link to close. Returns true if one is waiting.
+    bool WaitForMessage(int TimeoutMs);
+
+    State GetState();
+    std::string CloseReason();
+    NetAddress PeerAddress();
+    uint16_t LocalPort();
+    // Smoothed round trip in milliseconds, 0 until measured
+    double RttMs();
+    // Milliseconds since anything arrived from the peer
+    double SilentMs();
+    // Silence longer than this closes the link ("connection lost")
+    void SetTimeoutMs(double Ms);
+
+    void SendReliable(const std::vector<uint8_t> & Message);
+    bool PopReliable(std::vector<uint8_t> & Message);
+    // How many reliable messages are not yet acknowledged
+    size_t ReliablePending();
+
+    void SendUnreliable(const std::vector<uint8_t> & Message);
+    bool PopUnreliable(std::vector<uint8_t> & Message);
+
+    // Testing a bad connection on one PC: every packet this side receives is
+    // held back LagMs plus up to JitterMs (so packets can arrive out of order),
+    // and LossPercent of them are dropped. Also read from the environment
+    // variable PJ64_NETPLAY_SIM="lag,jitter,loss[,every,hold,drop]", e.g.
+    // "40,10,2" or "40,10,2,8,300,150".
+    void SetSimulation(double LagMs, double JitterMs, double LossPercent);
+    // Bad moments, like Wi-Fi hiccups: every EverySec seconds, packets stop
+    // for HoldMs and then all arrive at once, then for DropMs more they are
+    // lost. 0 turns it off.
+    void SetSpikes(double EverySec, double HoldMs, double DropMs);
+
+    // Microseconds on a steady clock, the same clock every netplay timer uses
+    static double NowUs();
+
+private:
+    CNetplayLink(const CNetplayLink &);
+    CNetplayLink & operator=(const CNetplayLink &);
+
+    enum PacketType
+    {
+        Pkt_Hello = 1,
+        Pkt_Welcome = 2,
+        Pkt_Busy = 3,
+        Pkt_Reliable = 4,
+        Pkt_Ack = 5,
+        Pkt_Unreliable = 6,
+        Pkt_Ping = 7,
+        Pkt_Pong = 8,
+        Pkt_Bye = 9,
+    };
+
+    struct OUTGOING
+    {
+        std::vector<uint8_t> Packet;
+        double LastSentUs;
+        uint32_t Sends;
+    };
+
+    void ThreadMain();
+    void Start();
+    void Stop();
+    void PollLocked(double Now);
+    void HandlePacket(const NetAddress & From, const uint8_t * Data, size_t Size);
+    void SendRaw(const std::vector<uint8_t> & Packet);
+    void SendControl(uint8_t Type, uint32_t Value = 0);
+    void Connected(const NetAddress & Peer);
+    void CloseLocked(const std::string & Reason, bool SayBye);
+    void FillWindow(double Now);
+
+    std::recursive_mutex m_Lock;
+    std::condition_variable_any m_Arrived;
+    std::thread m_Thread;
+    std::atomic<bool> m_StopThread;
+    CUdpSocket m_Socket;
+    State m_State;
+    std::string m_CloseReason;
+    NetAddress m_Peer;
+    uint32_t m_SessionId; // chosen by the joiner, echoed by the host
+    double m_LastHeardUs;
+    double m_LastHelloUs;
+    double m_LastPingUs;
+    double m_RttMs;
+    double m_TimeoutMs;
+
+    // Reliable channel
+    uint32_t m_NextSendSeq;
+    uint32_t m_NextRecvSeq;
+    std::deque<std::vector<uint8_t>> m_SendQueue; // waiting for room in the window
+    std::map<uint32_t, OUTGOING> m_InFlight;
+    std::map<uint32_t, std::vector<uint8_t>> m_OutOfOrder;
+    std::deque<std::vector<uint8_t>> m_ReliableIn;
+    std::deque<std::vector<uint8_t>> m_UnreliableIn;
+
+    // Simulated bad connection (receive side)
+    double m_SimLagMs;
+    double m_SimJitterMs;
+    double m_SimLossPercent;
+    uint32_t m_SimRandom;
+    double m_SpikeEveryUs;
+    double m_SpikeHoldUs;
+    double m_SpikeDropUs;
+    double m_SimStartUs;
+    std::multimap<double, std::pair<NetAddress, std::vector<uint8_t>>> m_SimHeld;
+};

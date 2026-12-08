@@ -185,10 +185,107 @@ static std::string CpuTypeName(uint32_t Type)
     }
 }
 
-static std::string OnOff(bool Value)
+// The per-game settings that must match between players. Values are read and
+// written through the game's own settings section, the way Project64 edits
+// settings for a game that is not running (Game_TempLoaded stops plugins
+// reloading). Unverified until checked on a Windows build: that the values
+// match what the game uses once it is running.
+struct NetplayGameSetting
 {
-    return Value ? "On" : "Off";
+    const char * Key;
+    const char * Label;
+    SettingID Id;
+    bool IsBool;
+};
+
+static const NetplayGameSetting g_NetplayGameSettings[] = {
+    {"CpuType", "CPU core", Game_CpuType, false},
+    {"CounterFactor", "Counter factor", Game_CounterFactor, false},
+    {"RDRamSize", "Memory size", Game_RDRamSize, false},
+    {"32Bit", "32-bit engine", Game_32Bit, true},
+    {"DelaySI", "Delay SI", Game_DelaySI, false},
+    {"FixedAudio", "Fixed audio timing", Game_FixedAudio, true},
+    {"SyncViaAudio", "Sync using audio", Game_SyncViaAudio, true},
+    {"ViRefreshRate", "Vertical interrupts per frame", Game_ViRefreshRate, false},
+    {"AiCountPerBytes", "Audio counts per byte", Game_AiCountPerBytes, false},
+};
+
+static std::string DisplayValue(const NetplayGameSetting & Setting, uint32_t Raw)
+{
+    if (Setting.IsBool)
+    {
+        return Raw != 0 ? "On" : "Off";
+    }
+    if (Setting.Id == Game_CpuType)
+    {
+        return CpuTypeName(Raw);
+    }
+    if (Setting.Id == Game_RDRamSize)
+    {
+        return stdstr_f("%u MB", Raw / 0x100000);
+    }
+    if (Setting.Id == Game_DelaySI && Raw == 0)
+    {
+        return "Off";
+    }
+    return stdstr_f("%u", Raw);
 }
+
+static uint32_t LoadGameSetting(const NetplayGameSetting & Setting)
+{
+    return Setting.IsBool ? (g_Settings->LoadBool(Setting.Id) ? 1u : 0u) : g_Settings->LoadDword(Setting.Id);
+}
+
+static void SaveGameSetting(const NetplayGameSetting & Setting, uint32_t Raw)
+{
+    // Saving a value equal to the game's default removes the override, so
+    // restoring never leaves a stray per-game setting behind.
+    if (Setting.IsBool)
+    {
+        g_Settings->SaveBool(Setting.Id, Raw != 0);
+    }
+    else
+    {
+        g_Settings->SaveDword(Setting.Id, Raw);
+    }
+}
+
+static const NetplayGameSetting * FindGameSetting(const std::string & Key)
+{
+    for (size_t i = 0; i < sizeof(g_NetplayGameSettings) / sizeof(g_NetplayGameSettings[0]); i++)
+    {
+        if (Key == g_NetplayGameSettings[i].Key)
+        {
+            return &g_NetplayGameSettings[i];
+        }
+    }
+    return nullptr;
+}
+
+// Points the game settings at one game while it is in scope
+class CNetplayGameKey
+{
+public:
+    explicit CNetplayGameKey(const std::string & IniKey) :
+        m_WasTempLoaded(g_Settings->LoadBool(Game_TempLoaded)),
+        m_OldKey(g_Settings->LoadStringVal(Game_IniKey))
+    {
+        g_Settings->SaveBool(Game_TempLoaded, true);
+        g_Settings->SaveString(Game_IniKey, IniKey);
+    }
+    ~CNetplayGameKey()
+    {
+        g_Settings->SaveString(Game_IniKey, m_OldKey);
+        g_Settings->SaveBool(Game_TempLoaded, m_WasTempLoaded);
+    }
+
+private:
+    CNetplayGameKey(const CNetplayGameKey &);
+    CNetplayGameKey & operator=(const CNetplayGameKey &);
+
+    bool m_WasTempLoaded;
+    std::string m_OldKey;
+};
 
 Netplay::CompatInfo NetplayLocalCompatInfo(const NetplayGameFile & Game)
 {
@@ -200,43 +297,80 @@ Netplay::CompatInfo NetplayLocalCompatInfo(const NetplayGameFile & Game)
     Info.RomCrc2 = Game.Header.Crc2;
     Info.RomName = Game.DisplayName;
 
-    // Read this game's settings without running it, the way Project64 does
-    // for a temporarily loaded game (Game_TempLoaded stops plugins reloading).
-    // Unverified: needs checking on a Windows build that the values match
-    // what the game uses once it is running.
-    bool WasTempLoaded = g_Settings->LoadBool(Game_TempLoaded);
-    std::string OldKey = g_Settings->LoadStringVal(Game_IniKey);
-    g_Settings->SaveBool(Game_TempLoaded, true);
-    g_Settings->SaveString(Game_IniKey, Netplay::RomIniKey(Game.Header));
-
-    struct
-    {
-        const char * Key;
-        const char * Label;
-        std::string Value;
-    } Items[] = {
-        {"CpuType", "CPU core", CpuTypeName(g_Settings->LoadDword(Game_CpuType))},
-        {"CounterFactor", "Counter factor", stdstr_f("%u", g_Settings->LoadDword(Game_CounterFactor))},
-        {"RDRamSize", "Memory size", stdstr_f("%u MB", g_Settings->LoadDword(Game_RDRamSize) / 0x100000)},
-        {"32Bit", "32-bit engine", OnOff(g_Settings->LoadBool(Game_32Bit))},
-        {"DelaySI", "Delay SI", g_Settings->LoadDword(Game_DelaySI) == 0 ? std::string("Off") : stdstr_f("%u", g_Settings->LoadDword(Game_DelaySI))},
-        {"FixedAudio", "Fixed audio timing", OnOff(g_Settings->LoadBool(Game_FixedAudio))},
-        {"SyncViaAudio", "Sync using audio", OnOff(g_Settings->LoadBool(Game_SyncViaAudio))},
-        {"ViRefreshRate", "Vertical interrupts per frame", stdstr_f("%u", g_Settings->LoadDword(Game_ViRefreshRate))},
-        {"AiCountPerBytes", "Audio counts per byte", stdstr_f("%u", g_Settings->LoadDword(Game_AiCountPerBytes))},
-    };
-    for (size_t i = 0; i < sizeof(Items) / sizeof(Items[0]); i++)
+    CNetplayGameKey Key(Netplay::RomIniKey(Game.Header));
+    for (size_t i = 0; i < sizeof(g_NetplayGameSettings) / sizeof(g_NetplayGameSettings[0]); i++)
     {
         Netplay::SyncedSetting Setting;
-        Setting.Key = Items[i].Key;
-        Setting.Label = Items[i].Label;
-        Setting.Value = Items[i].Value;
+        Setting.Key = g_NetplayGameSettings[i].Key;
+        Setting.Label = g_NetplayGameSettings[i].Label;
+        Setting.Raw = LoadGameSetting(g_NetplayGameSettings[i]);
+        Setting.Value = DisplayValue(g_NetplayGameSettings[i], Setting.Raw);
         Info.Settings.push_back(Setting);
     }
-
-    g_Settings->SaveString(Game_IniKey, OldKey);
-    g_Settings->SaveBool(Game_TempLoaded, WasTempLoaded);
     return Info;
+}
+
+void NetplayApplySessionSettings(const NetplayGameFile & Game, const std::vector<Netplay::SyncedSetting> & Host)
+{
+    // Only one set of session changes at a time
+    NetplayRestoreSessionSettings();
+
+    std::string IniKey = Netplay::RomIniKey(Game.Header);
+    CNetplayGameKey Key(IniKey);
+    std::string Restore;
+    for (size_t i = 0; i < Host.size(); i++)
+    {
+        const NetplayGameSetting * Setting = FindGameSetting(Host[i].Key);
+        if (Setting == nullptr)
+        {
+            continue;
+        }
+        uint32_t Current = LoadGameSetting(*Setting);
+        if (Current == Host[i].Raw)
+        {
+            continue;
+        }
+        Restore += stdstr_f("%s=%u;", Setting->Key, Current);
+        SaveGameSetting(*Setting, Host[i].Raw);
+    }
+    // Written to disk at once, so the joiner's own values come back on the
+    // next launch even if Project64 closes unexpectedly mid-session.
+    UISettingsSaveString(Netplay_RestoreSettings, Restore.empty() ? "" : IniKey + "|" + Restore);
+}
+
+void NetplayRestoreSessionSettings()
+{
+    std::string Restore = UISettingsLoadStringVal(Netplay_RestoreSettings);
+    if (Restore.empty())
+    {
+        return;
+    }
+    size_t Bar = Restore.find('|');
+    if (Bar != std::string::npos)
+    {
+        CNetplayGameKey Key(Restore.substr(0, Bar));
+        size_t Pos = Bar + 1;
+        while (Pos < Restore.size())
+        {
+            size_t End = Restore.find(';', Pos);
+            if (End == std::string::npos)
+            {
+                End = Restore.size();
+            }
+            std::string Item = Restore.substr(Pos, End - Pos);
+            size_t Equals = Item.find('=');
+            if (Equals != std::string::npos)
+            {
+                const NetplayGameSetting * Setting = FindGameSetting(Item.substr(0, Equals));
+                if (Setting != nullptr)
+                {
+                    SaveGameSetting(*Setting, (uint32_t)strtoul(Item.c_str() + Equals + 1, nullptr, 10));
+                }
+            }
+            Pos = End + 1;
+        }
+    }
+    UISettingsSaveString(Netplay_RestoreSettings, "");
 }
 
 void NetplayApplyLockedGfxPlugin()

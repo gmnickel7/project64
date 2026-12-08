@@ -42,5 +42,11 @@ NetplayPickResult NetplayPickFile(HWND Parent, const std::string & StartFolder, 
 // Nickname from Settings > Netplay. Makes one up (Player1234) the first time.
 std::string NetplayNickname();
 Netplay::CompatInfo NetplayLocalCompatInfo(const NetplayGameFile & Game);
+// Joiner: puts the host's values into this game's settings for the online
+// session, remembering the joiner's own values (kept on disk until restored).
+void NetplayApplySessionSettings(const NetplayGameFile & Game, const std::vector<Netplay::SyncedSetting> & Host);
+// Puts the joiner's own values back. Safe to call any time; also run at
+// startup in case Project64 closed mid-session.
+void NetplayRestoreSessionSettings();
 // Puts the locked graphics plugin in place for both players.
 void NetplayApplyLockedGfxPlugin();

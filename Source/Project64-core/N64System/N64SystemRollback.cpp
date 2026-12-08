@@ -26,11 +26,11 @@
 static const uint32_t RollbackStateMagic = 0x31304252; // 'RB01'
 static const uint32_t RollbackPageSize = 0x1000;
 
-#define ROLLBACK_SECTION_MARK(name)                    \
-    if (Sections != nullptr)                           \
-    {                                                  \
+#define ROLLBACK_SECTION_MARK(name)                       \
+    if (Sections != nullptr)                              \
+    {                                                     \
         ROLLBACK_SECTION Section = {name, Buffer.size()}; \
-        Sections->push_back(Section);                  \
+        Sections->push_back(Section);                     \
     }
 
 bool CN64System::SaveStateToBuffer(std::vector<uint8_t> & Buffer, ROLLBACK_SECTIONS * Sections)

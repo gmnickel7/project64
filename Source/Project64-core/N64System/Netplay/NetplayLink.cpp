@@ -35,6 +35,11 @@ CNetplayLink::CNetplayLink() :
     m_ServerAskedUs(0),
     m_Registered(false),
     m_LastPunchUs(0),
+    m_RelayToken(0),
+    m_Relay(false),
+    m_InRelay(false),
+    m_ForceRelay(false),
+    m_FoundUs(0),
     m_LastHeardUs(0),
     m_LastHelloUs(0),
     m_LastPingUs(0),
@@ -51,6 +56,8 @@ CNetplayLink::CNetplayLink() :
     m_SpikeDropUs(0),
     m_SimStartUs(NowUs())
 {
+    const char * Force = getenv("PJ64_NETPLAY_FORCE_RELAY");
+    m_ForceRelay = Force != nullptr && Force[0] == '1';
     const char * Sim = getenv("PJ64_NETPLAY_SIM");
     if (Sim != nullptr && Sim[0] != '\0')
     {
@@ -135,6 +142,8 @@ bool CNetplayLink::Host(uint16_t Port)
     m_Registered = false;
     m_Introduced.clear();
     m_Candidates.clear();
+    m_RelayToken = 0;
+    m_Relay = false;
     m_State = State_Listening;
     m_LastHeardUs = NowUs();
     Start();
@@ -160,6 +169,8 @@ bool CNetplayLink::Join(const NetAddress & HostAddress)
     m_Registered = false;
     m_Introduced.clear();
     m_Candidates.clear();
+    m_RelayToken = 0;
+    m_Relay = false;
     if (HostAddress.Valid())
     {
         m_Candidates.push_back(HostAddress);
@@ -325,6 +336,7 @@ void CNetplayLink::HandleServer(const uint8_t * Data, size_t Size)
     case NetplayMatch::Pkt_Found:
     {
         std::string Code = r.Str(), Public = r.Str(), Local = r.Str(), Fingerprint = r.Str();
+        uint32_t Token = r.U32();
         if (r.Bad() || m_State != State_Connecting || Code != m_Code || !m_Candidates.empty())
         {
             break;
@@ -347,6 +359,8 @@ void CNetplayLink::HandleServer(const uint8_t * Data, size_t Size)
         }
         m_Peer = m_Candidates[0];
         m_ExpectedFingerprint = Fingerprint;
+        m_RelayToken = Token;
+        m_FoundUs = NowUs();
         m_LastHelloUs = 0;
         m_LastHeardUs = NowUs(); // a fresh wait for the host itself
         break;
@@ -377,6 +391,7 @@ void CNetplayLink::HandleServer(const uint8_t * Data, size_t Size)
     case NetplayMatch::Pkt_Incoming:
     {
         std::string Public = r.Str(), Local = r.Str(), Fingerprint = r.Str();
+        uint32_t Token = r.U32();
         if (r.Bad() || m_State != State_Listening)
         {
             break;
@@ -391,7 +406,12 @@ void CNetplayLink::HandleServer(const uint8_t * Data, size_t Size)
         {
             Joiner.Addresses.push_back(Address);
         }
+        if (Joiner.Addresses.empty())
+        {
+            break;
+        }
         Joiner.Fingerprint = Fingerprint;
+        Joiner.RelayToken = Token;
         Joiner.SinceUs = NowUs();
         m_Introduced.push_back(Joiner);
         m_LastPunchUs = 0; // punch now
@@ -525,7 +545,30 @@ bool CNetplayLink::WaitForMessage(int TimeoutMs)
 
 void CNetplayLink::SendDatagram(const uint8_t * Data, size_t Size)
 {
+    if (m_Relay)
+    {
+        SendViaRelay(Data, Size);
+        return;
+    }
     m_Socket.SendTo(m_Peer, Data, Size);
+}
+
+void CNetplayLink::SendViaRelay(const uint8_t * Data, size_t Size)
+{
+    std::vector<uint8_t> Packet;
+    Packet.reserve(Size + 7);
+    CNetWriter w(Packet);
+    w.U8(NetplayMatch::Pkt_Relay);
+    w.U16(NetplayMatch::Version);
+    w.U32(m_RelayToken);
+    w.Bytes(Data, Size);
+    m_Socket.SendTo(m_Server, Packet.data(), Packet.size());
+}
+
+bool CNetplayLink::Relayed()
+{
+    std::lock_guard<std::recursive_mutex> Guard(m_Lock);
+    return m_Relay;
 }
 
 void CNetplayLink::SendDatagramTo(const NetAddress & To, const uint8_t * Data, size_t Size)
@@ -742,9 +785,17 @@ void CNetplayLink::PollLocked(double Now)
         w.U8(Pkt_Hello);
         w.U32(m_SessionId);
         w.U16(ProtocolVersion);
-        for (size_t i = 0; i < m_Candidates.size(); i++)
+        if (!m_ForceRelay)
         {
-            SendDatagramTo(m_Candidates[i], Packet.data(), Packet.size());
+            for (size_t i = 0; i < m_Candidates.size(); i++)
+            {
+                SendDatagramTo(m_Candidates[i], Packet.data(), Packet.size());
+            }
+        }
+        // Nothing back directly for a while: try through the server too
+        if (m_UseServer && m_RelayToken != 0 && (m_ForceRelay || Now - m_FoundUs >= NetplayMatch::RelayAfterMs * 1000.0))
+        {
+            SendViaRelay(Packet.data(), Packet.size());
         }
     }
     if (m_State == State_Connected)
@@ -816,10 +867,47 @@ void CNetplayLink::HandlePacket(const NetAddress & From, const uint8_t * Data, s
 
     if (NetplayMatch::IsMatchPacket(Data, Size))
     {
-        if (m_UseServer && From == m_Server)
+        if (!m_UseServer || From != m_Server || m_InRelay)
+        {
+            return;
+        }
+        if (Data[0] != NetplayMatch::Pkt_Relay)
         {
             HandleServer(Data, Size);
+            return;
         }
+        // A link packet from the other player, through the server
+        CNetReader r(Data, Size);
+        r.U8();
+        r.U16();
+        uint32_t Token = r.U32();
+        if (r.Bad() || Token == 0)
+        {
+            return;
+        }
+        NetAddress Sender;
+        if (m_State == State_Listening)
+        {
+            for (size_t i = 0; i < m_Introduced.size(); i++)
+            {
+                if (m_Introduced[i].RelayToken == Token)
+                {
+                    Sender = m_Introduced[i].Addresses[0];
+                    m_RelayToken = Token;
+                }
+            }
+        }
+        else if (Token == m_RelayToken)
+        {
+            Sender = m_Peer;
+        }
+        if (!Sender.Valid())
+        {
+            return;
+        }
+        m_InRelay = true;
+        HandlePacket(Sender, Data + 7, Size - 7);
+        m_InRelay = false;
         return;
     }
 
@@ -857,6 +945,7 @@ void CNetplayLink::HandlePacket(const NetAddress & From, const uint8_t * Data, s
                     m_ExpectedFingerprint = m_Introduced[i].Fingerprint;
                 }
             }
+            m_Relay = m_InRelay;
             StartSecuring(From, CNetplayDtls::Role_Server);
             SendControl(Pkt_Welcome);
         }
@@ -897,6 +986,7 @@ void CNetplayLink::HandlePacket(const NetAddress & From, const uint8_t * Data, s
             CloseLocked("The host runs a different netplay version.", false);
             return;
         }
+        m_Relay = m_InRelay;
         StartSecuring(From, CNetplayDtls::Role_Client);
     }
     else if (Type == Pkt_Busy && m_State == State_Connecting)

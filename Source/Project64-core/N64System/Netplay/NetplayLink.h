@@ -55,6 +55,8 @@ public:
 
     bool Host(uint16_t Port);
     bool Join(const NetAddress & HostAddress);
+    // True when packets go through the connect-code server's relay
+    bool Relayed();
     // Through the connect-code server (NetplayMatch.h). The host still takes
     // direct joins by address; ConnectCode() is empty until the server
     // answers, and ServerProblem() says why when it can't.
@@ -142,6 +144,7 @@ private:
     void StartSecuring(const NetAddress & Peer, CNetplayDtls::Role Role);
     void SendDatagram(const uint8_t * Data, size_t Size);
     void SendDatagramTo(const NetAddress & To, const uint8_t * Data, size_t Size);
+    void SendViaRelay(const uint8_t * Data, size_t Size);
     void HandleServer(const uint8_t * Data, size_t Size);
     void PollServer(double Now);
     std::string LocalAddress();
@@ -151,6 +154,7 @@ private:
     {
         std::vector<NetAddress> Addresses; // public, then local
         std::string Fingerprint;
+        uint32_t RelayToken;
         double SinceUs;
     };
     void SendRaw(const std::vector<uint8_t> & Packet);
@@ -182,6 +186,13 @@ private:
     bool m_Registered;
     std::vector<INTRODUCED> m_Introduced; // host: joiners the server named
     std::vector<NetAddress> m_Candidates; // joiner: the host's addresses
+    // Relay through the server (NetplayMatch.h), when direct packets don't
+    // get through
+    uint32_t m_RelayToken;
+    bool m_Relay;      // this connection goes through the relay
+    bool m_InRelay;    // the packet being handled came through the relay
+    bool m_ForceRelay; // test switch PJ64_NETPLAY_FORCE_RELAY=1
+    double m_FoundUs;  // joiner: when the server named the host
     double m_LastPunchUs;
     double m_LastHeardUs;
     double m_LastHelloUs;

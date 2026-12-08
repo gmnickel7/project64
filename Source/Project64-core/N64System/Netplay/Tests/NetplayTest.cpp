@@ -366,7 +366,7 @@ static std::string LoopbackAddress(uint16_t Port)
 
 static void TestConnectCode()
 {
-    printf("Connect code: host gets a code, joiner joins with it, wrong codes and keys are refused\n");
+    printf("Connect code: host gets a code, joiner joins with it (directly and through the relay), wrong codes and keys are refused\n");
     CMatchServer Server;
     CHECK(Server.Open(0));
     std::atomic<bool> Stop(false);
@@ -411,6 +411,32 @@ static void TestConnectCode()
     Joiner.Leave("test over");
     Host.Leave("test over");
 
+    // Through the relay (as when routers block direct packets): the joiner
+    // only talks to the server, which passes packets on
+    setenv("PJ64_NETPLAY_FORCE_RELAY", "1", 1);
+    CNetplaySession RelayJoiner(CNetplaySession::Role_Joiner);
+    unsetenv("PJ64_NETPLAY_FORCE_RELAY");
+    CNetplaySession RelayHost(CNetplaySession::Role_Host);
+    CHECK(RelayHost.Link().HostWithCode(0, ServerAddress));
+    std::string RelayCode;
+    for (int i = 0; i < 500 && RelayCode.empty(); i++)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        RelayCode = RelayHost.Link().ConnectCode();
+    }
+    CHECK(RelayJoiner.Link().JoinWithCode(ServerAddress, RelayCode));
+    CHECK(WaitEvent(RelayJoiner, CNetplaySession::Ev_Connected, e));
+    CHECK(WaitEvent(RelayHost, CNetplaySession::Ev_Connected, e));
+    CHECK(RelayJoiner.Link().Relayed() && RelayHost.Link().Relayed());
+    CHECK(!RelayHost.Link().SecurityCode().empty() && RelayHost.Link().SecurityCode() == RelayJoiner.Link().SecurityCode());
+    NetplayPeerInfo Info;
+    Info.Nickname = "ThroughRelay";
+    RelayJoiner.SendInfo(Info);
+    CHECK(WaitEvent(RelayHost, CNetplaySession::Ev_PeerInfo, e) && e.Info.Nickname == "ThroughRelay");
+    CHECK(Server.RelayCount() >= 1);
+    RelayJoiner.Leave("test over");
+    CHECK(WaitEvent(RelayHost, CNetplaySession::Ev_Closed, e));
+
     // A server (or someone in between) that hands out the wrong key: the
     // joiner reaches the host but refuses it
     CNetplaySession Host2(CNetplaySession::Role_Host);
@@ -438,6 +464,7 @@ static void TestConnectCode()
             w.Str(LoopbackAddress(Host2.Link().LocalPort()));
             w.Str("");
             w.Str(std::string(64, 'A'));
+            w.U32(0); // no relay
             Fake.SendTo(From, Packet.data(), Packet.size());
             Answered = true;
         }

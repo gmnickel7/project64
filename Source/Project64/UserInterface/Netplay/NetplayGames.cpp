@@ -65,7 +65,7 @@ NetplayGameList NetplayScanGameFolder(const std::string & Folder)
             continue;
         }
         NetplayGameFile Game;
-        if (NetplayReadGameFile(Base + stdstr().FromUTF16(FindData.cFileName), Game) && Game.Game != Netplay::Game_NotStadium)
+        if (NetplayReadGameFile(Base + stdstr().FromUTF16(FindData.cFileName), Game) && Netplay::IsNetplayGame(Game.Game))
         {
             Games.push_back(Game);
         }

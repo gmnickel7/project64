@@ -105,6 +105,9 @@ static void TestRomHeader()
     CHECK(ClassifyStadium("POKEMON STADIUM") == Game_Stadium1);
     CHECK(ClassifyStadium("POKEMON STADIUM G&S") == Game_Stadium2);
     CHECK(ClassifyStadium("SUPER MARIO 64") == Game_NotStadium);
+    CHECK(IsNetplayGame(Game_Stadium2));
+    CHECK(!IsNetplayGame(Game_Stadium1));
+    CHECK(!IsNetplayGame(Game_NotStadium));
     CHECK(HasRomExtension("Stadium 2.Z64"));
     CHECK(HasRomExtension("a.v64"));
     CHECK(!HasRomExtension("a.sav"));

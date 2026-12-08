@@ -93,7 +93,7 @@ void CNetplayStartScreen::RescanFolder()
         FolderText.SetWindowText(L"(none chosen)");
         m_Tips.SetText(FolderText, "");
         m_FolderGames.clear();
-        SetStatus("Choose your games folder, or open a game file, to pick Pokemon Stadium or Stadium 2.");
+        SetStatus("Choose your games folder, or open a game file, to pick Pokemon Stadium 2.");
     }
     else if (!NetplayFolderExists(Folder))
     {
@@ -107,7 +107,7 @@ void CNetplayStartScreen::RescanFolder()
         FolderText.SetWindowText(stdstr(Folder).ToUTF16().c_str());
         m_Tips.SetText(FolderText, Folder);
         m_FolderGames = NetplayScanGameFolder(Folder);
-        SetStatus(m_FolderGames.empty() ? "No Pokemon Stadium games were found in your games folder." : "");
+        SetStatus(m_FolderGames.empty() ? "No Pokemon Stadium 2 game was found in your games folder." : "");
     }
     FillGameList();
 }
@@ -207,9 +207,9 @@ void CNetplayStartScreen::OnOpenFile(UINT /*Code*/, int /*Id*/, CWindow /*Contro
         SetStatus("That file is not an N64 game Project64 can read.");
         return;
     }
-    if (Game.Game == Netplay::Game_NotStadium)
+    if (!Netplay::IsNetplayGame(Game.Game))
     {
-        SetStatus("That game is " + Game.DisplayName + ". Netplay supports Pokemon Stadium and Pokemon Stadium 2 for now.");
+        SetStatus("That game is " + Game.DisplayName + ". Netplay supports Pokemon Stadium 2 for now.");
         return;
     }
     m_SingleFile = Game;
@@ -261,7 +261,7 @@ void CNetplayStartScreen::OnHost(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)
 {
     if (SelectedGame() == nullptr)
     {
-        SetStatus("Pick Pokemon Stadium or Stadium 2 first: choose your games folder or open a game file.");
+        SetStatus("Pick Pokemon Stadium 2 first: choose your games folder or open a game file.");
         return;
     }
     RunLobby(true, "");

@@ -8,8 +8,8 @@ namespace Netplay
 
 static std::string CrcText(uint32_t Crc1, uint32_t Crc2);
 
-const char * const LockedGfxPlugin = "GFX\\Project64-Video.dll";
-const char * const LockedGfxPluginName = "Glide64 (Project64 Video)";
+const char * const LockedGfxPlugin = "GFX\\GLideN64\\GLideN64.dll";
+const char * const LockedGfxPluginName = "GLideN64";
 const char * const ReportIssueUrl = "https://github.com/gmnickel7/project64/issues";
 
 bool IsNicknameChar(char c)

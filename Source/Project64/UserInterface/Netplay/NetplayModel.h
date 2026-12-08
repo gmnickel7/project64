@@ -14,9 +14,8 @@ namespace Netplay
 // Fixed choices
 // ---------------------------------------------------------------------------
 
-// Graphics plugin both players must use. Garrett chose "Glide64"; Project64's
-// bundled Project64-Video plugin is the Glide64 code base. To switch to
-// GLideN64 change only this line to "GFX\\GLideN64\\GLideN64.dll".
+// Graphics plugin both players must use: GLideN64 (Garrett's choice,
+// confirmed 2026-12-08).
 extern const char * const LockedGfxPlugin;
 extern const char * const LockedGfxPluginName;
 

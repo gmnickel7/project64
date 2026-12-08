@@ -515,9 +515,42 @@ SyncedSetting GlidenSyncSetting(const std::string & Problem)
     return Setting;
 }
 
+const char * const CpuBuildKey = "CpuBuild";
+
+SyncedSetting CpuBuildSetting(bool Is64Bit, bool ForcedInterpreter)
+{
+    SyncedSetting Setting;
+    Setting.Key = CpuBuildKey;
+    Setting.Label = "Project64 build";
+    Setting.Value = Is64Bit ? "64-bit" : "32-bit";
+    if (ForcedInterpreter)
+    {
+        Setting.Value += ", interpreter only";
+    }
+    return Setting;
+}
+
+static const SyncedSetting * FindSetting(const CompatInfo & Info, const char * Key)
+{
+    for (size_t i = 0; i < Info.Settings.size(); i++)
+    {
+        if (Info.Settings[i].Key == Key)
+        {
+            return &Info.Settings[i];
+        }
+    }
+    return nullptr;
+}
+
 CompatResult CheckCompatibility(const CompatInfo & Host, const CompatInfo & Joiner)
 {
     CompatResult Result;
+    const SyncedSetting * HostBuild = FindSetting(Host, CpuBuildKey);
+    const SyncedSetting * JoinerBuild = FindSetting(Joiner, CpuBuildKey);
+    if (HostBuild != nullptr && JoinerBuild != nullptr && HostBuild->Value != JoinerBuild->Value)
+    {
+        Result.Blockers.push_back("You need the same kind of Project64 build as the host: " + HostBuild->Value + " (you have " + JoinerBuild->Value + ").");
+    }
     // GLideN64 copies are a per-PC problem the popup can't fix: each player
     // has to change their own graphics settings
     for (int Side = 0; Side < 2; Side++)
@@ -547,7 +580,7 @@ CompatResult CheckCompatibility(const CompatInfo & Host, const CompatInfo & Join
     for (size_t h = 0; h < Host.Settings.size(); h++)
     {
         const SyncedSetting & HostSetting = Host.Settings[h];
-        if (HostSetting.Key == GfxSyncKey)
+        if (HostSetting.Key == GfxSyncKey || HostSetting.Key == CpuBuildKey)
         {
             continue; // handled above
         }

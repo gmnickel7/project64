@@ -28,7 +28,92 @@ CRollbackSyncTest * CRollbackSyncTest::CreateFromEnvironment(CN64System & System
         fprintf(Log, "kind,frame,depth,save_us_avg,save_us_max,load_us,dirty_pages,resim_ms,resim_ms_per_frame,desync_frames,flash_writes,detail\n");
         fflush(Log);
     }
-    return new CRollbackSyncTest(System, Interval, Depth, Log);
+    CRollbackSyncTest * Test = new CRollbackSyncTest(System, Interval, Depth, Log);
+
+    // Input recording / playback, so a play session can be re-run (and rolled back) unattended.
+    // File: "PJRI" magic, then 4 x uint32 buttons per frame.
+    const char * PlayPath = getenv("PJ64_ROLLBACK_INPUT_PLAY");
+    const char * RecordPath = getenv("PJ64_ROLLBACK_INPUT_RECORD");
+    if (PlayPath != nullptr && PlayPath[0] != '\0')
+    {
+        Test->m_InputPlay = fopen(PlayPath, "rb");
+        char Magic[4] = {0};
+        if (Test->m_InputPlay == nullptr || fread(Magic, 1, 4, Test->m_InputPlay) != 4 || memcmp(Magic, "PJRI", 4) != 0)
+        {
+            Test->LogLine("error,0,0,,,,,,,,,cannot read input recording");
+            if (Test->m_InputPlay != nullptr)
+            {
+                fclose(Test->m_InputPlay);
+                Test->m_InputPlay = nullptr;
+            }
+        }
+    }
+    else if (RecordPath != nullptr && RecordPath[0] != '\0')
+    {
+        Test->m_InputRecord = fopen(RecordPath, "wb");
+        if (Test->m_InputRecord != nullptr)
+        {
+            fwrite("PJRI", 1, 4, Test->m_InputRecord);
+        }
+    }
+    return Test;
+}
+
+void CRollbackSyncTest::LogLine(const char * Line)
+{
+    if (m_Log != nullptr)
+    {
+        fprintf(m_Log, "%s\n", Line);
+        fflush(m_Log);
+    }
+}
+
+void CRollbackSyncTest::LiveInput(uint32_t Buttons[4])
+{
+    if (m_InputPlay != nullptr)
+    {
+        uint32_t Recorded[4];
+        if (fread(Recorded, sizeof(Recorded), 1, m_InputPlay) == 1)
+        {
+            memcpy(Buttons, Recorded, sizeof(Recorded));
+        }
+        else
+        {
+            LogLine(stdstr_f("input-end,%llu,,,,,,,,,,end of input recording", (unsigned long long)m_Frame).c_str());
+            fclose(m_InputPlay);
+            m_InputPlay = nullptr;
+            m_InputEnded = true;
+        }
+    }
+    if (m_InputEnded)
+    {
+        memset(Buttons, 0, sizeof(uint32_t) * 4);
+    }
+    if (m_InputRecord != nullptr)
+    {
+        fwrite(Buttons, sizeof(uint32_t) * 4, 1, m_InputRecord);
+        if ((m_Frame % 60) == 0)
+        {
+            fflush(m_InputRecord);
+        }
+    }
+}
+
+uint64_t CRollbackSyncTest::Hash(const std::vector<uint8_t> & Data)
+{
+    // FNV-1a over 64-bit words; only used to compare two runs of the same recording
+    uint64_t h = 1469598103934665603ULL;
+    size_t Words = Data.size() / 8;
+    const uint64_t * p = (const uint64_t *)Data.data();
+    for (size_t i = 0; i < Words; i++)
+    {
+        h = (h ^ p[i]) * 1099511628211ULL;
+    }
+    for (size_t i = Words * 8; i < Data.size(); i++)
+    {
+        h = (h ^ Data[i]) * 1099511628211ULL;
+    }
+    return h;
 }
 
 CRollbackSyncTest::CRollbackSyncTest(CN64System & System, uint32_t Interval, uint32_t Depth, FILE * Log) :
@@ -51,7 +136,10 @@ CRollbackSyncTest::CRollbackSyncTest(CN64System & System, uint32_t Interval, uin
     m_SaveCount(0),
     m_ExceptionLevelFrames(0),
     m_TotalRollbacks(0),
-    m_TotalDesyncFrames(0)
+    m_TotalDesyncFrames(0),
+    m_InputPlay(nullptr),
+    m_InputRecord(nullptr),
+    m_InputEnded(false)
 {
     for (size_t i = 0; i < m_Ring.size(); i++)
     {
@@ -66,6 +154,14 @@ CRollbackSyncTest::~CRollbackSyncTest()
     {
         WriteSummary();
         fclose(m_Log);
+    }
+    if (m_InputPlay != nullptr)
+    {
+        fclose(m_InputPlay);
+    }
+    if (m_InputRecord != nullptr)
+    {
+        fclose(m_InputRecord);
     }
 }
 
@@ -95,6 +191,7 @@ void CRollbackSyncTest::OnViRefresh(uint32_t Buttons[4])
     }
     else
     {
+        LiveInput(Buttons);
         Input.Frame = m_Frame;
         memcpy(Input.Buttons, Buttons, sizeof(Input.Buttons));
     }
@@ -125,6 +222,12 @@ void CRollbackSyncTest::OnSafePoint()
     }
     Current.Frame = m_Frame;
     Current.Data.swap(m_Scratch);
+
+    // Whole-machine hash every 300 live frames, to check two runs of one recording match
+    if (m_ResimTarget == 0 && (m_InputPlay != nullptr || m_InputRecord != nullptr || m_InputEnded) && (m_Frame % 300) == 0)
+    {
+        LogLine(stdstr_f("hash,%llu,,,,,,,,,,%016llX", (unsigned long long)m_Frame, (unsigned long long)Hash(Current.Data)).c_str());
+    }
 
     if (m_ResimTarget != 0 && m_Frame >= m_ResimTarget)
     {

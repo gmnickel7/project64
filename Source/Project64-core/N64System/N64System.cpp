@@ -626,7 +626,14 @@ bool CN64System::RunDiskComboImage(const char * FileLoc, const char * FileLocDis
 void CN64System::RunLoadedImage(void)
 {
     WriteTrace(TraceN64System, TraceDebug, "Start");
-    g_BaseSystem = new CN64System(g_Plugins, (uint32_t)time(nullptr), false, false);
+    // Recording or replaying input needs every run to start from the same machine state,
+    // including the COP0 random generator (netplay will share one seed the same way)
+    uint32_t Seed = (uint32_t)time(nullptr);
+    if (getenv("PJ64_ROLLBACK_INPUT_RECORD") != nullptr || getenv("PJ64_ROLLBACK_INPUT_PLAY") != nullptr)
+    {
+        Seed = 0x5EED1234;
+    }
+    g_BaseSystem = new CN64System(g_Plugins, Seed, false, false);
     if (g_BaseSystem)
     {
         if (g_Settings->LoadBool(Setting_AutoStart) != 0)

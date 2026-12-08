@@ -56,6 +56,9 @@ private:
     INPUT & InputSlot(uint64_t Frame);
     bool ReportDesync(uint64_t Frame, const std::vector<uint8_t> & Expected, const std::vector<uint8_t> & Actual);
     void WriteSummary();
+    void LogLine(const char * Line);
+    void LiveInput(uint32_t Buttons[4]);
+    static uint64_t Hash(const std::vector<uint8_t> & Data);
     static double NowUs();
 
     CN64System & m_System;
@@ -84,4 +87,9 @@ private:
     uint32_t m_ExceptionLevelFrames;
     uint64_t m_TotalRollbacks;
     uint64_t m_TotalDesyncFrames;
+
+    // PJ64_ROLLBACK_INPUT_PLAY / PJ64_ROLLBACK_INPUT_RECORD (live timeline only)
+    FILE * m_InputPlay;
+    FILE * m_InputRecord;
+    bool m_InputEnded;
 };

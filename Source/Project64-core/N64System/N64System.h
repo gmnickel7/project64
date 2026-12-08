@@ -26,6 +26,8 @@ class CRecompiler;
 
 class VideoInterfaceHandler;
 class CRollbackSyncTest;
+class CRollbackDriver;
+class CNetplayDriver;
 
 struct ROLLBACK_SECTION
 {
@@ -113,6 +115,8 @@ public:
     // PJ64_ROLLBACK_RESIM_SKIP_DLIST=1: re-simulated frames skip the graphics plugin
     // entirely (see CRSP_Plugin::RunRSP). Experiment for replay speed.
     bool RollbackSkipResimDlists() const;
+    // True during an online game (the netplay driver paces the game)
+    bool IsNetplayActive() const;
     // True when rollback (the sync test, later netplay) is in use for this session
     bool IsRollbackActive() const
     {
@@ -169,6 +173,7 @@ private:
     friend class CCodeBlock;
     friend class CMipsMemoryVM;
     friend class CRollbackSyncTest;
+    friend class CNetplayDriver;
     friend class R4300iOp;
     friend class CSystemEvents;
     friend class VideoInterfaceHandler;
@@ -229,7 +234,7 @@ private:
     uint32_t m_SyncCount;
     bool m_SyncSystem;
     CRandom m_Random;
-    CRollbackSyncTest * m_RollbackTest;
+    CRollbackDriver * m_RollbackTest; // sync test or netplay, nullptr when rollback is off
 
     // When syncing cores this is the PC where it last synced correctly
     uint64_t m_LastSuccessSyncPC[10];

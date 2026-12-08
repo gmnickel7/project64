@@ -5,6 +5,7 @@
 #include <shlobj.h>
 #include <shobjidl.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 bool NetplayReadGameFile(const std::string & Path, NetplayGameFile & Game)
 {
@@ -246,4 +247,10 @@ void NetplayApplyLockedGfxPlugin()
         g_Settings->SaveString(Plugin_GFX_Default, Netplay::LockedGfxPlugin);
         g_Settings->SaveString(Plugin_GFX_Current, Netplay::LockedGfxPlugin);
     }
+}
+
+std::string NetplayAutoMode()
+{
+    const char * Value = getenv("PJ64_NETPLAY_AUTO");
+    return Value != nullptr ? std::string(Value) : std::string();
 }

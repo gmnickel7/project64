@@ -1,6 +1,7 @@
 #include "stdafx.h"
 
 #include "NetplayModel.h"
+#include <stdlib.h>
 #include <string.h>
 
 namespace Netplay
@@ -97,6 +98,56 @@ std::string NormalizeConnectCode(const std::string & Text)
 bool IsValidConnectCode(const std::string & Code)
 {
     return !Code.empty() && NormalizeConnectCode(Code) == Code;
+}
+
+JoinTarget ParseJoinText(const std::string & Text)
+{
+    JoinTarget Target;
+    std::string Code = NormalizeConnectCode(Text);
+    if (!Code.empty())
+    {
+        Target.What = JoinTarget::ConnectCode;
+        Target.Text = Code;
+        return Target;
+    }
+    std::string Address;
+    for (size_t i = 0; i < Text.size(); i++)
+    {
+        if (Text[i] != ' ' && Text[i] != '\t')
+        {
+            Address += Text[i];
+        }
+    }
+    size_t Colon = Address.find(':');
+    std::string Host = Address.substr(0, Colon);
+    if (Host.empty() || Host.size() > 253 || Host[0] == '.' || Host[0] == '-')
+    {
+        return Target;
+    }
+    for (size_t i = 0; i < Host.size(); i++)
+    {
+        char c = Host[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-'))
+        {
+            return Target;
+        }
+    }
+    if (Colon != std::string::npos)
+    {
+        std::string Port = Address.substr(Colon + 1);
+        if (Port.empty() || Port.size() > 5 || Port.find_first_not_of("0123456789") != std::string::npos)
+        {
+            return Target;
+        }
+        long Value = atol(Port.c_str());
+        if (Value < 1 || Value > 65535)
+        {
+            return Target;
+        }
+    }
+    Target.What = JoinTarget::Address;
+    Target.Text = Address;
+    return Target;
 }
 
 static uint32_t ReadBigEndian32(const uint8_t * p)
@@ -435,7 +486,8 @@ LobbyLayout ComputeLobbyLayout(int ClientWidth, int ClientHeight, const DialogUn
     // Header: Lobby [code][Copy] .......... Ping 38 ms [Leave]
     int y = MarginY;
     L.Title = MakeRect(Left, y + TextOffset, u.X(28), TextH);
-    L.Code = MakeRect(L.Title.Right + GapX, y, u.X(60), ButtonH);
+    // Wide enough for the host's address, e.g. "192.168.100.200:51064"
+    L.Code = MakeRect(L.Title.Right + GapX, y, u.X(100), ButtonH);
     L.Copy = MakeRect(L.Code.Right + GapX, y, u.X(40), ButtonH);
     L.Leave = MakeRect(Right - u.X(50), y, u.X(50), ButtonH);
     L.Ping = MakeRect(L.Leave.Left - GapX - u.X(80), y + TextOffset, u.X(80), TextH);

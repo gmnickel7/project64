@@ -63,6 +63,15 @@ public:
         return m_PluginControllers;
     }
 
+    // Netplay: ports 1 and 2 are plain controllers with no pak, ports 3 and 4
+    // are unplugged, on both machines, whatever the plugin was set up with.
+    // The local player's own controller is still read from the plugin's port 1.
+    static void SetNetplayLayout(bool Enabled)
+    {
+        m_NetplayLayout = Enabled;
+    }
+    void ApplyNetplayLayout(void);
+
 private:
     CControl_Plugin(const CControl_Plugin &);
     CControl_Plugin & operator=(const CControl_Plugin &);
@@ -83,6 +92,7 @@ private:
     void UnloadPluginDetails(void);
 
     bool m_AllocatedControllers;
+    static bool m_NetplayLayout;
 
     CONTROL m_PluginControllers[4];
     CCONTROL * m_Controllers[4];

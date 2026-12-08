@@ -319,8 +319,26 @@ static void TestLobbyLayout()
     CHECK(Small.SaveList.Bottom == Min.SaveList.Bottom && Small.Leave.Right == Min.Leave.Right);
 }
 
+static void TestJoinText()
+{
+    CHECK(ParseJoinText("pkmn-4821").What == JoinTarget::ConnectCode);
+    CHECK(ParseJoinText("pkmn-4821").Text == "PKMN-4821");
+    CHECK(ParseJoinText("192.168.1.20").What == JoinTarget::Address);
+    CHECK(ParseJoinText(" 192.168.1.20:51064 ").Text == "192.168.1.20:51064");
+    CHECK(ParseJoinText("127.0.0.1:51064").What == JoinTarget::Address);
+    CHECK(ParseJoinText("localhost").What == JoinTarget::Address);
+    CHECK(ParseJoinText("my-pc.local:6000").What == JoinTarget::Address);
+    CHECK(ParseJoinText("").What == JoinTarget::Invalid);
+    CHECK(ParseJoinText("1.2.3.4:").What == JoinTarget::Invalid);
+    CHECK(ParseJoinText("1.2.3.4:70000").What == JoinTarget::Invalid);
+    CHECK(ParseJoinText("1.2.3.4:0").What == JoinTarget::Invalid);
+    CHECK(ParseJoinText("a b/c").What == JoinTarget::Invalid);
+    CHECK(ParseJoinText("http://x").What == JoinTarget::Invalid);
+}
+
 int main()
 {
+    TestJoinText();
     TestNicknames();
     TestConnectCodes();
     TestRomHeader();

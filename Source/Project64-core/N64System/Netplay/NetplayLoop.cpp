@@ -1,0 +1,473 @@
+#include "stdafx.h"
+
+#include "NetplayLoop.h"
+#include <algorithm>
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+#include <thread>
+
+namespace
+{
+const double StallLimitMs = 7000;      // Slippi drops a peer after 7 s of stall
+const double BootStallLimitMs = 60000; // both games loading and booting
+const double ResendWhileStalledUs = 8000;
+const uint32_t TimeSyncInterval = 30; // ticks, SLIPPI_ONLINE_LOCKSTEP_INTERVAL
+const uint64_t FastSyncTicks = 120;   // first 2 s: line up quickly
+
+std::string Format(const char * Text, ...)
+{
+    char Buffer[512];
+    va_list Args;
+    va_start(Args, Text);
+    vsnprintf(Buffer, sizeof(Buffer), Text, Args);
+    va_end(Args);
+    return Buffer;
+}
+} // namespace
+
+CNetplayLoop::CNetplayLoop(INetplayMachine & Machine, const std::shared_ptr<CNetplaySession> & Session) :
+    m_Machine(Machine),
+    m_Session(Session),
+    m_Inputs(Session->IsHost() ? 0 : 1, Session->InputDelay()),
+    m_Ended(false),
+    m_Unpaced(false),
+    m_Tick(0),
+    m_LiveTick(0),
+    m_SkipDraw(false),
+    m_Ring(SnapshotSlots),
+    m_PeerAck(0),
+    m_HeardInputs(false),
+    m_LastSendUs(0),
+    m_PeriodUs(1000000.0 / 60.0),
+    m_NextDeadlineUs(0),
+    m_SlowdownUs(0),
+    m_SyncStallTicks(0),
+    m_StartedTick(0),
+    m_StartedTickUs(0),
+    m_SampleCount(0),
+    m_LastAdvantage(0),
+    m_NextHashTick(CNetplaySession::HashIntervalTicks),
+    m_LastHashTick(0),
+    m_LastHash(0),
+    m_Rollbacks(0),
+    m_RollbackTicks(0),
+    m_Stalls(0),
+    m_HashesMatched(0),
+    m_RollbacksThisSecond(0),
+    m_ResimStartUs(0)
+{
+    for (size_t i = 0; i < m_Ring.size(); i++)
+    {
+        m_Ring[i].Tick = UINT64_MAX;
+    }
+    memset(m_AdvantageSamples, 0, sizeof(m_AdvantageSamples));
+    m_Session->Link().SetTimeoutMs(BootStallLimitMs);
+    Log("start,0,%u,%u,%u,%s vs %s", m_Session->InputDelay(), m_Session->Seed(), (unsigned)CNetplaySession::MaxRollbackTicks,
+        m_Session->IsHost() ? "host" : "joiner", m_Session->PeerNickname().c_str());
+}
+
+void CNetplayLoop::Log(const char * Text, ...)
+{
+    char Buffer[512];
+    va_list Args;
+    va_start(Args, Text);
+    vsnprintf(Buffer, sizeof(Buffer), Text, Args);
+    va_end(Args);
+    m_Machine.LogLine(Buffer);
+}
+
+void CNetplayLoop::EndSession(const std::string & Message)
+{
+    if (m_Ended)
+    {
+        return;
+    }
+    m_Ended = true;
+    Log("ended,%llu,%llu,%llu,%llu,%s", (unsigned long long)m_LiveTick, (unsigned long long)m_Rollbacks, (unsigned long long)m_RollbackTicks,
+        (unsigned long long)m_Stalls, Message.c_str());
+    m_Session->Leave("the game ended");
+    m_Machine.SessionEnded(Message);
+}
+
+// ---------------------------------------------------------------------------
+// Network
+// ---------------------------------------------------------------------------
+
+void CNetplayLoop::Receive()
+{
+    NetplayInputPacket Packet;
+    while (!m_Ended && m_Session->ReceiveInputPacket(Packet))
+    {
+        if (!m_HeardInputs)
+        {
+            m_HeardInputs = true;
+            m_Session->Link().SetTimeoutMs(StallLimitMs);
+            Log("connected,%llu,,,,first input packet", (unsigned long long)m_LiveTick);
+        }
+        for (size_t i = 0; i < Packet.Inputs.size(); i++)
+        {
+            if (!m_Inputs.AddRemoteInput(Packet.FirstTick + i, Packet.Inputs[i]))
+            {
+                EndSession("Netplay stopped: the other player sent two different inputs for one moment.");
+                return;
+            }
+        }
+        if (Packet.AckTick > m_PeerAck)
+        {
+            m_PeerAck = Packet.AckTick;
+        }
+        if (Packet.HashTick != 0)
+        {
+            m_RemoteHashes[Packet.HashTick] = Packet.Hash;
+        }
+        TimeSyncSample(Packet);
+    }
+    if (!m_Ended && m_Session->Link().GetState() == CNetplayLink::State_Closed)
+    {
+        EndSession("Netplay ended. " + m_Session->Link().CloseReason());
+    }
+}
+
+void CNetplayLoop::SendInputs()
+{
+    NetplayInputPacket Packet;
+    uint64_t Latest = m_Inputs.LocalLatest();
+    uint64_t First = m_PeerAck + 1;
+    if (Latest >= 120 && First < Latest - 119)
+    {
+        First = Latest - 119; // the peer is far behind; it stalls until it catches up
+    }
+    Packet.FirstTick = First;
+    for (uint64_t Tick = First; Tick <= Latest; Tick++)
+    {
+        uint32_t Buttons = 0;
+        m_Inputs.LocalInput(Tick, Buttons);
+        Packet.Inputs.push_back(Buttons);
+    }
+    Packet.AckTick = m_Inputs.RemoteConfirmed();
+    Packet.LiveTick = m_LiveTick;
+    Packet.SentUs = CNetplayLink::NowUs();
+    Packet.HashTick = m_LastHashTick;
+    Packet.Hash = m_LastHash;
+    m_Session->SendInputPacket(Packet);
+    m_LastSendUs = Packet.SentUs;
+}
+
+bool CNetplayLoop::WaitForRemote()
+{
+    if (m_Tick <= m_Inputs.RemoteConfirmed() + CNetplaySession::MaxRollbackTicks)
+    {
+        return true;
+    }
+    m_Stalls += 1;
+    double StartUs = CNetplayLink::NowUs();
+    bool Shown = false;
+    while (m_Tick > m_Inputs.RemoteConfirmed() + CNetplaySession::MaxRollbackTicks)
+    {
+        if (m_Ended || m_Machine.StopRequested())
+        {
+            return false;
+        }
+        m_Session->Link().WaitForMessage(2);
+        Receive();
+        double Now = CNetplayLink::NowUs();
+        if (Now - m_LastSendUs >= ResendWhileStalledUs)
+        {
+            SendInputs();
+        }
+        double WaitedMs = (Now - StartUs) / 1000.0;
+        if (!Shown && WaitedMs > 1000)
+        {
+            Shown = true;
+            const char * Who = m_Session->PeerNickname().c_str();
+            m_Machine.ShowStatus(m_HeardInputs ? Format("Netplay: waiting for %s...", Who) : Format("Netplay: waiting for %s's game to start...", Who));
+        }
+        if (WaitedMs > (m_HeardInputs ? StallLimitMs : BootStallLimitMs))
+        {
+            EndSession(Format("Netplay ended: nothing heard from %s for %d seconds.", m_Session->PeerNickname().c_str(), (int)(WaitedMs / 1000)));
+            return false;
+        }
+    }
+    double StallMs = (CNetplayLink::NowUs() - StartUs) / 1000.0;
+    if (StallMs > 1)
+    {
+        Log("stall,%llu,%.1f,%llu,,ms waited / remote confirmed", (unsigned long long)m_Tick, StallMs, (unsigned long long)m_Inputs.RemoteConfirmed());
+    }
+    // Don't race to make up the lost time: start pacing again from now
+    m_NextDeadlineUs = CNetplayLink::NowUs();
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// Pacing and time sync (Slippi's rules, in 60 Hz ticks)
+// ---------------------------------------------------------------------------
+
+void CNetplayLoop::Pace()
+{
+    if (m_Unpaced)
+    {
+        return;
+    }
+    double Now = CNetplayLink::NowUs();
+    if (m_NextDeadlineUs == 0)
+    {
+        m_NextDeadlineUs = Now;
+    }
+    double Target = m_NextDeadlineUs;
+    while (Now < Target && !m_Ended && !m_Machine.StopRequested())
+    {
+        if (Target - Now > 2500)
+        {
+            m_Session->Link().WaitForMessage(1);
+            Receive();
+        }
+        else
+        {
+            std::this_thread::yield();
+        }
+        Now = CNetplayLink::NowUs();
+    }
+    if (Now - Target > 4 * m_PeriodUs)
+    {
+        Target = Now; // far behind (a long replay or a hitch): don't burst to catch up
+    }
+    double Period = m_PeriodUs + m_SlowdownUs;
+    if (m_SyncStallTicks > 0)
+    {
+        Period += m_PeriodUs;
+        m_SyncStallTicks -= 1;
+    }
+    m_NextDeadlineUs = Target + Period;
+}
+
+void CNetplayLoop::TimeSyncSample(const NetplayInputPacket & Packet)
+{
+    if (m_StartedTick == 0 || Packet.LiveTick == 0)
+    {
+        return;
+    }
+    // Where each of us is right now, in ticks. The packet left the other side
+    // at the start of its tick, half a round trip ago.
+    double Now = CNetplayLink::NowUs();
+    double OurPos = (double)m_StartedTick + (Now - m_StartedTickUs) / m_PeriodUs;
+    double TheirPos = (double)Packet.LiveTick + (m_Session->Link().RttMs() * 500.0) / m_PeriodUs;
+    m_AdvantageSamples[m_SampleCount % TimeSamples] = OurPos - TheirPos;
+    m_SampleCount += 1;
+}
+
+void CNetplayLoop::TimeSyncUpdate()
+{
+    if (m_SampleCount < TimeSamples / 2)
+    {
+        return;
+    }
+    // Middle third of the sorted samples, as Slippi does, to ignore jitter
+    uint32_t Count = m_SampleCount < (uint32_t)TimeSamples ? m_SampleCount : (uint32_t)TimeSamples;
+    double Sorted[TimeSamples];
+    memcpy(Sorted, m_AdvantageSamples, sizeof(double) * Count);
+    std::sort(Sorted, Sorted + Count);
+    double Sum = 0;
+    uint32_t Used = 0;
+    for (uint32_t i = Count / 3; i < Count - Count / 3; i++)
+    {
+        Sum += Sorted[i];
+        Used += 1;
+    }
+    double AheadTicks = Used > 0 ? Sum / Used : 0;
+    double AheadUs = AheadTicks * m_PeriodUs;
+    m_LastAdvantage = AheadTicks;
+
+    m_SlowdownUs = 0;
+    if (m_LiveTick < FastSyncTicks)
+    {
+        if (AheadUs > 10000)
+        {
+            m_SyncStallTicks = (uint32_t)std::min(5.0, std::max(1.0, AheadTicks));
+        }
+    }
+    else if (AheadUs > 2 * m_PeriodUs + 10000)
+    {
+        m_SyncStallTicks = 1;
+    }
+    else if (AheadUs > 8000)
+    {
+        // Ahead: run 1% slow until the next check. Guess: the player behind
+        // doesn't speed up (Slippi does, by up to 1%); the one ahead slowing
+        // down closes the gap the same way.
+        m_SlowdownUs = m_PeriodUs * 0.01;
+    }
+    if (m_SyncStallTicks > 0 || m_SlowdownUs > 0)
+    {
+        Log("timesync,%llu,%.2f,%u,%.0f,ticks ahead / stall ticks / slowdown us", (unsigned long long)m_LiveTick, AheadTicks, m_SyncStallTicks, m_SlowdownUs);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The two hooks
+// ---------------------------------------------------------------------------
+
+void CNetplayLoop::OnTickStart(uint32_t Buttons[4])
+{
+    m_Tick += 1;
+    if (m_Tick <= m_LiveTick)
+    {
+        // Re-running a tick after a rollback, with the inputs known now
+        m_SkipDraw = m_Tick == m_LiveTick;
+        m_Inputs.InputsForTick(m_Tick, Buttons);
+        return;
+    }
+
+    m_LiveTick = m_Tick;
+    if (m_Ended)
+    {
+        // The session is over (the game is paused): keep the machine fed
+        m_Inputs.InputsForTick(m_Tick, Buttons);
+        return;
+    }
+
+    m_Machine.PrepareLiveTick();
+    Pace();
+    Receive();
+    if (!WaitForRemote())
+    {
+        m_Inputs.InputsForTick(m_Tick, Buttons);
+        return;
+    }
+    m_StartedTick = m_LiveTick;
+    m_StartedTickUs = CNetplayLink::NowUs();
+
+    // Read the controller after waiting, so the input is as fresh as it can be
+    m_Inputs.AddLocalInput(m_Tick, m_Machine.ReadLocalController());
+    SendInputs();
+    m_Inputs.InputsForTick(m_Tick, Buttons);
+
+    if ((m_LiveTick % TimeSyncInterval) == 0)
+    {
+        TimeSyncUpdate();
+    }
+    if ((m_LiveTick % 60) == 0)
+    {
+        ShowStatus();
+    }
+}
+
+void CNetplayLoop::OnTickEnd()
+{
+    m_SkipDraw = false;
+    double SaveStartUs = CNetplayLink::NowUs();
+    m_Machine.SaveState(m_Scratch);
+    SNAPSHOT & Current = Slot(m_Tick);
+    Current.Tick = m_Tick;
+    Current.Data.swap(m_Scratch);
+
+    if (m_Tick < m_LiveTick)
+    {
+        return; // still re-simulating
+    }
+    if (m_ResimStartUs != 0)
+    {
+        Log("resim-done,%llu,%.2f,,,ms", (unsigned long long)m_Tick, (CNetplayLink::NowUs() - m_ResimStartUs) / 1000.0);
+        m_ResimStartUs = 0;
+    }
+    if (m_Ended)
+    {
+        return;
+    }
+
+    Receive();
+    uint64_t From = m_Inputs.TakeRollbackTick();
+    if (From != 0 && From <= m_Tick)
+    {
+        SNAPSHOT & Target = Slot(From - 1);
+        if (Target.Tick != From - 1)
+        {
+            EndSession(Format("Netplay stopped: a correction for tick %llu came too late to undo.", (unsigned long long)From));
+            return;
+        }
+        m_ResimStartUs = SaveStartUs;
+        if (!m_Machine.LoadState(Target.Data))
+        {
+            EndSession("Netplay stopped: a rollback could not load its snapshot.");
+            return;
+        }
+        uint64_t Depth = m_Tick - (From - 1);
+        Log("rollback,%llu,%llu,%llu,,from tick / to tick / depth", (unsigned long long)m_Tick, (unsigned long long)(From - 1), (unsigned long long)Depth);
+        m_Rollbacks += 1;
+        m_RollbackTicks += Depth;
+        m_RollbacksThisSecond += 1;
+        m_Tick = From - 1;
+        return;
+    }
+    HashConfirmedTicks();
+    CompareHashes();
+}
+
+// ---------------------------------------------------------------------------
+// Desync check
+// ---------------------------------------------------------------------------
+
+void CNetplayLoop::HashConfirmedTicks()
+{
+    uint64_t Confirmed = m_Inputs.Confirmed();
+    while (m_NextHashTick <= Confirmed && m_NextHashTick <= m_Tick)
+    {
+        uint64_t Tick = m_NextHashTick;
+        m_NextHashTick += CNetplaySession::HashIntervalTicks;
+        SNAPSHOT & Snap = Slot(Tick);
+        if (Snap.Tick != Tick)
+        {
+            continue; // already out of the ring: skip this check
+        }
+        uint64_t Hash = m_Machine.HashState(Snap.Data);
+        m_LocalHashes[Tick] = Hash;
+        m_LastHashTick = Tick;
+        m_LastHash = Hash;
+        m_LastHashedSnapshot = Snap.Data;
+    }
+}
+
+void CNetplayLoop::CompareHashes()
+{
+    for (std::map<uint64_t, uint64_t>::iterator Remote = m_RemoteHashes.begin(); Remote != m_RemoteHashes.end();)
+    {
+        std::map<uint64_t, uint64_t>::iterator Local = m_LocalHashes.find(Remote->first);
+        if (Local == m_LocalHashes.end())
+        {
+            ++Remote;
+            continue;
+        }
+        if (Local->second != Remote->second)
+        {
+            uint64_t Tick = Remote->first;
+            Log("desync,%llu,%016llX,%016llX,,local / remote hash", (unsigned long long)Tick, (unsigned long long)Local->second, (unsigned long long)Remote->second);
+            if (Tick == m_LastHashTick && !m_LastHashedSnapshot.empty())
+            {
+                m_Machine.DumpDesync(Tick, m_LastHashedSnapshot);
+            }
+            EndSession(Format("Netplay stopped: the two games went out of sync at tick %llu (desync). Details are in the netplay log.", (unsigned long long)Tick));
+            return;
+        }
+        Log("hash-ok,%llu,%016llX,,,", (unsigned long long)Remote->first, (unsigned long long)Remote->second);
+        m_HashesMatched += 1;
+        m_LocalHashes.erase(Local);
+        m_RemoteHashes.erase(Remote++);
+    }
+    // Forget hashes too old to ever be matched
+    while (m_LocalHashes.size() > 16)
+    {
+        m_LocalHashes.erase(m_LocalHashes.begin());
+    }
+    while (m_RemoteHashes.size() > 16)
+    {
+        m_RemoteHashes.erase(m_RemoteHashes.begin());
+    }
+}
+
+void CNetplayLoop::ShowStatus()
+{
+    uint32_t Rollbacks = m_RollbacksThisSecond;
+    m_RollbacksThisSecond = 0;
+    m_Machine.ShowStatus(Format("Netplay vs %s | ping %.0f ms | delay %u | rollbacks %u/s | ahead %.1f", m_Session->PeerNickname().c_str(),
+                                m_Session->Link().RttMs(), m_Session->InputDelay(), Rollbacks, m_LastAdvantage));
+}

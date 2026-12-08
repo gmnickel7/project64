@@ -44,3 +44,9 @@ std::string NetplayNickname();
 Netplay::CompatInfo NetplayLocalCompatInfo(const NetplayGameFile & Game);
 // Puts the locked graphics plugin in place for both players.
 void NetplayApplyLockedGfxPlugin();
+
+// Unattended test runs (two copies on one PC): the environment variable
+// PJ64_NETPLAY_AUTO="host" hosts with the remembered game, "join:ADDRESS"
+// joins, and both press Ready and the host presses Start by themselves.
+// Empty when not set.
+std::string NetplayAutoMode();

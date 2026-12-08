@@ -52,6 +52,22 @@ std::string FilterNickname(const std::string & Text);
 std::string NormalizeConnectCode(const std::string & Text);
 bool IsValidConnectCode(const std::string & Code);
 
+// What the joiner typed: a connect code, or the host's address while there
+// is no connect-code server ("192.168.1.20", "192.168.1.20:51064",
+// "localhost", "my-pc.local:51064").
+struct JoinTarget
+{
+    enum Kind
+    {
+        Invalid,
+        ConnectCode,
+        Address,
+    };
+    Kind What = Invalid;
+    std::string Text; // normalized code, or the address as typed without spaces
+};
+JoinTarget ParseJoinText(const std::string & Text);
+
 // ---------------------------------------------------------------------------
 // ROM files
 // ---------------------------------------------------------------------------

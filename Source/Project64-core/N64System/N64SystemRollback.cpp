@@ -246,6 +246,11 @@ bool CN64System::IsRollbackResimulating() const
     return m_RollbackTest != nullptr && m_RollbackTest->IsResimulating();
 }
 
+bool CN64System::IsNetplayActive() const
+{
+    return m_RollbackTest != nullptr && m_RollbackTest->PacesFrames();
+}
+
 bool CN64System::RollbackSkipResimDlists() const
 {
     static const char * Value = getenv("PJ64_ROLLBACK_RESIM_SKIP_DLIST");

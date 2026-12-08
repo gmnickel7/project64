@@ -10,9 +10,9 @@ Code: `Source/Project64/UserInterface/Netplay/`. Spec: the "host lobby and save 
 - Compatibility check and the "Match host settings?" popup; joiner's own values come back on leave.
 
 ## Stubbed / not done yet
-- Networking: the other player is pretend (`CNetplayLobbyDlg::StubTick`). Connect codes are made up locally.
+- Networking is real now (see `Docs/netplay.md`), by address only: the host's lobby shows `LAN-IP:port`, the joiner types it. Connect codes are recognised but need the matchmaking server, which doesn't exist yet.
 - Host settings are recorded on the joiner but not yet pushed into the emulator (needs a session settings layer in core).
-- Save sync rows and progress are cosmetic; no bytes are sent.
+- The save list rows show status text only; the save itself is sent when the game boots, not from the lobby.
 - The game window still has Project64's menu bar.
 - `puppy.bmp` is a placeholder; run `Tools/make_puppy_bitmap.py corgi.jpg` with the CC0 Commons photo.
 - Strings are English only.

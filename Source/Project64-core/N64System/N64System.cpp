@@ -2477,6 +2477,10 @@ void CN64System::RefreshScreen()
     {
         g_Enhancements->ApplyActive(m_MMU_VM, g_BaseSystem->m_Plugins, !m_SyncSystem);
     }
+    if (m_RollbackTest != nullptr && !m_SyncSystem)
+    {
+        m_RollbackTest->OnFrameShown();
+    }
     //    if (bProfiling)    { m_Profile.StartTimer(ProfilingAddr != Timer_None ? ProfilingAddr : Timer_R4300); }
 }
 

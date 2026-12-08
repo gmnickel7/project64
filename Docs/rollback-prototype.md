@@ -134,3 +134,40 @@ K=7 is about 3.5 Stadium game frames). Also run `60,14` once, which covers about
 - Replayed frames are no longer drawn, sent to the audio plugin, or paced by the speed
   limiter. That brought re-simulation to about 4 to 5 ms per frame (goal: about 2 ms).
 - After the fixes: 0 desyncs in 293 rollbacks (K=7 and K=14), title and attract screens.
+
+## Replay cost breakdown (Stadium 2, Garrett's PC, a85b23b)
+
+Whole recording (37,180 VIs, 254 FlashRAM writes), rewind 7 VIs every 37: 1,010 rollbacks,
+0 desyncs. Average per replayed VI:
+
+| Part | ms |
+|---|---|
+| CPU emulation and everything else ("emu") | 2.62 |
+| Snapshot of the replayed frame | 0.46 |
+| Graphics lists (GLideN64) | 0.36 |
+| Audio lists | 0.08 |
+| Other RSP tasks | 0.02 |
+| Loading the rollback snapshot (per VI) | 0.08 |
+| **Real replay cost** | **about 3.6** |
+| Sync-test comparison (test only, not in netplay) | 2.82 |
+
+The earlier "6.5 ms per replayed frame" included the test-only comparison. Findings:
+
+- Skipping graphics on replayed frames desyncs: GLideN64 writes fills and draws into the RDRAM
+  frame buffers (0x78F1C0, 0x7B4A00, 0x7DA280) even with copyToRDRAM and copyDepthToRDRAM off.
+  It would only have saved 0.36 ms anyway. Removed.
+- Restored pages never hold compiled code in Stadium 2, so rollbacks no longer reset the
+  recompiler at all. The old per-page clear cost too little to measure.
+- Slow rollbacks (up to about 46 ms for 7 VIs without the comparison) come from loading-screen
+  RSP tasks that are not graphics or audio (about 9 to 10 ms per rollback) and from GLideN64
+  occasionally taking 4 to 13 ms on a list (likely shader or texture work).
+- CPU emulation itself is the floor: about 2.6 ms per VI on this PC. Reaching 2 ms per replayed
+  VI would need a faster core, not less rollback overhead.
+- Live frames in the unattended runs take about 14 ms of "emu" because the audio plugin
+  blocks to pace the game; replayed frames skip the audio plugin. Not a rollback cost.
+
+What this means for netplay: a full 7-VI rollback costs about 25 ms, which fits inside one
+Stadium game frame (2 VIs, 33 ms) but not inside one VI. Stadium reads the controller on every
+other VI, so rollbacks only need to start from VIs that read input, and snapshots are only
+needed on those VIs, which roughly halves both costs.
+

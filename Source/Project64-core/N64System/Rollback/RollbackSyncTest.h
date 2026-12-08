@@ -14,6 +14,7 @@
 
 #include <Project64-core/N64System/N64System.h>
 #include <Project64-core/N64System/Rollback/RollbackDriver.h>
+#include <Project64-core/N64System/Rollback/RollbackProfile.h>
 
 // Snapshot section holding values that only plugin threads write; never compared
 extern const char * const RollbackIgnoredSection;
@@ -36,6 +37,8 @@ public:
     void OnViRefresh(uint32_t Buttons[4]) override;
     // Called from CSystemEvents at the next safe point after OnViRefresh
     void OnSafePoint() override;
+    // Called at the end of a VI refresh, after the frame was shown and paced
+    void OnFrameShown() override;
 
 private:
     CRollbackSyncTest(CN64System & System, uint32_t Interval, uint32_t Depth, FILE * Log);
@@ -94,5 +97,11 @@ private:
     FILE * m_InputPlay;
     FILE * m_InputRecord;
     bool m_InputEnded;
-    uint64_t m_StopFrame; // PJ64_ROLLBACK_STOP_FRAME, 0 = whole recording
+    uint64_t m_StopFrame;     // PJ64_ROLLBACK_STOP_FRAME, 0 = whole recording
+    uint32_t m_LoadCodePages; // dirty pages on load that held compiled code
+
+    // Live frame timing (see OnViRefresh)
+    double m_LiveResumeUs;
+    RollbackProfile m_LiveAtResume;
+    RollbackProfile m_LiveMeasured;
 };

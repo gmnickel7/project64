@@ -1,6 +1,7 @@
 #include "stdafx.h"
 
 #include "NetplayInputs.h"
+#include <algorithm>
 #include <string.h>
 
 CNetplayInputs::CNetplayInputs(int LocalPort, uint32_t InputDelay) :
@@ -100,6 +101,7 @@ bool CNetplayInputs::AddRemoteInput(uint64_t Tick, uint32_t Buttons)
     if (Used.Tick == Tick && Used.Buttons != Buttons)
     {
         m_Mispredictions += 1;
+        m_MispredictedTicks.push_back(Tick);
         if (m_RollbackFrom == 0 || Tick < m_RollbackFrom)
         {
             m_RollbackFrom = Tick;
@@ -146,5 +148,14 @@ uint64_t CNetplayInputs::TakeRollbackTick()
 {
     uint64_t Tick = m_RollbackFrom;
     m_RollbackFrom = 0;
+    m_MispredictedTicks.clear();
     return Tick;
+}
+
+void CNetplayInputs::TakeMispredictedTicks(std::vector<uint64_t> & Ticks)
+{
+    Ticks.swap(m_MispredictedTicks);
+    m_MispredictedTicks.clear();
+    std::sort(Ticks.begin(), Ticks.end());
+    m_RollbackFrom = 0;
 }

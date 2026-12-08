@@ -29,6 +29,7 @@
 static const uint32_t RollbackStateMagic = 0x31304252; // 'RB01'
 static const uint32_t RollbackPageSize = 0x1000;
 const char * const RollbackIgnoredSection = "audio-plugin";
+const char * const RollbackButtonsSection = "buttons";
 
 #define ROLLBACK_SECTION_MARK(name)                       \
     if (Sections != nullptr)                              \
@@ -68,6 +69,10 @@ bool CN64System::SaveStateToBuffer(std::vector<uint8_t> & Buffer, ROLLBACK_SECTI
     State.Value(m_TLBStoreAddress);
     uint32_t RandomState = m_Random.get_state();
     State.Value(RandomState);
+
+    // The pads latched for this VI. Netplay leaves them out of its state hash:
+    // a wrong guess the game never read doesn't change the game.
+    ROLLBACK_SECTION_MARK(RollbackButtonsSection);
     State.Write(m_Buttons, sizeof(m_Buttons));
 
     ROLLBACK_SECTION_MARK("mmio-regs");

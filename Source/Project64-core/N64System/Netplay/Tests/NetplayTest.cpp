@@ -12,6 +12,7 @@
 #include "NetplayLoop.h"
 #include "NetplaySession.h"
 #include <map>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -277,6 +278,7 @@ public:
         m_Name(Name),
         m_InputSeed(InputSeed),
         m_LiveReads(0),
+        m_PadRead(false),
         m_Loop(nullptr)
     {
         m_State.Acc = 0x1234;
@@ -311,7 +313,25 @@ public:
     }
     uint64_t HashState(const std::vector<uint8_t> & Data) override
     {
-        return CNetplaySession::HashBytes(Data.data(), Data.size());
+        // Like Project64: the latched pads are left out
+        size_t Latched = offsetof(STATE, Latched);
+        size_t AfterLatched = Latched + sizeof(m_State.Latched);
+        uint64_t Hash = CNetplaySession::HashBytes(Data.data(), Latched);
+        return CNetplaySession::HashBytes(Data.data() + AfterLatched, Data.size() - AfterLatched, Hash);
+    }
+    void SetTickInputs(const uint32_t Buttons[4]) override
+    {
+        memcpy(m_State.Latched, Buttons, sizeof(m_State.Latched));
+    }
+    int TakePadRead() override
+    {
+        if (getenv("NETPLAY_TEST_NO_READ_SKIP") != nullptr)
+        {
+            return -1;
+        }
+        bool Read = m_PadRead;
+        m_PadRead = false;
+        return Read ? 1 : 0;
     }
     uint32_t ReadLocalController() override
     {
@@ -349,9 +369,18 @@ public:
         m_Loop->OnTickStart(Buttons);
         memcpy(m_State.Latched, Buttons, sizeof(Buttons));
         m_Loop->OnTickEnd();
-        // The frame's work, after the snapshot, using the latched input
-        m_State.Acc = (m_State.Acc ^ m_State.Latched[0]) * 0x100000001B3ULL;
-        m_State.Acc = (m_State.Acc ^ ((uint64_t)m_State.Latched[1] << 17)) * 0x100000001B3ULL;
+        // The frame's work, after the snapshot. Like Stadium it reads the pads
+        // on some VIs only (most of the time every other VI, sometimes not)
+        if ((m_State.Acc >> 20) % 5 < 2)
+        {
+            m_PadRead = true;
+            m_State.Acc = (m_State.Acc ^ m_State.Latched[0]) * 0x100000001B3ULL;
+            m_State.Acc = (m_State.Acc ^ ((uint64_t)m_State.Latched[1] << 17)) * 0x100000001B3ULL;
+        }
+        else
+        {
+            m_State.Acc = (m_State.Acc + 0x9E3779B97F4A7C15ULL) * 0x100000001B3ULL;
+        }
         m_State.Memory[m_State.Acc % 64] += (uint32_t)(m_State.Acc >> 40);
         m_History[m_Loop->Tick()] = m_State.Acc;
     }
@@ -359,6 +388,7 @@ public:
     const char * m_Name;
     uint32_t m_InputSeed;
     uint64_t m_LiveReads;
+    bool m_PadRead;
     CNetplayLoop * m_Loop;
     STATE m_State;
     std::string m_EndText;
@@ -402,8 +432,9 @@ static void PlaySide(SIDE * Side)
     {
         Side->Machine->RunOneTick();
     }
-    printf("  %-6s  %llu rollbacks (%llu ticks re-run), %llu stalls, %llu hashes matched, ahead %.2f\n", Side->Machine->m_Name,
-           (unsigned long long)Loop.Rollbacks(), (unsigned long long)Loop.RollbackTicks(), (unsigned long long)Loop.Stalls(),
+    printf("  %-6s  %llu rollbacks (%llu ticks re-run), %llu skipped (unread), %llu snapshots, %llu stalls, %llu hashes matched, ahead %.2f\n",
+           Side->Machine->m_Name, (unsigned long long)Loop.Rollbacks(), (unsigned long long)Loop.RollbackTicks(),
+           (unsigned long long)Loop.SkippedRollbacks(), (unsigned long long)Loop.Snapshots(), (unsigned long long)Loop.Stalls(),
            (unsigned long long)Loop.HashesMatched(), Loop.AdvantageTicks());
     Side->Rollbacks = Loop.Rollbacks();
     Side->HashesMatched = Loop.HashesMatched();

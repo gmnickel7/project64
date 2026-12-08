@@ -36,6 +36,7 @@ CNetplayLoop::CNetplayLoop(INetplayMachine & Machine, const std::shared_ptr<CNet
     m_LiveTick(0),
     m_SkipDraw(false),
     m_Ring(SnapshotSlots),
+    m_LastSnapshotTick(0),
     m_PeerAck(0),
     m_HeardInputs(false),
     m_LastSendUs(0),
@@ -51,6 +52,8 @@ CNetplayLoop::CNetplayLoop(INetplayMachine & Machine, const std::shared_ptr<CNet
     m_LastHashTick(0),
     m_LastHash(0),
     m_Rollbacks(0),
+    m_SkippedRollbacks(0),
+    m_Snapshots(0),
     m_RollbackTicks(0),
     m_Stalls(0),
     m_HashesMatched(0),
@@ -60,6 +63,11 @@ CNetplayLoop::CNetplayLoop(INetplayMachine & Machine, const std::shared_ptr<CNet
     for (size_t i = 0; i < m_Ring.size(); i++)
     {
         m_Ring[i].Tick = UINT64_MAX;
+    }
+    for (size_t i = 0; i < ReadSlots; i++)
+    {
+        m_ReadTick[i] = UINT64_MAX;
+        m_Read[i] = -1;
     }
     memset(m_AdvantageSamples, 0, sizeof(m_AdvantageSamples));
     m_Session->Link().SetTimeoutMs(BootStallLimitMs);
@@ -304,11 +312,69 @@ void CNetplayLoop::TimeSyncUpdate()
 }
 
 // ---------------------------------------------------------------------------
+// Snapshots and pad reads
+// ---------------------------------------------------------------------------
+
+int CNetplayLoop::PadRead(uint64_t Tick) const
+{
+    return m_ReadTick[Tick % ReadSlots] == Tick ? m_Read[Tick % ReadSlots] : -1;
+}
+
+void CNetplayLoop::RecordPadRead(uint64_t Tick, int Read)
+{
+    m_ReadTick[Tick % ReadSlots] = Tick;
+    m_Read[Tick % ReadSlots] = (int8_t)Read;
+}
+
+CNetplayLoop::SNAPSHOT * CNetplayLoop::FindSnapshot(uint64_t Tick)
+{
+    for (size_t i = 0; i < m_Ring.size(); i++)
+    {
+        if (m_Ring[i].Tick == Tick)
+        {
+            return &m_Ring[i];
+        }
+    }
+    return nullptr;
+}
+
+CNetplayLoop::SNAPSHOT * CNetplayLoop::NewestSnapshotAtOrBefore(uint64_t Tick)
+{
+    SNAPSHOT * Best = nullptr;
+    for (size_t i = 0; i < m_Ring.size(); i++)
+    {
+        if (m_Ring[i].Tick <= Tick && m_Ring[i].Tick != UINT64_MAX && (Best == nullptr || m_Ring[i].Tick > Best->Tick))
+        {
+            Best = &m_Ring[i];
+        }
+    }
+    return Best;
+}
+
+bool CNetplayLoop::ShouldSnapshot(uint64_t Tick)
+{
+    // A rollback only ever has to start from a tick where the game read the
+    // pad, so snapshot those. Stadium reads every other VI, so the guess is
+    // "same as two ticks ago". Never go more than two ticks without one, and
+    // always keep the ticks the desync check hashes.
+    if ((Tick % CNetplaySession::HashIntervalTicks) == 0 || Tick < 3 || Tick - m_LastSnapshotTick >= 2)
+    {
+        return true;
+    }
+    return PadRead(Tick - 2) != 0;
+}
+
+// ---------------------------------------------------------------------------
 // The two hooks
 // ---------------------------------------------------------------------------
 
 void CNetplayLoop::OnTickStart(uint32_t Buttons[4])
 {
+    // Everything the machine ran since the last VI belonged to the previous tick
+    if (m_Tick > 0)
+    {
+        RecordPadRead(m_Tick, m_Machine.TakePadRead());
+    }
     m_Tick += 1;
     if (m_Tick <= m_LiveTick)
     {
@@ -356,10 +422,28 @@ void CNetplayLoop::OnTickEnd()
 {
     m_SkipDraw = false;
     double SaveStartUs = CNetplayLink::NowUs();
-    m_Machine.SaveState(m_Scratch);
-    SNAPSHOT & Current = Slot(m_Tick);
-    Current.Tick = m_Tick;
-    Current.Data.swap(m_Scratch);
+    if (ShouldSnapshot(m_Tick))
+    {
+        // Replace the oldest snapshot (or one of this tick from an earlier timeline)
+        SNAPSHOT * Slot = FindSnapshot(m_Tick);
+        if (Slot == nullptr)
+        {
+            size_t Oldest = 0;
+            for (size_t i = 1; i < m_Ring.size(); i++)
+            {
+                if (m_Ring[i].Tick == UINT64_MAX || (m_Ring[Oldest].Tick != UINT64_MAX && m_Ring[i].Tick < m_Ring[Oldest].Tick))
+                {
+                    Oldest = i;
+                }
+            }
+            Slot = &m_Ring[Oldest];
+        }
+        m_Machine.SaveState(m_Scratch);
+        Slot->Tick = m_Tick;
+        Slot->Data.swap(m_Scratch);
+        m_LastSnapshotTick = m_Tick;
+        m_Snapshots += 1;
+    }
 
     if (m_Tick < m_LiveTick)
     {
@@ -376,28 +460,78 @@ void CNetplayLoop::OnTickEnd()
     }
 
     Receive();
-    uint64_t From = m_Inputs.TakeRollbackTick();
-    if (From != 0 && From <= m_Tick)
+    // Which corrected ticks matter: one the game read the pad on (or might
+    // have), or this tick, whose input the game hasn't used yet
+    m_Inputs.TakeMispredictedTicks(m_Mispredicted);
+    uint64_t From = 0;
+    bool FixThisTick = false;
+    for (size_t i = 0; i < m_Mispredicted.size(); i++)
     {
-        SNAPSHOT & Target = Slot(From - 1);
-        if (Target.Tick != From - 1)
+        uint64_t Tick = m_Mispredicted[i];
+        if (Tick == m_Tick)
+        {
+            FixThisTick = true;
+        }
+        else if (Tick < m_Tick && PadRead(Tick) != 0)
+        {
+            From = Tick;
+            break;
+        }
+        else if (Tick < m_Tick)
+        {
+            m_SkippedRollbacks += 1;
+        }
+    }
+    uint32_t Buttons[4];
+    if (From != 0)
+    {
+        // Load the newest snapshot at or before that tick, put the corrected
+        // input in place and run forward again to now
+        SNAPSHOT * Target = NewestSnapshotAtOrBefore(From);
+        if (Target == nullptr || Target->Tick + CNetplaySession::MaxRollbackTicks + 4 < From)
         {
             EndSession(Format("Netplay stopped: a correction for tick %llu came too late to undo.", (unsigned long long)From));
             return;
         }
         m_ResimStartUs = SaveStartUs;
-        if (!m_Machine.LoadState(Target.Data))
+        if (!m_Machine.LoadState(Target->Data))
         {
             EndSession("Netplay stopped: a rollback could not load its snapshot.");
             return;
         }
-        uint64_t Depth = m_Tick - (From - 1);
-        Log("rollback,%llu,%llu,%llu,,from tick / to tick / depth", (unsigned long long)m_Tick, (unsigned long long)(From - 1), (unsigned long long)Depth);
+        uint64_t Depth = m_Tick - Target->Tick;
+        Log("rollback,%llu,%llu,%llu,%llu,now / to tick / depth / first wrong tick", (unsigned long long)m_Tick, (unsigned long long)Target->Tick,
+            (unsigned long long)Depth, (unsigned long long)From);
         m_Rollbacks += 1;
         m_RollbackTicks += Depth;
         m_RollbacksThisSecond += 1;
-        m_Tick = From - 1;
+        m_Tick = Target->Tick;
+        m_LastSnapshotTick = m_Tick;
+        // Snapshots after the target belong to the timeline being thrown away.
+        // The replay doesn't re-take all of them (it snapshots only some
+        // ticks), so drop them all.
+        for (size_t i = 0; i < m_Ring.size(); i++)
+        {
+            if (m_Ring[i].Tick != UINT64_MAX && m_Ring[i].Tick > m_Tick)
+            {
+                m_Ring[i].Tick = UINT64_MAX;
+            }
+        }
+        m_Inputs.InputsForTick(m_Tick, Buttons);
+        m_Machine.SetTickInputs(Buttons);
+        m_Machine.TakePadRead(); // reads from here on belong to the replay
         return;
+    }
+    if (FixThisTick)
+    {
+        // The game hasn't run this tick yet: just swap in the real input
+        m_Inputs.InputsForTick(m_Tick, Buttons);
+        m_Machine.SetTickInputs(Buttons);
+        SNAPSHOT * Current = FindSnapshot(m_Tick);
+        if (Current != nullptr)
+        {
+            m_Machine.SaveState(Current->Data);
+        }
     }
     HashConfirmedTicks();
     CompareHashes();
@@ -414,16 +548,16 @@ void CNetplayLoop::HashConfirmedTicks()
     {
         uint64_t Tick = m_NextHashTick;
         m_NextHashTick += CNetplaySession::HashIntervalTicks;
-        SNAPSHOT & Snap = Slot(Tick);
-        if (Snap.Tick != Tick)
+        SNAPSHOT * Snap = FindSnapshot(Tick);
+        if (Snap == nullptr)
         {
             continue; // already out of the ring: skip this check
         }
-        uint64_t Hash = m_Machine.HashState(Snap.Data);
+        uint64_t Hash = m_Machine.HashState(Snap->Data);
         m_LocalHashes[Tick] = Hash;
         m_LastHashTick = Tick;
         m_LastHash = Hash;
-        m_LastHashedSnapshot = Snap.Data;
+        m_LastHashedSnapshot = Snap->Data;
     }
 }
 

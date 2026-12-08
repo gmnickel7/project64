@@ -170,9 +170,28 @@ void CNetplayLobbyDlg::Layout()
 
 void CNetplayLobbyDlg::SetText(int Id, const std::string & Text)
 {
+    // Only touch a control when its text really changes: the lobby refreshes
+    // several times a second and rewriting text makes it flicker.
+    std::map<int, std::string>::iterator Known = m_Texts.find(Id);
+    if (Known != m_Texts.end() && Known->second == Text)
+    {
+        return;
+    }
+    m_Texts[Id] = Text;
     CWindow Control = GetDlgItem(Id);
     Control.SetWindowText(stdstr(Text).ToUTF16().c_str());
     m_Tips.SetText(Control, Text);
+}
+
+void CNetplayLobbyDlg::SetButtonText(int Id, const std::string & Text)
+{
+    std::map<int, std::string>::iterator Known = m_Texts.find(Id);
+    if (Known != m_Texts.end() && Known->second == Text)
+    {
+        return;
+    }
+    m_Texts[Id] = Text;
+    GetDlgItem(Id).SetWindowText(stdstr(Text).ToUTF16().c_str());
 }
 
 void CNetplayLobbyDlg::SetBanner(const std::string & Text)
@@ -235,12 +254,18 @@ void CNetplayLobbyDlg::Refresh()
     CProgressBarCtrl(GetDlgItem(IDC_NP_P2_PROGRESS)).SetPos(Progress);
 
     SetText(IDC_NP_LOBBY_PING, s.PeerPresent ? std::string(stdstr_f("Ping %d ms", 30 + (m_StubTicks * 7) % 12)) : std::string("Ping -"));
-    GetDlgItem(IDC_NP_LOBBY_READY).SetWindowText(stdstr(Netplay::ReadyButtonLabel(s)).ToUTF16().c_str());
+    SetButtonText(IDC_NP_LOBBY_READY, Netplay::ReadyButtonLabel(s));
     GetDlgItem(IDC_NP_LOBBY_READY).EnableWindow(Netplay::CanToggleReady(s));
     GetDlgItem(IDC_NP_LOBBY_START).EnableWindow(Netplay::CanStartGame(s));
     GetDlgItem(IDC_NP_LOBBY_START).ShowWindow(m_IsHost ? SW_SHOW : SW_HIDE);
     GetDlgItem(IDC_NP_LOBBY_DELAY_COMBO).EnableWindow(m_IsHost && !s.Starting);
-    CComboBox(GetDlgItem(IDC_NP_LOBBY_DELAY_COMBO)).SetCurSel(m_InputDelay - Netplay::InputDelayMin);
+    // Never reset the input delay list while it is open: that made the
+    // highlighted number jump back and forth under the mouse.
+    CComboBox Delay(GetDlgItem(IDC_NP_LOBBY_DELAY_COMBO));
+    if (!Delay.GetDroppedState() && Delay.GetCurSel() != m_InputDelay - Netplay::InputDelayMin)
+    {
+        Delay.SetCurSel(m_InputDelay - Netplay::InputDelayMin);
+    }
     SetText(IDC_NP_LOBBY_DELAY_SUFFIX, m_IsHost ? std::string(stdstr_f("frames  (suggested %d)", Netplay::InputDelayDefault)) : std::string("frames  (set by host)"));
 }
 

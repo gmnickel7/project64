@@ -354,6 +354,9 @@ static void TestGlidenSync()
     // Missing files: GLideN64's defaults copy both
     CHECK(!GlidenSyncProblem("", "", "POKEMON STADIUM 2").empty());
     CHECK(GlidenSyncProblem("", Custom, "POKEMON STADIUM 2").empty());
+    // Aux copies and copy-from-RDRAM count too
+    CHECK(GlidenSyncProblem("[General]\nversion=7\n[User]\ngeneralEmulation\\enableCustomSettings=0\nframeBufferEmulation\\copyToRDRAM=0\nframeBufferEmulation\\copyDepthToRDRAM=0\nframeBufferEmulation\\copyFromRDRAM=1\n", "", "POKEMON STADIUM 2").find("from RDRAM") != std::string::npos);
+    CHECK(GlidenSyncProblem("[General]\nversion=7\n[User]\ngeneralEmulation\\enableCustomSettings=0\nframeBufferEmulation\\copyToRDRAM=0\nframeBufferEmulation\\copyDepthToRDRAM=0\nframeBufferEmulation\\copyAuxToRDRAM=1\n", "", "POKEMON STADIUM 2").find("auxiliary") != std::string::npos);
     // Older ini without profiles
     CHECK(GlidenSyncProblem("[General]\nversion=7\n[generalEmulation]\nenableCustomSettings=0\n[frameBufferEmulation]\ncopyToRDRAM=0\ncopyDepthToRDRAM=0\n", "", "POKEMON STADIUM 2").empty());
     // Another profile is selected

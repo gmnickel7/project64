@@ -207,7 +207,7 @@ bool CNetplayLoop::WaitForRemote()
     // after this one starts. (Running it at once put a side that was ahead
     // straight back against the rollback limit, so it waited on every tick
     // and time sync could never pull it back.)
-    m_NextDeadlineUs = std::max(m_NextDeadlineUs, CNetplayLink::NowUs() + m_PeriodUs + m_SlowdownUs);
+    m_NextDeadlineUs = (std::max)(m_NextDeadlineUs, CNetplayLink::NowUs() + m_PeriodUs + m_SlowdownUs);
     return true;
 }
 
@@ -279,7 +279,7 @@ double CNetplayLoop::Position(double NowUs) const
         return 0;
     }
     double Into = (NowUs - m_StartedTickUs) / m_PeriodUs;
-    return (double)m_StartedTick + std::min(1.0, std::max(0.0, Into));
+    return (double)m_StartedTick + (std::min)(1.0, (std::max)(0.0, Into));
 }
 
 void CNetplayLoop::TimeSyncUpdate()
@@ -309,7 +309,7 @@ void CNetplayLoop::TimeSyncUpdate()
     {
         if (AheadUs > 10000)
         {
-            m_SyncStallTicks = (uint32_t)std::min(5.0, std::max(1.0, AheadTicks));
+            m_SyncStallTicks = (uint32_t)(std::min)(5.0, (std::max)(1.0, AheadTicks));
         }
     }
     else if (AheadUs > 2 * m_PeriodUs + 10000)

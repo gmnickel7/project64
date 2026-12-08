@@ -4,6 +4,7 @@
 #include "NetplayWire.h"
 #include <chrono>
 #include <random>
+#include <stdlib.h>
 #include <thread>
 
 namespace
@@ -301,6 +302,13 @@ void CNetplaySession::SendStart(uint32_t InputDelay)
     }
     std::random_device Random;
     m_Seed = Random() ^ (uint32_t)std::chrono::steady_clock::now().time_since_epoch().count();
+    // Test switch: a fixed power-on seed makes a recorded run take the same
+    // path every time (PJ64_NETPLAY_SEED=decimal or 0x hex, host only)
+    const char * FixedSeed = getenv("PJ64_NETPLAY_SEED");
+    if (FixedSeed != nullptr && FixedSeed[0] != '\0')
+    {
+        m_Seed = (uint32_t)strtoul(FixedSeed, nullptr, 0);
+    }
     m_InputDelay = InputDelay;
     m_Started = true;
     std::vector<uint8_t> Message;

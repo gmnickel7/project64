@@ -169,7 +169,7 @@ static void TestCompatibility()
 
     Joiner = MakeInfo();
     Joiner.EmulatorVersion = "4.0.0.2";
-    Joiner.GfxPlugin = "GFX\\GLideN64\\GLideN64.dll";
+    Joiner.GfxPlugin = "GFX\\Project64-Video.dll";
     r = CheckCompatibility(Host, Joiner);
     CHECK(r.Blockers.size() == 2);
 }

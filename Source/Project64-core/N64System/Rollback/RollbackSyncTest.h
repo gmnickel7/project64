@@ -92,4 +92,5 @@ private:
     FILE * m_InputPlay;
     FILE * m_InputRecord;
     bool m_InputEnded;
+    uint64_t m_StopFrame; // PJ64_ROLLBACK_STOP_FRAME, 0 = whole recording
 };

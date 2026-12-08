@@ -57,6 +57,8 @@ CNetplayDriver::~CNetplayDriver()
 {
     LogLine(stdstr_f("closed,%llu,%llu,%llu,%llu,live tick / rollbacks / rolled back ticks / stalls", (unsigned long long)m_Loop->LiveTick(),
                      (unsigned long long)m_Loop->Rollbacks(), (unsigned long long)m_Loop->RollbackTicks(), (unsigned long long)m_Loop->Stalls()));
+    LogLine(stdstr_f("stats,%llu,%llu,%llu,,skipped rollbacks (game didn't read the pad) / snapshots taken / live tick", (unsigned long long)m_Loop->SkippedRollbacks(),
+                     (unsigned long long)m_Loop->Snapshots(), (unsigned long long)m_Loop->LiveTick()));
     m_Loop.reset();
     m_Session->Leave("left the game");
     CNetplaySession::SetActive(std::shared_ptr<CNetplaySession>());

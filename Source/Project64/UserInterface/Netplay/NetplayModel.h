@@ -180,6 +180,14 @@ extern const char * const GfxSyncOk;  // SyncedSetting::Value when it is safe
 std::string GlidenSyncProblem(const std::string & MainIni, const std::string & CustomIni, const std::string & InternalName);
 SyncedSetting GlidenSyncSetting(const std::string & Problem);
 
+// Which CPU cores this build can run: "32-bit", "64-bit" or "64-bit,
+// interpreter only" (Project64 forces the interpreter on x64). The 32-bit
+// recompiler and the interpreter count CPU time differently, so the same
+// inputs lead the game somewhere else: both players need the same kind of
+// build. The game's own CPU core setting is matched by the popup as usual.
+extern const char * const CpuBuildKey;
+SyncedSetting CpuBuildSetting(bool Is64Bit, bool ForcedInterpreter);
+
 // Keeps the joiner's own values so they come back when the joiner leaves.
 class SessionOverrides
 {

@@ -38,6 +38,16 @@ public:
     virtual uint64_t HashState(const std::vector<uint8_t> & Data) = 0;
     // The local player's controller, read now
     virtual uint32_t ReadLocalController() = 0;
+    // Replaces the controller words the machine latched for the current tick
+    // (after loading a snapshot, or when a correction arrives before the
+    // game used them)
+    virtual void SetTickInputs(const uint32_t Buttons[4]) = 0;
+    // Whether the game read the controllers since the last call: 1 yes, 0 no,
+    // -1 the machine can't tell (then every misprediction rolls back).
+    virtual int TakePadRead()
+    {
+        return -1;
+    }
     // Called at the start of every live tick (Project64: re-applies the
     // netplay controller layout in case the plugin was reconfigured)
     virtual void PrepareLiveTick()
@@ -89,6 +99,15 @@ public:
     {
         return m_Rollbacks;
     }
+    // Mispredictions on ticks where the game never read the pad: no rollback
+    uint64_t SkippedRollbacks() const
+    {
+        return m_SkippedRollbacks;
+    }
+    uint64_t Snapshots() const
+    {
+        return m_Snapshots;
+    }
     uint64_t RollbackTicks() const
     {
         return m_RollbackTicks;
@@ -123,8 +142,9 @@ private:
 
     enum
     {
-        SnapshotSlots = CNetplaySession::MaxRollbackTicks + 3,
+        SnapshotSlots = CNetplaySession::MaxRollbackTicks + 5,
         TimeSamples = 30,
+        ReadSlots = 64,
     };
 
     struct SNAPSHOT
@@ -133,10 +153,12 @@ private:
         std::vector<uint8_t> Data;
     };
 
-    SNAPSHOT & Slot(uint64_t Tick)
-    {
-        return m_Ring[(size_t)(Tick % m_Ring.size())];
-    }
+    SNAPSHOT * FindSnapshot(uint64_t Tick);
+    SNAPSHOT * NewestSnapshotAtOrBefore(uint64_t Tick);
+    bool ShouldSnapshot(uint64_t Tick);
+    // -1 unknown, 0 the game didn't read the pad during the tick, 1 it did
+    int PadRead(uint64_t Tick) const;
+    void RecordPadRead(uint64_t Tick, int Read);
 
     void Receive();
     void SendInputs();
@@ -156,11 +178,15 @@ private:
     bool m_Unpaced;
 
     // Timeline
-    uint64_t m_Tick;     // tick being run now (lower than m_LiveTick while re-simulating)
-    uint64_t m_LiveTick; // newest tick ever started
-    bool m_SkipDraw;     // the live tick is being re-run after a rollback: already shown
-    std::vector<SNAPSHOT> m_Ring;
+    uint64_t m_Tick;              // tick being run now (lower than m_LiveTick while re-simulating)
+    uint64_t m_LiveTick;          // newest tick ever started
+    bool m_SkipDraw;              // the live tick is being re-run after a rollback: already shown
+    std::vector<SNAPSHOT> m_Ring; // newest snapshots, oldest overwritten first
+    uint64_t m_LastSnapshotTick;
     std::vector<uint8_t> m_Scratch;
+    std::vector<uint64_t> m_Mispredicted;
+    uint64_t m_ReadTick[ReadSlots];
+    int8_t m_Read[ReadSlots];
 
     // Network
     uint64_t m_PeerAck; // the other side has our inputs up to here
@@ -188,6 +214,8 @@ private:
 
     // Stats
     uint64_t m_Rollbacks;
+    uint64_t m_SkippedRollbacks;
+    uint64_t m_Snapshots;
     uint64_t m_RollbackTicks;
     uint64_t m_Stalls;
     uint64_t m_HashesMatched;

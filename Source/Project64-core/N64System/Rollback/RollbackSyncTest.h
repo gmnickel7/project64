@@ -18,6 +18,8 @@
 
 // Snapshot section holding values that only plugin threads write; never compared
 extern const char * const RollbackIgnoredSection;
+// Snapshot section holding the latched pad words (netplay doesn't hash it)
+extern const char * const RollbackButtonsSection;
 
 class CRollbackSyncTest :
     public CRollbackDriver

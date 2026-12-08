@@ -67,6 +67,9 @@ public:
 
     // Earliest tick that ran with a wrong prediction since the last call, or 0
     uint64_t TakeRollbackTick();
+    // Every tick that ran with a wrong prediction since the last call, oldest
+    // first (also clears what TakeRollbackTick returns)
+    void TakeMispredictedTicks(std::vector<uint64_t> & Ticks);
     uint64_t PendingRollbackTick() const
     {
         return m_RollbackFrom;
@@ -97,4 +100,5 @@ private:
     std::vector<SLOT> m_Local;
     std::vector<SLOT> m_Remote;
     std::vector<SLOT> m_UsedRemote; // what each simulated tick used for the remote port
+    std::vector<uint64_t> m_MispredictedTicks;
 };

@@ -41,6 +41,8 @@ private:
     bool LoadState(const std::vector<uint8_t> & Data) override;
     uint64_t HashState(const std::vector<uint8_t> & Data) override;
     uint32_t ReadLocalController() override;
+    void SetTickInputs(const uint32_t Buttons[4]) override;
+    int TakePadRead() override;
     void PrepareLiveTick() override;
     bool StopRequested() override;
     void ShowStatus(const std::string & Text) override;

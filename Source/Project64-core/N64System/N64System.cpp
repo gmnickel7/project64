@@ -76,6 +76,7 @@ CN64System::CN64System(CPlugins * Plugins, uint32_t randomizer_seed, bool SavesR
     }
     memset(m_LastSuccessSyncPC, 0, sizeof(m_LastSuccessSyncPC));
     memset(m_Buttons, 0, sizeof(m_Buttons));
+    m_RollbackPadRead = false;
 
     uint32_t gameHertz = g_Settings->LoadDword(Game_ScreenHertz);
     if (gameHertz == 0)
@@ -2297,6 +2298,7 @@ uint32_t CN64System::GetButtons(int32_t Control) const
     if (m_RollbackTest != nullptr)
     {
         // Rollback needs input latched once per frame so it can be recorded and replayed
+        m_RollbackPadRead = true;
         return m_Buttons[Control];
     }
     if (!g_SystemSettings.updateControllerOnRefresh && GetKeys != nullptr)

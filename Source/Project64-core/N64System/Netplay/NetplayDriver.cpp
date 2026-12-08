@@ -155,11 +155,14 @@ bool CNetplayDriver::LoadState(const std::vector<uint8_t> & Data)
 
 uint64_t CNetplayDriver::HashState(const std::vector<uint8_t> & Data)
 {
-    // Every section except values only the audio plugin's own thread writes
+    // Every section except values only the audio plugin's own thread writes,
+    // and the latched pads: a wrong guess for a VI the game didn't read is
+    // never rolled back, so it can stay in a snapshot without changing the game
     uint64_t Hash = 0;
     for (size_t s = 0; s < m_Sections.size(); s++)
     {
-        if (strcmp(m_Sections[s].Name, RollbackIgnoredSection) == 0)
+        if (strcmp(m_Sections[s].Name, RollbackIgnoredSection) == 0 ||
+            strcmp(m_Sections[s].Name, RollbackButtonsSection) == 0)
         {
             continue;
         }
@@ -171,6 +174,18 @@ uint64_t CNetplayDriver::HashState(const std::vector<uint8_t> & Data)
         }
     }
     return Hash;
+}
+
+void CNetplayDriver::SetTickInputs(const uint32_t Buttons[4])
+{
+    memcpy(m_System.m_Buttons, Buttons, sizeof(m_System.m_Buttons));
+}
+
+int CNetplayDriver::TakePadRead()
+{
+    bool Read = m_System.m_RollbackPadRead;
+    m_System.m_RollbackPadRead = false;
+    return Read ? 1 : 0;
 }
 
 uint32_t CNetplayDriver::ReadLocalController()

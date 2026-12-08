@@ -223,6 +223,7 @@ private:
     CSystemTimer m_SystemTimer;
     bool m_bCleanFrameBox;
     uint32_t m_Buttons[4];
+    mutable bool m_RollbackPadRead; // the game read the pads since the rollback driver last asked
     bool m_TestTimer;
     PIPELINE_STAGE m_PipelineStage;
     uint64_t m_JumpToLocation;

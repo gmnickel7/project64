@@ -62,4 +62,7 @@ private:
     FILE * m_InputFile; // PJ64_NETPLAY_INPUT: play a recording as this player's pad
     std::string m_FailMessage;
     bool m_SaveReceived; // joiner: the host's save is in (or failed)
+    // RDRAM byte ranges [first, end) left out of the desync hash
+    // (PJ64_NETPLAY_HASH_SKIP, for testing frame buffer copies)
+    std::vector<std::pair<uint32_t, uint32_t>> m_HashSkip;
 };

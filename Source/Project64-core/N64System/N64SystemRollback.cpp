@@ -1,10 +1,13 @@
 #include "stdafx.h"
 
 #include <Project64-core/N64System/N64System.h>
+#include <Project64-core/N64System/Rollback/RollbackProfile.h>
 #include <Project64-core/N64System/Rollback/RollbackSyncTest.h>
 #include <Project64-core/N64System/Rollback/StateStream.h>
 #include <Project64-core/N64System/SystemGlobals.h>
 #include <Project64-core/Plugin.h>
+#include <chrono>
+#include <stdlib.h>
 
 // In-memory machine snapshots for rollback netplay (prototype).
 //
@@ -241,6 +244,21 @@ bool CN64System::LoadStateFromBuffer(const std::vector<uint8_t> & Buffer, uint32
 bool CN64System::IsRollbackResimulating() const
 {
     return m_RollbackTest != nullptr && m_RollbackTest->IsResimulating();
+}
+
+bool CN64System::RollbackSkipResimDlists() const
+{
+    static const char * Value = getenv("PJ64_ROLLBACK_RESIM_SKIP_DLIST");
+    return Value != nullptr && Value[0] == '1';
+}
+
+RollbackProfile g_RollbackResimProfile = {};
+uint32_t g_RollbackLiveDlists = 0;
+uint32_t g_RollbackLiveDlistsWithoutDp = 0;
+
+double RollbackNowUs()
+{
+    return std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
 void CN64System::RollbackFrameEvent()

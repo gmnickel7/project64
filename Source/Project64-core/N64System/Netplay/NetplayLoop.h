@@ -124,6 +124,8 @@ public:
     {
         return m_Inputs.Confirmed();
     }
+    // Where this side is, in ticks (for time sync)
+    double Position(double NowUs) const;
     double AdvantageTicks() const
     {
         return m_LastAdvantage;

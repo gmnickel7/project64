@@ -25,8 +25,8 @@ Code: `Source/Project64-core/N64System/Netplay/`. Spec: the "Rollback Netplay fo
 - Snapshots: none for re-run ticks older than the newest confirmed remote input (a rollback can never start there); hash ticks and the confirmed tick itself are always kept.
 - Known: with lag in one direction only, time sync (which assumes RTT/2 each way) puts most of the rollbacks on the host side. Total rollbacks are fine; it is just uneven.
 
-- Both players need the same kind of build (synced setting `CpuBuild`: 32-bit, or 64-bit interpreter only). On Garrett's PC the 32-bit recompiler and the x64 interpreter play the same recording differently (lag frames and random numbers differ), so mixing them would desync at once. The 64-bit recompiler stops at boot in Stadium 2 (unfinished upstream), which is why x64 builds force the interpreter.
-- Speed (Garrett's PC, Stadium 2): a replayed VI costs about 3.6 ms on the x64 interpreter and about 2.4 ms on the 32-bit x86 recompiler with GLideN64 (CPU 1.19 ms instead of 2.62). A 10-minute two-copy run on the 32-bit build (30 ms lag): 0 desyncs, resim avg 4.4-5.0 ms, max 11 ms.
+- Both players need the same kind of build (synced setting `CpuBuild`: 32-bit, or 64-bit interpreter only). On the test PC the 32-bit recompiler and the x64 interpreter play the same recording differently (lag frames and random numbers differ), so mixing them would desync at once. The 64-bit recompiler stops at boot in Stadium 2 (unfinished upstream), which is why x64 builds force the interpreter.
+- Speed (test PC, Stadium 2): a replayed VI costs about 3.6 ms on the x64 interpreter and about 2.4 ms on the 32-bit x86 recompiler with GLideN64 (CPU 1.19 ms instead of 2.62). A 10-minute two-copy run on the 32-bit build (30 ms lag): 0 desyncs, resim avg 4.4-5.0 ms, max 11 ms.
 - `PJ64_PROFILE_BLOCKS=file`: opt-in profiler of the recompiler's lookup dispatcher (not hit when Stadium 2 runs on the interpreter or the validating dispatcher).
 
 ## Tests without Windows

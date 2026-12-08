@@ -135,7 +135,7 @@ K=7 is about 3.5 Stadium game frames). Also run `60,14` once, which covers about
   limiter. That brought re-simulation to about 4 to 5 ms per frame (goal: about 2 ms).
 - After the fixes: 0 desyncs in 293 rollbacks (K=7 and K=14), title and attract screens.
 
-## Replay cost breakdown (Stadium 2, Garrett's PC, a85b23b)
+## Replay cost breakdown (Stadium 2, test PC, a85b23b)
 
 Whole recording (37,180 VIs, 254 FlashRAM writes), rewind 7 VIs every 37: 1,010 rollbacks,
 0 desyncs. Average per replayed VI:

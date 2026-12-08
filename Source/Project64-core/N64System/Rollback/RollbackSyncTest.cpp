@@ -40,6 +40,7 @@ CRollbackSyncTest::CRollbackSyncTest(CN64System & System, uint32_t Interval, uin
     m_Inputs(Depth + 2),
     m_Frame(0),
     m_ResimTarget(0),
+    m_LastRollbackFrame(0),
     m_ResimStartUs(0),
     m_LoadUs(0),
     m_LoadDirtyPages(0),
@@ -116,9 +117,8 @@ void CRollbackSyncTest::OnSafePoint()
     SNAPSHOT & Current = Slot(m_Frame);
     if (m_ResimTarget != 0)
     {
-        if (Current.Frame == m_Frame && Current.Data != m_Scratch)
+        if (Current.Frame == m_Frame && Current.Data != m_Scratch && ReportDesync(m_Frame, Current.Data, m_Scratch))
         {
-            ReportDesync(m_Frame, Current.Data, m_Scratch);
             m_DesyncsThisRollback += 1;
             m_TotalDesyncFrames += 1;
         }
@@ -144,8 +144,11 @@ void CRollbackSyncTest::OnSafePoint()
         WriteSummary();
     }
 
-    if (m_ResimTarget == 0 && m_Frame > m_Depth + 1 && (m_Frame % m_Interval) == 0)
+    // m_LastRollbackFrame: after re-simulating up to frame N the counter is back at N,
+    // and without this check the test would roll back at N again, forever
+    if (m_ResimTarget == 0 && m_Frame > m_LastRollbackFrame && m_Frame > m_Depth + 1 && (m_Frame % m_Interval) == 0)
     {
+        m_LastRollbackFrame = m_Frame;
         SNAPSHOT & Target = Slot(m_Frame - m_Depth);
         if (Target.Frame != m_Frame - m_Depth)
         {
@@ -171,39 +174,68 @@ void CRollbackSyncTest::OnSafePoint()
     }
 }
 
-void CRollbackSyncTest::ReportDesync(uint64_t Frame, const std::vector<uint8_t> & Expected, const std::vector<uint8_t> & Actual)
+bool CRollbackSyncTest::ReportDesync(uint64_t Frame, const std::vector<uint8_t> & Expected, const std::vector<uint8_t> & Actual)
 {
-    size_t Size = Expected.size() < Actual.size() ? Expected.size() : Actual.size();
-    size_t First = 0;
-    while (First < Size && Expected[First] == Actual[First])
+    if (Expected.size() != Actual.size() || m_Sections.empty())
     {
-        First += 1;
-    }
-    const char * SectionName = "size";
-    size_t SectionStart = 0;
-    for (size_t i = 0; i < m_Sections.size(); i++)
-    {
-        if (m_Sections[i].Offset <= First)
+        if (m_Log != nullptr)
         {
-            SectionName = m_Sections[i].Name;
-            SectionStart = m_Sections[i].Offset;
+            fprintf(m_Log, "desync,%llu,%u,,,,,,,,,snapshot size %u vs %u\n", (unsigned long long)Frame, m_Depth, (uint32_t)Expected.size(), (uint32_t)Actual.size());
+            fflush(m_Log);
         }
+        return true;
     }
-    size_t DiffBytes = 0;
-    for (size_t i = First; i < Size; i++)
+
+    // One entry per differing section: name, bytes that differ, first and last offset
+    std::string Detail;
+    const char * FirstSection = nullptr;
+    for (size_t s = 0; s < m_Sections.size(); s++)
     {
-        DiffBytes += Expected[i] != Actual[i] ? 1 : 0;
+        size_t Start = m_Sections[s].Offset;
+        size_t End = s + 1 < m_Sections.size() ? m_Sections[s + 1].Offset : Expected.size();
+        if (strcmp(m_Sections[s].Name, RollbackIgnoredSection) == 0)
+        {
+            continue;
+        }
+        uint32_t DiffBytes = 0;
+        size_t First = 0, Last = 0;
+        for (size_t i = Start; i < End; i++)
+        {
+            if (Expected[i] != Actual[i])
+            {
+                if (DiffBytes == 0)
+                {
+                    First = i;
+                }
+                Last = i;
+                DiffBytes += 1;
+            }
+        }
+        if (DiffBytes == 0)
+        {
+            continue;
+        }
+        if (FirstSection == nullptr)
+        {
+            FirstSection = m_Sections[s].Name;
+        }
+        Detail += stdstr_f("%s%s: %u bytes at +0x%X..+0x%X", Detail.empty() ? "" : "; ", m_Sections[s].Name, DiffBytes,
+                           (uint32_t)(First - Start), (uint32_t)(Last - Start));
+    }
+    if (FirstSection == nullptr)
+    {
+        return false; // only plugin-owned values differed
     }
     if (m_Log != nullptr)
     {
-        fprintf(m_Log, "desync,%llu,%u,,,,,,,,,first diff in %s at +0x%X; %u bytes differ\n", (unsigned long long)Frame, m_Depth,
-                SectionName, (uint32_t)(First - SectionStart), (uint32_t)DiffBytes);
+        fprintf(m_Log, "desync,%llu,%u,,,,,,,,,%s\n", (unsigned long long)Frame, m_Depth, Detail.c_str());
         fflush(m_Log);
     }
     if (m_TotalDesyncFrames == 0)
     {
-        g_Notify->DisplayMessage(5, stdstr_f("Rollback sync test: desync at frame %llu in %s", (unsigned long long)Frame, SectionName).c_str());
+        g_Notify->DisplayMessage(5, stdstr_f("Rollback sync test: desync at frame %llu in %s", (unsigned long long)Frame, FirstSection).c_str());
     }
+    return true;
 }
 
 void CRollbackSyncTest::WriteSummary()

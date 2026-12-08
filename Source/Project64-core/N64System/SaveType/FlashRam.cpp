@@ -25,6 +25,20 @@ void CFlashRam::DmaFromFlashram(uint8_t * dest, int32_t StartOffset, int32_t len
     switch (m_FlashFlag)
     {
     case FLASHRAM_MODE_READ:
+        if (m_RollbackMode)
+        {
+            if (!LoadMemoryImage() || (len & 3) != 0)
+            {
+                return;
+            }
+            StartOffset = StartOffset << 1;
+            for (int32_t count = 0; count < len; count++)
+            {
+                uint32_t Offset = (uint32_t)(StartOffset + count);
+                dest[count] = Offset < m_Memory.size() ? m_Memory[Offset] : 0xFF;
+            }
+            break;
+        }
         if (!m_File.IsOpen() && !LoadFlashram())
         {
             return;
@@ -149,35 +163,14 @@ void CFlashRam::WriteToFlashCommand(uint32_t FlashRAM_Command)
         case FLASHRAM_MODE_STATUS: break;
         case FLASHRAM_MODE_ERASE:
             memset(EmptyBlock, 0xFF, sizeof(EmptyBlock));
-            if (!m_File.IsOpen() && !LoadFlashram())
-            {
-                return;
-            }
-            if (!m_ReadOnly)
-            {
-                m_File.Seek(m_FlashRAM_Offset, CFile::begin);
-                m_File.Write(EmptyBlock, sizeof(EmptyBlock));
-                WritesSinceReset += 1;
-            }
+            WriteBlock(EmptyBlock, sizeof(EmptyBlock));
             break;
         case FLASHRAM_MODE_WRITE:
-            if (!m_File.IsOpen() && !LoadFlashram())
-            {
-                return;
-            }
+            if (m_FlashRamPointer != nullptr)
             {
                 uint8_t FlipBuffer[sizeof(EmptyBlock)];
-                uint8_t * FlashRamPointer = m_FlashRamPointer;
-
-                memset(FlipBuffer, 0, sizeof(FlipBuffer));
-                memcpy(&FlipBuffer[0], FlashRamPointer, sizeof(EmptyBlock));
-
-                if (!m_ReadOnly)
-                {
-                    m_File.Seek(m_FlashRAM_Offset, CFile::begin);
-                    m_File.Write(FlipBuffer, sizeof(EmptyBlock));
-                    WritesSinceReset += 1;
-                }
+                memcpy(&FlipBuffer[0], m_FlashRamPointer, sizeof(EmptyBlock));
+                WriteBlock(FlipBuffer, sizeof(FlipBuffer));
             }
             break;
         default:
@@ -216,12 +209,68 @@ void CFlashRam::WriteToFlashCommand(uint32_t FlashRAM_Command)
     }
 }
 uint32_t CFlashRam::WritesSinceReset = 0;
+bool CFlashRam::m_RollbackMode = false;
 
-void CFlashRam::SaveRollbackState(CStateWriter & State) const
+void CFlashRam::WriteBlock(const uint8_t * Data, uint32_t Size)
+{
+    if (m_RollbackMode)
+    {
+        // Held in memory only: the .fla on disk is never changed while rollback is in use
+        if (LoadMemoryImage() && m_FlashRAM_Offset + Size <= m_Memory.size())
+        {
+            memcpy(&m_Memory[m_FlashRAM_Offset], Data, Size);
+            WritesSinceReset += 1;
+        }
+        return;
+    }
+    if (!m_File.IsOpen() && !LoadFlashram())
+    {
+        return;
+    }
+    if (!m_ReadOnly)
+    {
+        m_File.Seek(m_FlashRAM_Offset, CFile::begin);
+        m_File.Write(Data, Size);
+        WritesSinceReset += 1;
+    }
+}
+
+bool CFlashRam::LoadMemoryImage()
+{
+    if (!m_Memory.empty())
+    {
+        return true;
+    }
+    m_Memory.assign(FlashRamSize, 0xFF);
+    if (!m_File.IsOpen() && !LoadFlashram())
+    {
+        return true; // no save yet: behaves like an erased chip
+    }
+    uint32_t Length = m_File.GetLength();
+    if (Length > FlashRamSize)
+    {
+        Length = FlashRamSize;
+    }
+    m_File.SeekToBegin();
+    if (Length > 0)
+    {
+        m_File.Read(m_Memory.data(), Length);
+    }
+    return true;
+}
+
+void CFlashRam::SaveRollbackState(CStateWriter & State)
 {
     State.Value(m_FlashFlag);
     State.Value(m_FlashStatus);
     State.Value(m_FlashRAM_Offset);
+    uint32_t PointerOffset = m_FlashRamPointer != nullptr && g_MMU != nullptr ? (uint32_t)(m_FlashRamPointer - g_MMU->Rdram()) : UINT32_MAX;
+    State.Value(PointerOffset);
+    if (m_RollbackMode)
+    {
+        LoadMemoryImage();
+        State.Write(m_Memory.data(), m_Memory.size());
+    }
 }
 
 void CFlashRam::LoadRollbackState(CStateReader & State)
@@ -229,4 +278,12 @@ void CFlashRam::LoadRollbackState(CStateReader & State)
     State.Value(m_FlashFlag);
     State.Value(m_FlashStatus);
     State.Value(m_FlashRAM_Offset);
+    uint32_t PointerOffset = UINT32_MAX;
+    State.Value(PointerOffset);
+    m_FlashRamPointer = PointerOffset != UINT32_MAX && g_MMU != nullptr ? g_MMU->Rdram() + PointerOffset : nullptr;
+    if (m_RollbackMode)
+    {
+        LoadMemoryImage();
+        State.Read(m_Memory.data(), m_Memory.size());
+    }
 }

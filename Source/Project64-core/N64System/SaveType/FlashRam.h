@@ -1,6 +1,7 @@
 #pragma once
 #include <Project64-core/N64System/Rollback/StateStream.h>
 #include <Project64-core/Settings/DebugSettings.h>
+#include <vector>
 
 class CFlashRam
 {
@@ -22,11 +23,20 @@ public:
     uint32_t ReadFromFlashStatus(uint32_t PAddr);
     void WriteToFlashCommand(uint32_t Value);
 
-    // Rollback: command/status state only. Contents are still read from and written to disk,
-    // so a flash write inside a rollback window is NOT undone (counted in WritesSinceReset).
-    void SaveRollbackState(CStateWriter & State) const;
+    // Rollback: while rollback is in use the whole flash chip lives in memory (read from the
+    // .fla file once, never written back), so its contents are part of every snapshot and a
+    // write inside a rollback window is undone like any other state.
+    void SaveRollbackState(CStateWriter & State);
     void LoadRollbackState(CStateReader & State);
+    static void SetRollbackMode(bool Enabled)
+    {
+        m_RollbackMode = Enabled;
+    }
     static uint32_t WritesSinceReset;
+    enum
+    {
+        FlashRamSize = 0x20000, // 1 Mbit
+    };
 
 private:
     CFlashRam(void);
@@ -34,7 +44,11 @@ private:
     CFlashRam & operator=(const CFlashRam &);
 
     bool LoadFlashram();
+    bool LoadMemoryImage();
+    void WriteBlock(const uint8_t * Data, uint32_t Size);
 
+    static bool m_RollbackMode;
+    std::vector<uint8_t> m_Memory; // whole chip, only used in rollback mode
     uint8_t * m_FlashRamPointer;
     Modes m_FlashFlag;
     uint64_t m_FlashStatus;

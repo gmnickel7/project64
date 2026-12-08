@@ -25,6 +25,7 @@
 
 static const uint32_t RollbackStateMagic = 0x31304252; // 'RB01'
 static const uint32_t RollbackPageSize = 0x1000;
+const char * const RollbackIgnoredSection = "audio-plugin";
 
 #define ROLLBACK_SECTION_MARK(name)                       \
     if (Sections != nullptr)                              \
@@ -72,12 +73,22 @@ bool CN64System::SaveStateToBuffer(std::vector<uint8_t> & Buffer, ROLLBACK_SECTI
     State.Write(m_Reg.m_Display_ControlReg, sizeof(m_Reg.m_Display_ControlReg));
     State.Write(m_Reg.m_Mips_Interface, sizeof(m_Reg.m_Mips_Interface));
     State.Write(m_Reg.m_Video_Interface, sizeof(m_Reg.m_Video_Interface));
-    State.Write(m_Reg.m_Audio_Interface, sizeof(m_Reg.m_Audio_Interface));
+    // AI_STATUS_REG (index 3) and m_AudioIntrReg are written by the audio plugin's own
+    // thread. With fixed audio the emulated machine never reads them, so they live in
+    // the "audio-plugin" section below, which the sync test does not compare.
+    uint32_t AudioInterface[6];
+    memcpy(AudioInterface, m_Reg.m_Audio_Interface, sizeof(AudioInterface));
+    if (g_GameSettings.fixedAudio)
+    {
+        AudioInterface[3] = 0;
+    }
+    State.Write(AudioInterface, sizeof(AudioInterface));
     State.Write(m_Reg.m_Peripheral_Interface, sizeof(m_Reg.m_Peripheral_Interface));
     State.Write(m_Reg.m_RDRAM_Interface, sizeof(m_Reg.m_RDRAM_Interface));
     State.Write(m_Reg.m_SerialInterface, sizeof(m_Reg.m_SerialInterface));
     State.Write(m_Reg.m_DiskInterface, sizeof(m_Reg.m_DiskInterface));
-    State.Value(m_Reg.m_AudioIntrReg);
+    uint32_t AudioIntrReg = g_GameSettings.fixedAudio ? 0 : m_Reg.m_AudioIntrReg;
+    State.Value(AudioIntrReg);
     State.Value(m_Reg.m_GfxIntrReg);
     State.Value(m_Reg.m_RspIntrReg);
 
@@ -96,6 +107,10 @@ bool CN64System::SaveStateToBuffer(std::vector<uint8_t> & Buffer, ROLLBACK_SECTI
     ROLLBACK_SECTION_MARK("rsp-mem");
     State.Write(m_MMU_VM.Dmem(), 0x1000);
     State.Write(m_MMU_VM.Imem(), 0x1000);
+
+    ROLLBACK_SECTION_MARK(RollbackIgnoredSection);
+    State.Value(m_Reg.AI_STATUS_REG);
+    State.Value(m_Reg.m_AudioIntrReg);
 
     // RDRAM goes last so the loader can diff it in place, page by page
     ROLLBACK_SECTION_MARK("rdram");
@@ -162,6 +177,9 @@ bool CN64System::LoadStateFromBuffer(const std::vector<uint8_t> & Buffer, uint32
     State.Read(m_MMU_VM.PifRam().PifRam(), 0x40);
     State.Read(m_MMU_VM.Dmem(), 0x1000);
     State.Read(m_MMU_VM.Imem(), 0x1000);
+    // Audio-plugin owned values (see SaveStateToBuffer)
+    State.Value(m_Reg.AI_STATUS_REG);
+    State.Value(m_Reg.m_AudioIntrReg);
 
     // RDRAM: copy back only pages that changed since the snapshot, and drop any
     // compiled code in those pages. A full memcpy + ResetRecompCode would force
@@ -218,6 +236,11 @@ bool CN64System::LoadStateFromBuffer(const std::vector<uint8_t> & Buffer, uint32
         }
     }
     return true;
+}
+
+bool CN64System::IsRollbackResimulating() const
+{
+    return m_RollbackTest != nullptr && m_RollbackTest->IsResimulating();
 }
 
 void CN64System::RollbackFrameEvent()

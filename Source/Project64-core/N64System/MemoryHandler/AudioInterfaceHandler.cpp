@@ -129,7 +129,7 @@ bool AudioInterfaceHandler::Write32(uint32_t Address, uint32_t Value, uint32_t M
         }
         else
         {
-            if (m_Plugins->Audio()->AiLenChanged != nullptr)
+            if (m_Plugins->Audio()->AiLenChanged != nullptr && !m_System.IsRollbackResimulating())
             {
                 m_Plugins->Audio()->AiLenChanged();
             }
@@ -294,7 +294,10 @@ void AudioInterfaceHandler::LenChanged()
         m_Status = 0;
     }
 
-    if (g_Plugins->Audio()->AiLenChanged != nullptr)
+    // Replayed frames were already heard once; sending them again would repeat sound and,
+    // with "Sync audio", block until the plugin's buffer drains
+    static const bool AudioResim = getenv("PJ64_ROLLBACK_RESIM_AUDIO") != nullptr; // diagnostic
+    if (g_Plugins->Audio()->AiLenChanged != nullptr && (AudioResim || !m_System.IsRollbackResimulating()))
     {
         WriteTrace(TraceAudio, TraceDebug, "Calling plugin AiLenChanged");
         if (g_SystemSettings.showCpuPer && (g_SystemSettings.basicMode || g_SystemSettings.limitFps) && g_GameSettings.syncToAudio)

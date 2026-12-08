@@ -107,6 +107,14 @@ public:
     bool SaveStateToBuffer(std::vector<uint8_t> & Buffer, ROLLBACK_SECTIONS * Sections = nullptr);
     bool LoadStateFromBuffer(const std::vector<uint8_t> & Buffer, uint32_t * DirtyPages = nullptr);
     void RollbackFrameEvent();
+    // True while replaying frames behind the current one after a rollback: nothing is
+    // drawn, no audio is sent to the plugin, and the speed limiter does not wait
+    bool IsRollbackResimulating() const;
+    // True when rollback (the sync test, later netplay) is in use for this session
+    bool IsRollbackActive() const
+    {
+        return m_RollbackTest != nullptr;
+    }
 
     void RefreshGameSettings(void);
     void RefreshSyncToAudio(void);

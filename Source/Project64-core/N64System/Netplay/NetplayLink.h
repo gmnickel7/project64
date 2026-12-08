@@ -77,8 +77,13 @@ public:
     // Testing a bad connection on one PC: every packet this side receives is
     // held back LagMs plus up to JitterMs (so packets can arrive out of order),
     // and LossPercent of them are dropped. Also read from the environment
-    // variable PJ64_NETPLAY_SIM="lag,jitter,loss", e.g. "40,10,2".
+    // variable PJ64_NETPLAY_SIM="lag,jitter,loss[,every,hold,drop]", e.g.
+    // "40,10,2" or "40,10,2,8,300,150".
     void SetSimulation(double LagMs, double JitterMs, double LossPercent);
+    // Bad moments, like Wi-Fi hiccups: every EverySec seconds, packets stop
+    // for HoldMs and then all arrive at once, then for DropMs more they are
+    // lost. 0 turns it off.
+    void SetSpikes(double EverySec, double HoldMs, double DropMs);
 
     // Microseconds on a steady clock, the same clock every netplay timer uses
     static double NowUs();
@@ -147,5 +152,9 @@ private:
     double m_SimJitterMs;
     double m_SimLossPercent;
     uint32_t m_SimRandom;
+    double m_SpikeEveryUs;
+    double m_SpikeHoldUs;
+    double m_SpikeDropUs;
+    double m_SimStartUs;
     std::multimap<double, std::pair<NetAddress, std::vector<uint8_t>>> m_SimHeld;
 };

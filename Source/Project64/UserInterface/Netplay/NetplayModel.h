@@ -168,6 +168,18 @@ struct CompatResult
 
 CompatResult CheckCompatibility(const CompatInfo & Host, const CompatInfo & Joiner);
 
+// GLideN64 can copy what it drew back into N64 memory (copyToRDRAM,
+// copyDepthToRDRAM). That depends on the PC's graphics card and timing, so it
+// makes the two games drift apart. Netplay needs both off for the game. Each
+// player checks their own GLideN64.ini / GLideN64.custom.ini (the text of the
+// files; empty if missing) and sends the answer as the synced setting below,
+// so the other side can show it too.
+extern const char * const GfxSyncKey; // SyncedSetting::Key
+extern const char * const GfxSyncOk;  // SyncedSetting::Value when it is safe
+// Empty when safe, otherwise one sentence for the lobby banner.
+std::string GlidenSyncProblem(const std::string & MainIni, const std::string & CustomIni, const std::string & InternalName);
+SyncedSetting GlidenSyncSetting(const std::string & Problem);
+
 // Keeps the joiner's own values so they come back when the joiner leaves.
 class SessionOverrides
 {

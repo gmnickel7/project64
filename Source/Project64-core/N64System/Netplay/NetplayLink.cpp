@@ -3,6 +3,7 @@
 #include "NetplayLink.h"
 #include "NetplayWire.h"
 #include <chrono>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
@@ -36,17 +37,31 @@ CNetplayLink::CNetplayLink() :
     m_SimLagMs(0),
     m_SimJitterMs(0),
     m_SimLossPercent(0),
-    m_SimRandom(12345)
+    m_SimRandom(12345),
+    m_SpikeEveryUs(0),
+    m_SpikeHoldUs(0),
+    m_SpikeDropUs(0),
+    m_SimStartUs(NowUs())
 {
     const char * Sim = getenv("PJ64_NETPLAY_SIM");
     if (Sim != nullptr && Sim[0] != '\0')
     {
-        double Lag = 0, Jitter = 0, Loss = 0;
-        if (sscanf(Sim, "%lf,%lf,%lf", &Lag, &Jitter, &Loss) >= 1)
+        double Lag = 0, Jitter = 0, Loss = 0, Every = 0, Hold = 0, Drop = 0;
+        if (sscanf(Sim, "%lf,%lf,%lf,%lf,%lf,%lf", &Lag, &Jitter, &Loss, &Every, &Hold, &Drop) >= 1)
         {
             SetSimulation(Lag, Jitter, Loss);
+            SetSpikes(Every, Hold, Drop);
         }
     }
+}
+
+void CNetplayLink::SetSpikes(double EverySec, double HoldMs, double DropMs)
+{
+    std::lock_guard<std::recursive_mutex> Guard(m_Lock);
+    m_SpikeEveryUs = EverySec > 0 ? EverySec * 1000000.0 : 0;
+    m_SpikeHoldUs = HoldMs > 0 ? HoldMs * 1000.0 : 0;
+    m_SpikeDropUs = DropMs > 0 ? DropMs * 1000.0 : 0;
+    m_SimStartUs = NowUs();
 }
 
 void CNetplayLink::SetSimulation(double LagMs, double JitterMs, double LossPercent)
@@ -334,7 +349,23 @@ void CNetplayLink::PollLocked(double Now)
     uint8_t Buffer[2048];
     NetAddress From;
     int Got;
-    const bool Simulating = m_SimLagMs > 0 || m_SimJitterMs > 0 || m_SimLossPercent > 0;
+    const bool Simulating = m_SimLagMs > 0 || m_SimJitterMs > 0 || m_SimLossPercent > 0 || m_SpikeEveryUs > 0;
+    // Where this moment falls in the spike cycle (the first spike comes one
+    // period in, after the game has started)
+    double HoldUntil = 0;
+    bool Dropping = false;
+    if (m_SpikeEveryUs > 0 && Now - m_SimStartUs >= m_SpikeEveryUs)
+    {
+        double Phase = fmod(Now - m_SimStartUs, m_SpikeEveryUs);
+        if (Phase < m_SpikeHoldUs)
+        {
+            HoldUntil = Now - Phase + m_SpikeHoldUs;
+        }
+        else if (Phase < m_SpikeHoldUs + m_SpikeDropUs)
+        {
+            Dropping = true;
+        }
+    }
     while (m_State != State_Closed && (Got = m_Socket.RecvFrom(From, Buffer, sizeof(Buffer))) >= 0)
     {
         if (!Simulating)
@@ -344,13 +375,18 @@ void CNetplayLink::PollLocked(double Now)
         }
         m_SimRandom = m_SimRandom * 1103515245 + 12345;
         double Roll = ((m_SimRandom >> 8) & 0xFFFF) / 65536.0;
-        if (Roll * 100.0 < m_SimLossPercent)
+        if (Roll * 100.0 < m_SimLossPercent || Dropping)
         {
             continue;
         }
         m_SimRandom = m_SimRandom * 1103515245 + 12345;
         double Jitter = ((m_SimRandom >> 8) & 0xFFFF) / 65536.0 * m_SimJitterMs;
-        m_SimHeld.insert(std::make_pair(Now + (m_SimLagMs + Jitter) * 1000.0, std::make_pair(From, std::vector<uint8_t>(Buffer, Buffer + Got))));
+        double Arrive = Now + (m_SimLagMs + Jitter) * 1000.0;
+        if (Arrive < HoldUntil)
+        {
+            Arrive = HoldUntil;
+        }
+        m_SimHeld.insert(std::make_pair(Arrive, std::make_pair(From, std::vector<uint8_t>(Buffer, Buffer + Got))));
     }
     while (m_State != State_Closed && !m_SimHeld.empty() && m_SimHeld.begin()->first <= Now)
     {

@@ -336,8 +336,48 @@ static void TestJoinText()
     CHECK(ParseJoinText("http://x").What == JoinTarget::Invalid);
 }
 
+static void TestGlidenSync()
+{
+    // Garrett's setup: copies on in the profile, the shipped custom ini turns
+    // them off for Stadium 2
+    const std::string Main = "[General]\r\nversion=29\r\nprofile=User\r\n\r\n[User]\r\ngeneralEmulation\\enableCustomSettings=1\r\nframeBufferEmulation\\copyToRDRAM=2\r\nframeBufferEmulation\\copyDepthToRDRAM=2\r\n";
+    const std::string Custom = "[POKEMON%20STADIUM]\nframeBufferEmulation\\copyDepthToRDRAM=0\n\n[POKEMON%20STADIUM%202]\nGood_Name=Pokemon Stadium 2 (E)(F)(G)(I)(J)(S)(U)\nframeBufferEmulation\\copyToRDRAM=0\nframeBufferEmulation\\copyDepthToRDRAM=0\n\n[POKEMON%20STADIUM%20G%26S]\nframeBufferEmulation\\copyToRDRAM=0\nframeBufferEmulation\\copyDepthToRDRAM=0\n";
+    CHECK(GlidenSyncProblem(Main, Custom, "POKEMON STADIUM 2").empty());
+    CHECK(GlidenSyncProblem(Main, Custom, "POKEMON STADIUM G&S").empty());
+    // Stadium 1's entry only turns off depth copies
+    CHECK(GlidenSyncProblem(Main, Custom, "POKEMON STADIUM").find("color") != std::string::npos);
+    CHECK(GlidenSyncProblem(Main, Custom, "POKEMON STADIUM").find("depth") == std::string::npos);
+    // Per-game settings off: the profile's copies apply
+    std::string NoCustom = Main;
+    NoCustom.replace(NoCustom.find("enableCustomSettings=1"), 22, "enableCustomSettings=0");
+    CHECK(GlidenSyncProblem(NoCustom, Custom, "POKEMON STADIUM 2").find("color") != std::string::npos);
+    // Missing files: GLideN64's defaults copy both
+    CHECK(!GlidenSyncProblem("", "", "POKEMON STADIUM 2").empty());
+    CHECK(GlidenSyncProblem("", Custom, "POKEMON STADIUM 2").empty());
+    // Older ini without profiles
+    CHECK(GlidenSyncProblem("[General]\nversion=7\n[generalEmulation]\nenableCustomSettings=0\n[frameBufferEmulation]\ncopyToRDRAM=0\ncopyDepthToRDRAM=0\n", "", "POKEMON STADIUM 2").empty());
+    // Another profile is selected
+    CHECK(GlidenSyncProblem("[General]\nprofile=Fast\n[User]\ngeneralEmulation\\enableCustomSettings=1\n[Fast]\ngeneralEmulation\\enableCustomSettings=0\nframeBufferEmulation\\copyToRDRAM=1\nframeBufferEmulation\\copyDepthToRDRAM=0\n", Custom, "POKEMON STADIUM 2").find("color") != std::string::npos);
+    // Fits the 255-byte network string
+    CHECK(GlidenSyncProblem("", "", "X").size() < 255);
+
+    // Blocks the lobby on either side, and never shows in the match popup
+    CompatInfo Host = MakeInfo(), Joiner = MakeInfo();
+    Host.Settings.push_back(GlidenSyncSetting(""));
+    Joiner.Settings.push_back(GlidenSyncSetting(""));
+    CHECK(CheckCompatibility(Host, Joiner).CanPlay());
+    Joiner.Settings.back() = GlidenSyncSetting("bad");
+    CompatResult r = CheckCompatibility(Host, Joiner);
+    CHECK(!r.CanPlay() && r.Blockers[0] == "Player 2: bad" && r.Changes.empty());
+    Host.Settings.back() = GlidenSyncSetting("bad");
+    Joiner.Settings.back() = GlidenSyncSetting("");
+    r = CheckCompatibility(Host, Joiner);
+    CHECK(!r.CanPlay() && r.Blockers[0] == "Host: bad" && r.Changes.empty());
+}
+
 int main()
 {
+    TestGlidenSync();
     TestJoinText();
     TestNicknames();
     TestConnectCodes();

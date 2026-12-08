@@ -44,6 +44,22 @@ back 7 frames means emulating 8 frames in 16.7 ms, about 2 ms each, including th
 RSP and video plugin work. The sync test measures exactly this
 (`resim_ms_per_frame`).
 
+### Frames here are VIs, not game frames
+
+The prototype counts one "frame" per VI interrupt, which is 60 per second on NTSC
+regardless of the game. Pokémon Stadium 1 and 2 run their game logic and rendering
+at about 30 FPS, so one game frame spans 2 VIs. This matters in three ways:
+
+- The time budget is still 16.7 ms per VI, but K=7 VIs is only about 3.5 Stadium
+  game frames (about 117 ms of network latency covered). Covering the same latency
+  as a 60 FPS game needs the same K in VIs.
+- Every other VI the game does little more than wait, so re-simulating a VI is
+  cheaper than re-simulating a 60 FPS game frame. Expect `resim_ms_per_frame` to
+  alternate between cheap and expensive VIs.
+- Stadium may read the controller only once per game frame (every 2 VIs). Input
+  changes on the in-between VI would then not matter, so a later version can
+  predict and roll back per game frame instead of per VI.
+
 ## How to run it (Windows, Visual Studio 2022)
 
 1. Open `Project64.sln`, select `Release | x64` (or Win32), and build.
@@ -80,7 +96,9 @@ What to read from the CSV:
   captured or is non-deterministic, and has to be fixed before netplay.
 
 Pass criteria for moving on to netcode: zero desyncs across all scenarios,
-`save_us_avg` under 2 ms, and `resim_ms_per_frame` under 2 ms at K=7.
+`save_us_avg` under 2 ms, and `resim_ms_per_frame` under 2 ms at K=7 (all in VIs;
+K=7 is about 3.5 Stadium game frames). Also run `60,14` once, which covers about
+7 Stadium game frames, to see how deep rollbacks can go.
 
 ## Known gaps (expected to show up)
 

@@ -99,17 +99,18 @@ void CRollbackSyncTest::LiveInput(uint32_t Buttons[4])
     }
 }
 
-uint64_t CRollbackSyncTest::Hash(const std::vector<uint8_t> & Data)
+uint64_t CRollbackSyncTest::Hash(const std::vector<uint8_t> & Data, size_t Start, size_t End)
 {
     // FNV-1a over 64-bit words; only used to compare two runs of the same recording
     uint64_t h = 1469598103934665603ULL;
-    size_t Words = Data.size() / 8;
-    const uint64_t * p = (const uint64_t *)Data.data();
-    for (size_t i = 0; i < Words; i++)
+    size_t i = Start;
+    for (; i + 8 <= End; i += 8)
     {
-        h = (h ^ p[i]) * 1099511628211ULL;
+        uint64_t Word;
+        memcpy(&Word, Data.data() + i, sizeof(Word));
+        h = (h ^ Word) * 1099511628211ULL;
     }
-    for (size_t i = Words * 8; i < Data.size(); i++)
+    for (; i < End; i++)
     {
         h = (h ^ Data[i]) * 1099511628211ULL;
     }
@@ -226,7 +227,22 @@ void CRollbackSyncTest::OnSafePoint()
     // Whole-machine hash every 300 live frames, to check two runs of one recording match
     if (m_ResimTarget == 0 && (m_InputPlay != nullptr || m_InputRecord != nullptr || m_InputEnded) && (m_Frame % 300) == 0)
     {
-        LogLine(stdstr_f("hash,%llu,,,,,,,,,,%016llX", (unsigned long long)m_Frame, (unsigned long long)Hash(Current.Data)).c_str());
+        // Per-section hashes; the ignored section (audio plugin thread state) is left out
+        std::string Detail;
+        uint64_t Total = 1469598103934665603ULL;
+        for (size_t s = 0; s < m_Sections.size(); s++)
+        {
+            if (strcmp(m_Sections[s].Name, RollbackIgnoredSection) == 0)
+            {
+                continue;
+            }
+            size_t Start = m_Sections[s].Offset;
+            size_t End = s + 1 < m_Sections.size() ? m_Sections[s + 1].Offset : Current.Data.size();
+            uint64_t h = Hash(Current.Data, Start, End);
+            Total = (Total ^ h) * 1099511628211ULL;
+            Detail += stdstr_f(" %s=%016llX", m_Sections[s].Name, (unsigned long long)h);
+        }
+        LogLine(stdstr_f("hash,%llu,,,,,,,,,,%016llX%s", (unsigned long long)m_Frame, (unsigned long long)Total, Detail.c_str()).c_str());
     }
 
     if (m_ResimTarget != 0 && m_Frame >= m_ResimTarget)

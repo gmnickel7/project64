@@ -2413,8 +2413,10 @@ void CN64System::RefreshScreen()
     WriteTrace(TraceVideoPlugin, TraceDebug, "UpdateScreen done");
     g_MMU->VideoInterface().UpdateFieldSerration((m_Reg.VI_STATUS_REG & 0x40) != 0);
 
-    // While a rollback re-simulates frames they must run as fast as possible
-    if (!Resimulating && (g_SystemSettings.basicMode || g_SystemSettings.limitFps) && (!g_GameSettings.syncToAudio || !g_GameSettings.fullSpeed))
+    // While a rollback re-simulates frames they must run as fast as possible. Unattended
+    // replays of a recording may also run unthrottled (PJ64_ROLLBACK_UNTHROTTLED).
+    static const bool Unthrottled = getenv("PJ64_ROLLBACK_INPUT_PLAY") != nullptr && getenv("PJ64_ROLLBACK_UNTHROTTLED") != nullptr;
+    if (!Resimulating && !Unthrottled && (g_SystemSettings.basicMode || g_SystemSettings.limitFps) && (!g_GameSettings.syncToAudio || !g_GameSettings.fullSpeed))
     {
         if (g_SystemSettings.showCpuPer)
         {

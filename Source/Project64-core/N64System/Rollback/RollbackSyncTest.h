@@ -58,7 +58,7 @@ private:
     void WriteSummary();
     void LogLine(const char * Line);
     void LiveInput(uint32_t Buttons[4]);
-    static uint64_t Hash(const std::vector<uint8_t> & Data);
+    static uint64_t Hash(const std::vector<uint8_t> & Data, size_t Start, size_t End);
     static double NowUs();
 
     CN64System & m_System;

@@ -27,3 +27,7 @@ Caveat: Oracle can reclaim Always Free instances that stay nearly idle for 7 day
 Ubuntu or Debian, as root: `curl -fsSL https://raw.githubusercontent.com/gmnickel7/project64/rollback-prototype/Source/NetplayServer/install.sh | sh`, then allow UDP port 51065 in the provider's firewall. `NETPLAY_PORT=... ` before `sh` picks another port.
 
 The server keeps nothing on disk and logs only codes, never player addresses (`journalctl -u rollback-n64-server`).
+
+## Windows, for local tests
+
+`msbuild Source\NetplayServer\NetplayServer.vcxproj /p:Configuration=Release /p:Platform=Win32 /p:SolutionDir=<repo root>\` builds `netplay-server.exe` (a console window; Ctrl+C stops it). Point both copies at `127.0.0.1` in Settings > Netplay.

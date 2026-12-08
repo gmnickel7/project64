@@ -1,5 +1,3 @@
-#include "stdafx.h"
-
 #include "NetplayMatch.h"
 #include "NetplayWire.h"
 #include <chrono>

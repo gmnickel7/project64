@@ -11,14 +11,20 @@
 // build free of a new library; it can be swapped for ENet without touching
 // the rollback code, since only CNetplaySession uses this class.
 //
+// Everything after the first hello/welcome travels inside DTLS 1.2 (see
+// NetplayDtls.h): the host is the DTLS server, the joiner the client. The
+// link counts as connected only once that handshake is done.
+//
 // A background thread receives packets, acknowledges them, answers pings and
 // resends, so the link stays alive while the game is loading or paused.
 // All public methods are safe to call from any thread.
+#include "NetplayDtls.h"
 #include "NetplaySocket.h"
 #include <atomic>
 #include <condition_variable>
 #include <deque>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <stdint.h>
 #include <string>
@@ -33,14 +39,15 @@ public:
         State_Idle,
         State_Listening,  // host, waiting for a joiner
         State_Connecting, // joiner, saying hello until the host answers
+        State_Securing,   // both, DTLS handshake under way
         State_Connected,
         State_Closed, // see CloseReason()
     };
 
     enum
     {
-        ProtocolVersion = 1,
-        MaxPayload = 1100, // keeps every datagram under common path MTUs
+        ProtocolVersion = 2, // 2: encrypted
+        MaxPayload = 1100,   // keeps every datagram under common path MTUs
     };
 
     CNetplayLink();
@@ -63,6 +70,12 @@ public:
     double RttMs();
     // Milliseconds since anything arrived from the peer
     double SilentMs();
+    // The secure connection, once connected: both players see the same
+    // code, and can compare it to know nobody sits in between
+    std::string SecurityCode();
+    std::string PeerFingerprint();
+    std::string CipherSuite();
+
     // Silence longer than this closes the link ("connection lost")
     void SetTimeoutMs(double Ms);
 
@@ -117,6 +130,9 @@ private:
     void Stop();
     void PollLocked(double Now);
     void HandlePacket(const NetAddress & From, const uint8_t * Data, size_t Size);
+    void HandleDecrypted(const uint8_t * Data, size_t Size);
+    void StartSecuring(const NetAddress & Peer, CNetplayDtls::Role Role);
+    void SendDatagram(const uint8_t * Data, size_t Size);
     void SendRaw(const std::vector<uint8_t> & Packet);
     void SendControl(uint8_t Type, uint32_t Value = 0);
     void Connected(const NetAddress & Peer);
@@ -132,6 +148,8 @@ private:
     std::string m_CloseReason;
     NetAddress m_Peer;
     uint32_t m_SessionId; // chosen by the joiner, echoed by the host
+    std::unique_ptr<CNetplayDtls> m_Dtls;
+    double m_SecuringSinceUs;
     double m_LastHeardUs;
     double m_LastHelloUs;
     double m_LastPingUs;

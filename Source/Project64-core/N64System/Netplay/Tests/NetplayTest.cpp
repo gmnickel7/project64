@@ -8,9 +8,12 @@
 // after that using the latched words. If both machines end with the same
 // history for every tick both have confirmed, rollback, prediction and the
 // network code agree.
+#include "NetplayDtls.h"
 #include "NetplayInputs.h"
 #include "NetplayLoop.h"
 #include "NetplaySession.h"
+#include <algorithm>
+#include <deque>
 #include <map>
 #include <stddef.h>
 #include <stdio.h>
@@ -144,6 +147,84 @@ static void TestWire()
 }
 
 // ---------------------------------------------------------------------------
+// Encryption (DTLS 1.2) on its own, with packets passed by hand
+// ---------------------------------------------------------------------------
+
+static void TestDtls()
+{
+    printf("DTLS: handshake with a lost packet, tampered and replayed packets\n");
+    typedef std::deque<std::vector<uint8_t>> QUEUE;
+    QUEUE ToServer, ToClient;
+    CNetplayDtls Server, Client;
+    std::string Error;
+    CHECK(Server.Start(CNetplayDtls::Role_Server, [&](const uint8_t * Data, size_t Size) { ToClient.push_back(std::vector<uint8_t>(Data, Data + Size)); }, Error));
+    CHECK(Client.Start(CNetplayDtls::Role_Client, [&](const uint8_t * Data, size_t Size) { ToServer.push_back(std::vector<uint8_t>(Data, Data + Size)); }, Error));
+    std::vector<std::vector<uint8_t>> Plain;
+    int Sent = 0;
+    double End = CNetplayLink::NowUs() + 5000000;
+    while (!(Server.Ready() && Client.Ready()) && !Server.Failed() && !Client.Failed() && CNetplayLink::NowUs() < End)
+    {
+        while (!ToServer.empty())
+        {
+            std::vector<uint8_t> Packet = ToServer.front();
+            ToServer.pop_front();
+            CHECK(CNetplayDtls::IsDtlsRecord(Packet.data(), Packet.size()));
+            if (Sent++ == 1)
+            {
+                continue; // lost: DTLS must send it again
+            }
+            Server.Feed(Packet.data(), Packet.size(), Plain);
+        }
+        while (!ToClient.empty())
+        {
+            std::vector<uint8_t> Packet = ToClient.front();
+            ToClient.pop_front();
+            Client.Feed(Packet.data(), Packet.size(), Plain);
+        }
+        Server.Poll();
+        Client.Poll();
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    CHECK(Server.Ready() && Client.Ready());
+    if (!Server.Ready() || !Client.Ready())
+    {
+        printf("  %s / %s\n", Server.Error().c_str(), Client.Error().c_str());
+        return;
+    }
+    CHECK(Plain.empty());
+    CHECK(Server.SecurityCode() == Client.SecurityCode() && Server.SecurityCode().size() == 14);
+    CHECK(Server.PeerFingerprint() == Client.LocalFingerprint() && Client.PeerFingerprint() == Server.LocalFingerprint());
+    CHECK(Server.LocalFingerprint() != Client.LocalFingerprint());
+    printf("  %s, security code %s\n", Client.CipherSuite().c_str(), Client.SecurityCode().c_str());
+
+    const uint8_t Message[] = {6, 1, 2, 3, 4, 0x80, 0x40};
+    CHECK(Client.Send(Message, sizeof(Message)));
+    CHECK(ToServer.size() == 1);
+    std::vector<uint8_t> Packet = ToServer.front();
+    ToServer.clear();
+    CHECK(std::search(Packet.begin(), Packet.end(), Message, Message + sizeof(Message)) == Packet.end()); // not readable on the wire
+    std::vector<uint8_t> Tampered = Packet;
+    Tampered[Tampered.size() - 3] ^= 1;
+    Server.Feed(Tampered.data(), Tampered.size(), Plain);
+    CHECK(Plain.empty() && !Server.Failed());
+    Server.Feed(Packet.data(), Packet.size(), Plain);
+    Server.Feed(Packet.data(), Packet.size(), Plain); // replayed
+    CHECK(Plain.size() == 1 && Plain[0] == std::vector<uint8_t>(Message, Message + sizeof(Message)));
+
+    // A third party with its own handshake cannot talk to the server
+    CNetplayDtls Stranger;
+    QUEUE FromStranger;
+    CHECK(Stranger.Start(CNetplayDtls::Role_Client, [&](const uint8_t * Data, size_t Size) { FromStranger.push_back(std::vector<uint8_t>(Data, Data + Size)); }, Error));
+    Plain.clear();
+    while (!FromStranger.empty())
+    {
+        Server.Feed(FromStranger.front().data(), FromStranger.front().size(), Plain);
+        FromStranger.pop_front();
+    }
+    CHECK(Plain.empty() && Server.Ready());
+}
+
+// ---------------------------------------------------------------------------
 // Lobby over localhost
 // ---------------------------------------------------------------------------
 
@@ -227,6 +308,9 @@ static void TestLinkAndLobby()
     {
         return;
     }
+    std::string Code = Pair.Host->Link().SecurityCode();
+    CHECK(Code.size() == 14 && Code == Pair.Joiner->Link().SecurityCode());
+    CHECK(!Pair.Joiner->Link().CipherSuite().empty());
     // A 128 KB save, as Stadium 2's FlashRAM
     std::vector<uint8_t> Save(0x20000);
     for (size_t i = 0; i < Save.size(); i++)
@@ -562,6 +646,7 @@ int main(int argc, char ** argv)
     bool Quick = argc > 1 && strcmp(argv[1], "quick") == 0;
     TestInputs();
     TestWire();
+    TestDtls();
     TestLinkAndLobby();
     const Scenario Scenarios[] = {
         {"LAN", 2, 1, 0, 0, 3000, false},

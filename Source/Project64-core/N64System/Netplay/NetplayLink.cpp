@@ -27,6 +27,7 @@ CNetplayLink::CNetplayLink() :
     m_StopThread(false),
     m_State(State_Idle),
     m_SessionId(0),
+    m_SecuringSinceUs(0),
     m_LastHeardUs(0),
     m_LastHelloUs(0),
     m_LastPingUs(0),
@@ -119,6 +120,7 @@ bool CNetplayLink::Host(uint16_t Port)
         m_CloseReason = "Could not open port " + std::to_string(Port) + ": " + m_Socket.LastError();
         return false;
     }
+    m_Dtls.reset();
     m_State = State_Listening;
     m_LastHeardUs = NowUs();
     Start();
@@ -136,6 +138,7 @@ bool CNetplayLink::Join(const NetAddress & HostAddress)
         return false;
     }
     m_Peer = HostAddress;
+    m_Dtls.reset();
     srand((unsigned)time(nullptr) ^ (unsigned)(NowUs()));
     m_SessionId = ((uint32_t)rand() << 16) ^ (uint32_t)rand() ^ (uint32_t)NowUs();
     if (m_SessionId == 0)
@@ -211,6 +214,24 @@ double CNetplayLink::RttMs()
     return m_RttMs;
 }
 
+std::string CNetplayLink::SecurityCode()
+{
+    std::lock_guard<std::recursive_mutex> Guard(m_Lock);
+    return m_Dtls && m_Dtls->Ready() ? m_Dtls->SecurityCode() : std::string();
+}
+
+std::string CNetplayLink::PeerFingerprint()
+{
+    std::lock_guard<std::recursive_mutex> Guard(m_Lock);
+    return m_Dtls && m_Dtls->Ready() ? m_Dtls->PeerFingerprint() : std::string();
+}
+
+std::string CNetplayLink::CipherSuite()
+{
+    std::lock_guard<std::recursive_mutex> Guard(m_Lock);
+    return m_Dtls && m_Dtls->Ready() ? m_Dtls->CipherSuite() : std::string();
+}
+
 double CNetplayLink::SilentMs()
 {
     std::lock_guard<std::recursive_mutex> Guard(m_Lock);
@@ -234,9 +255,19 @@ bool CNetplayLink::WaitForMessage(int TimeoutMs)
     return !m_ReliableIn.empty() || !m_UnreliableIn.empty();
 }
 
+void CNetplayLink::SendDatagram(const uint8_t * Data, size_t Size)
+{
+    m_Socket.SendTo(m_Peer, Data, Size);
+}
+
 void CNetplayLink::SendRaw(const std::vector<uint8_t> & Packet)
 {
-    m_Socket.SendTo(m_Peer, Packet.data(), Packet.size());
+    // Only hello and welcome go out in the clear (SendControl); everything
+    // else waits for the secure connection
+    if (m_Dtls && m_Dtls->Ready())
+    {
+        m_Dtls->Send(Packet.data(), Packet.size());
+    }
 }
 
 void CNetplayLink::SendControl(uint8_t Type, uint32_t Value)
@@ -257,7 +288,14 @@ void CNetplayLink::SendControl(uint8_t Type, uint32_t Value)
     {
         w.U64((uint64_t)NowUs());
     }
-    SendRaw(Packet);
+    if (Type == Pkt_Hello || Type == Pkt_Welcome)
+    {
+        SendDatagram(Packet.data(), Packet.size());
+    }
+    else
+    {
+        SendRaw(Packet);
+    }
 }
 
 void CNetplayLink::SendReliable(const std::vector<uint8_t> & Message)
@@ -344,6 +382,20 @@ void CNetplayLink::Connected(const NetAddress & Peer)
     m_Arrived.notify_all();
 }
 
+void CNetplayLink::StartSecuring(const NetAddress & Peer, CNetplayDtls::Role Role)
+{
+    m_Peer = Peer;
+    m_State = State_Securing;
+    m_SecuringSinceUs = NowUs();
+    m_LastHeardUs = m_SecuringSinceUs;
+    m_Dtls.reset(new CNetplayDtls);
+    std::string Error;
+    if (!m_Dtls->Start(Role, [this](const uint8_t * Data, size_t Size) { SendDatagram(Data, Size); }, Error))
+    {
+        CloseLocked("Could not start a secure connection: " + Error, false);
+    }
+}
+
 void CNetplayLink::PollLocked(double Now)
 {
     uint8_t Buffer[2048];
@@ -418,6 +470,18 @@ void CNetplayLink::PollLocked(double Now)
             }
         }
     }
+    if (m_State == State_Securing && m_Dtls)
+    {
+        m_Dtls->Poll(); // handshake retransmissions
+        if (m_Dtls->Failed())
+        {
+            CloseLocked("Could not set up a secure connection: " + m_Dtls->Error(), false);
+        }
+        else if ((Now - m_SecuringSinceUs) / 1000.0 > m_TimeoutMs)
+        {
+            CloseLocked("Could not set up a secure connection with the other player (no answer).", false);
+        }
+    }
     if ((m_State == State_Connected || m_State == State_Connecting) && (Now - m_LastHeardUs) / 1000.0 > m_TimeoutMs)
     {
         CloseLocked(m_State == State_Connecting ? "No answer from the host. Check the address and that the host is in the lobby." : "Connection lost: nothing heard from the other player for a while.", false);
@@ -426,6 +490,30 @@ void CNetplayLink::PollLocked(double Now)
 
 void CNetplayLink::HandlePacket(const NetAddress & From, const uint8_t * Data, size_t Size)
 {
+    if (CNetplayDtls::IsDtlsRecord(Data, Size))
+    {
+        if (!m_Dtls || From != m_Peer || (m_State != State_Securing && m_State != State_Connected))
+        {
+            return;
+        }
+        std::vector<std::vector<uint8_t>> Plain;
+        m_Dtls->Feed(Data, Size, Plain);
+        if (m_Dtls->Failed())
+        {
+            CloseLocked(m_State == State_Securing ? "Could not set up a secure connection: " + m_Dtls->Error() : "The secure connection broke: " + m_Dtls->Error(), false);
+            return;
+        }
+        if (m_State == State_Securing && m_Dtls->Ready())
+        {
+            Connected(m_Peer);
+        }
+        for (size_t i = 0; i < Plain.size() && m_State == State_Connected; i++)
+        {
+            HandleDecrypted(Plain[i].data(), Plain[i].size());
+        }
+        return;
+    }
+
     CNetReader r(Data, Size);
     uint8_t Type = r.U8();
     uint32_t SessionId = r.U32();
@@ -450,10 +538,10 @@ void CNetplayLink::HandlePacket(const NetAddress & From, const uint8_t * Data, s
                 return;
             }
             m_SessionId = SessionId;
-            Connected(From);
+            StartSecuring(From, CNetplayDtls::Role_Server);
             SendControl(Pkt_Welcome);
         }
-        else if (m_State == State_Connected && From == m_Peer && SessionId == m_SessionId)
+        else if ((m_State == State_Securing || m_State == State_Connected) && From == m_Peer && SessionId == m_SessionId)
         {
             SendControl(Pkt_Welcome); // our welcome was lost
         }
@@ -473,27 +561,38 @@ void CNetplayLink::HandlePacket(const NetAddress & From, const uint8_t * Data, s
     {
         return; // not from our peer
     }
+
+    // Only the welcome and busy answers come in the clear; anything else
+    // unencrypted is ignored
+    if (Type == Pkt_Welcome && m_State == State_Connecting)
+    {
+        m_LastHeardUs = NowUs();
+        if (r.U16() != ProtocolVersion)
+        {
+            CloseLocked("The host runs a different netplay version.", false);
+            return;
+        }
+        StartSecuring(From, CNetplayDtls::Role_Client);
+    }
+    else if (Type == Pkt_Busy && m_State == State_Connecting)
+    {
+        CloseLocked(r.Str(), false);
+    }
+}
+
+void CNetplayLink::HandleDecrypted(const uint8_t * Data, size_t Size)
+{
+    CNetReader r(Data, Size);
+    uint8_t Type = r.U8();
+    uint32_t SessionId = r.U32();
+    if (r.Bad() || SessionId != m_SessionId)
+    {
+        return;
+    }
     m_LastHeardUs = NowUs();
 
     switch (Type)
     {
-    case Pkt_Welcome:
-        if (m_State == State_Connecting)
-        {
-            if (r.U16() != ProtocolVersion)
-            {
-                CloseLocked("The host runs a different netplay version.", false);
-                return;
-            }
-            Connected(From);
-        }
-        break;
-    case Pkt_Busy:
-        if (m_State == State_Connecting)
-        {
-            CloseLocked(r.Str(), false);
-        }
-        break;
     case Pkt_Reliable:
         if (m_State == State_Connected)
         {

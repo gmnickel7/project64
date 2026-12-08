@@ -198,7 +198,7 @@ struct NetplayGameSetting
     bool IsBool;
 };
 
-static const NetplayGameSetting g_GameSettings[] = {
+static const NetplayGameSetting g_NetplayGameSettings[] = {
     {"CpuType", "CPU core", Game_CpuType, false},
     {"CounterFactor", "Counter factor", Game_CounterFactor, false},
     {"RDRamSize", "Memory size", Game_RDRamSize, false},
@@ -252,11 +252,11 @@ static void SaveGameSetting(const NetplayGameSetting & Setting, uint32_t Raw)
 
 static const NetplayGameSetting * FindGameSetting(const std::string & Key)
 {
-    for (size_t i = 0; i < sizeof(g_GameSettings) / sizeof(g_GameSettings[0]); i++)
+    for (size_t i = 0; i < sizeof(g_NetplayGameSettings) / sizeof(g_NetplayGameSettings[0]); i++)
     {
-        if (Key == g_GameSettings[i].Key)
+        if (Key == g_NetplayGameSettings[i].Key)
         {
-            return &g_GameSettings[i];
+            return &g_NetplayGameSettings[i];
         }
     }
     return nullptr;
@@ -298,13 +298,13 @@ Netplay::CompatInfo NetplayLocalCompatInfo(const NetplayGameFile & Game)
     Info.RomName = Game.DisplayName;
 
     CNetplayGameKey Key(Netplay::RomIniKey(Game.Header));
-    for (size_t i = 0; i < sizeof(g_GameSettings) / sizeof(g_GameSettings[0]); i++)
+    for (size_t i = 0; i < sizeof(g_NetplayGameSettings) / sizeof(g_NetplayGameSettings[0]); i++)
     {
         Netplay::SyncedSetting Setting;
-        Setting.Key = g_GameSettings[i].Key;
-        Setting.Label = g_GameSettings[i].Label;
-        Setting.Raw = LoadGameSetting(g_GameSettings[i]);
-        Setting.Value = DisplayValue(g_GameSettings[i], Setting.Raw);
+        Setting.Key = g_NetplayGameSettings[i].Key;
+        Setting.Label = g_NetplayGameSettings[i].Label;
+        Setting.Raw = LoadGameSetting(g_NetplayGameSettings[i]);
+        Setting.Value = DisplayValue(g_NetplayGameSettings[i], Setting.Raw);
         Info.Settings.push_back(Setting);
     }
     return Info;

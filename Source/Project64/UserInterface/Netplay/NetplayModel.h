@@ -14,8 +14,8 @@ namespace Netplay
 // Fixed choices
 // ---------------------------------------------------------------------------
 
-// Graphics plugin both players must use: GLideN64 (Garrett's choice,
-// confirmed 2026-12-08).
+// Graphics plugin both players must use: GLideN64 (Garrett, 2026-12-08). To
+// switch to Project64-Video change these two constants.
 extern const char * const LockedGfxPlugin;
 extern const char * const LockedGfxPluginName;
 
@@ -127,6 +127,7 @@ struct SyncedSetting
     std::string Key;   // Stable id sent over the network, e.g. "CounterFactor"
     std::string Label; // Shown to the player, e.g. "Counter factor"
     std::string Value; // Display value, e.g. "2"
+    uint32_t Raw = 0;  // Value as Project64 stores it, used to apply it
 };
 
 struct CompatInfo

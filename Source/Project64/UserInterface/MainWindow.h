@@ -76,6 +76,8 @@ public:
     void SaveWindowLoc(void);
 
     void SetWindowMenu(CBaseMenu * Menu);
+    // Netplay: keep the menu for keyboard shortcuts but never show the bar
+    void HideMenuBar(void);
     void RefreshMenu(void);
     CBaseMenu * GetMenuClass(void)
     {
@@ -143,6 +145,7 @@ private:
     const bool m_bMainWindow;
     bool m_Created;
     bool m_AttachingMenu;
+    bool m_MenuHidden;
     bool m_MakingVisible;
     bool m_ResetPlugins;
     RESET_PLUGIN * m_ResetInfo;

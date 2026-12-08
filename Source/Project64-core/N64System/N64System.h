@@ -113,14 +113,8 @@ public:
     // True while replaying frames behind the current one after a rollback: nothing is
     // drawn, no audio is sent to the plugin, and the speed limiter does not wait
     bool IsRollbackResimulating() const;
-<<<<<<< HEAD
-    // PJ64_ROLLBACK_RESIM_SKIP_DLIST=1: re-simulated frames skip the graphics plugin
-    // entirely (see CRSP_Plugin::RunRSP). Experiment for replay speed.
-    bool RollbackSkipResimDlists() const;
     // True during an online game (the netplay driver paces the game)
     bool IsNetplayActive() const;
-=======
->>>>>>> 20f7e57fc701a86c4f664abac528f201e6826284
     // True when rollback (the sync test, later netplay) is in use for this session
     bool IsRollbackActive() const
     {

@@ -254,20 +254,11 @@ bool CN64System::IsRollbackResimulating() const
     return m_RollbackTest != nullptr && m_RollbackTest->IsResimulating();
 }
 
-<<<<<<< HEAD
 bool CN64System::IsNetplayActive() const
 {
     return m_RollbackTest != nullptr && m_RollbackTest->PacesFrames();
 }
 
-bool CN64System::RollbackSkipResimDlists() const
-{
-    static const char * Value = getenv("PJ64_ROLLBACK_RESIM_SKIP_DLIST");
-    return Value != nullptr && Value[0] == '1';
-}
-
-=======
->>>>>>> 20f7e57fc701a86c4f664abac528f201e6826284
 RollbackProfile g_RollbackResimProfile = {};
 RollbackProfile g_RollbackLiveProfile = {};
 

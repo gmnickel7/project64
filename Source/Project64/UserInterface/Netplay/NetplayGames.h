@@ -24,7 +24,7 @@ struct NetplayLaunch
 };
 
 bool NetplayReadGameFile(const std::string & Path, NetplayGameFile & Game);
-// Lists the Pokemon Stadium games in a folder (not its subfolders, guess).
+// Lists the netplay games (Pokemon Stadium 2 for now) in a folder (not its subfolders, guess).
 NetplayGameList NetplayScanGameFolder(const std::string & Folder);
 bool NetplayFolderExists(const std::string & Folder);
 std::string NetplayDocumentsFolder();

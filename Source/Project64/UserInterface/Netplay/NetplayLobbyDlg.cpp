@@ -182,7 +182,7 @@ void CNetplayLobbyDlg::SetBanner(const std::string & Text)
 
 void CNetplayLobbyDlg::FillSaveList(const char * Status)
 {
-    // Pokemon Stadium 1 and 2 are expected to use 128 KB FlashRAM (guess,
+    // Pokemon Stadium 2 is expected to use 128 KB FlashRAM (guess,
     // to confirm on a real save). Transfer Paks are off in v1.
     CListViewCtrl Saves(GetDlgItem(IDC_NP_LOBBY_SAVE_LIST));
     Saves.DeleteAllItems();
@@ -257,7 +257,7 @@ void CNetplayLobbyDlg::PeerArrived()
     }
 
     // Pretend host. The joiner's game is found in their folder by the host's
-    // ROM; the stub host plays whichever Stadium game this player has.
+    // ROM; the stub host plays the Stadium 2 copy this player has.
     if (m_Games.empty())
     {
         m_State.Blocked = true;

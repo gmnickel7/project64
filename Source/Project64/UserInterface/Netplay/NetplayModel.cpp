@@ -176,6 +176,11 @@ StadiumGame ClassifyStadium(const std::string & InternalName)
     return Game_NotStadium;
 }
 
+bool IsNetplayGame(StadiumGame Game)
+{
+    return Game == Game_Stadium2;
+}
+
 const char * StadiumGameName(StadiumGame Game)
 {
     switch (Game)

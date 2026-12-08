@@ -22,16 +22,16 @@ using namespace Netplay;
 
 static void TestNicknames()
 {
-    CHECK(IsValidNickname("Garrett"));
+    CHECK(IsValidNickname("Player"));
     CHECK(IsValidNickname("abc"));
     CHECK(IsValidNickname("ABCDEFGHIJ012345"));
     CHECK(!IsValidNickname("ab"));
     CHECK(!IsValidNickname("ABCDEFGHIJ0123456"));
     CHECK(!IsValidNickname("Gar rett"));
-    CHECK(!IsValidNickname("Garrett!"));
+    CHECK(!IsValidNickname("Player!"));
     CHECK(!IsValidNickname("Jos\xc3\xa9"));
     CHECK(!IsValidNickname(""));
-    CHECK(FilterNickname("Ga rr-ett!") == "Garrett");
+    CHECK(FilterNickname("Pl ay-er!") == "Player");
     CHECK(FilterNickname("Jos\xc3\xa9") == "Jos");
     CHECK(FilterNickname("ABCDEFGHIJ0123456789") == "ABCDEFGHIJ012345");
     CHECK(FilterNickname("<script>") == "script");
@@ -338,7 +338,7 @@ static void TestJoinText()
 
 static void TestGlidenSync()
 {
-    // Garrett's setup: copies on in the profile, the shipped custom ini turns
+    // Test PC setup: copies on in the profile, the shipped custom ini turns
     // them off for Stadium 2
     const std::string Main = "[General]\r\nversion=29\r\nprofile=User\r\n\r\n[User]\r\ngeneralEmulation\\enableCustomSettings=1\r\nframeBufferEmulation\\copyToRDRAM=2\r\nframeBufferEmulation\\copyDepthToRDRAM=2\r\n";
     const std::string Custom = "[POKEMON%20STADIUM]\nframeBufferEmulation\\copyDepthToRDRAM=0\n\n[POKEMON%20STADIUM%202]\nGood_Name=Pokemon Stadium 2 (E)(F)(G)(I)(J)(S)(U)\nframeBufferEmulation\\copyToRDRAM=0\nframeBufferEmulation\\copyDepthToRDRAM=0\n\n[POKEMON%20STADIUM%20G%26S]\nframeBufferEmulation\\copyToRDRAM=0\nframeBufferEmulation\\copyDepthToRDRAM=0\n";

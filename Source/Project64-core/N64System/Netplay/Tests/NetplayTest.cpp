@@ -119,7 +119,7 @@ static void TestWire()
     CHECK(!CNetplaySession::DecodeInputPacket(Data, Out));
 
     NetplayPeerInfo Info;
-    Info.Nickname = "Garrett64";
+    Info.Nickname = "Player64";
     Info.EmulatorVersion = "4.0.0";
     Info.GfxPlugin = "GFX\\GLideN64\\GLideN64.dll";
     Info.RomName = "Pokemon Stadium 2 (U)";
@@ -371,7 +371,7 @@ public:
         m_Loop->OnTickStart(Buttons);
         if (m_ResimCostUs > 0 && m_Loop->IsResimulating())
         {
-            // A replayed Stadium 2 VI costs about 3.6 ms on Garrett's PC
+            // A replayed Stadium 2 VI costs about 3.6 ms on the test PC
             std::this_thread::sleep_for(std::chrono::microseconds(m_ResimCostUs));
         }
         memcpy(m_State.Latched, Buttons, sizeof(Buttons));

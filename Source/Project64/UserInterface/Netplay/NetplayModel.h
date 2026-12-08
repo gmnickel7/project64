@@ -14,7 +14,7 @@ namespace Netplay
 // Fixed choices
 // ---------------------------------------------------------------------------
 
-// Graphics plugin both players must use: GLideN64 (Garrett, 2026-12-08). To
+// Graphics plugin both players must use: GLideN64 (decided 2026-12-08). To
 // switch to Project64-Video change these two constants.
 extern const char * const LockedGfxPlugin;
 extern const char * const LockedGfxPluginName;
@@ -90,7 +90,7 @@ struct RomHeaderInfo
 // Reads the 64 byte N64 header in any byte order (.z64, .v64, .n64).
 bool ParseRomHeader(const uint8_t * Data, size_t Length, RomHeaderInfo & Info);
 StadiumGame ClassifyStadium(const std::string & InternalName);
-// Netplay only offers Pokemon Stadium 2 until the app works well (Garrett,
+// Netplay only offers Pokemon Stadium 2 until the app works well (decided
 // 2026-12-08). Stadium 1 is still recognised so it can be turned back on here.
 bool IsNetplayGame(StadiumGame Game);
 const char * StadiumGameName(StadiumGame Game);

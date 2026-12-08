@@ -28,8 +28,8 @@ void CSupportWindow::Show(HWND hParent, bool Delay)
     m_Delay = Delay;
     if (Delay)
     {
-        // Rollback netplay fork: the timed support window is never shown on startup.
-        // It still opens when someone picks "Support Project64" from the Help menu.
+        // Rollback netplay fork: the timed support window is never shown on startup,
+        // and its Help menu entry is removed too.
         return;
     }
     UISettingsSaveBool(UserInterface_ShowingNagWindow, true);

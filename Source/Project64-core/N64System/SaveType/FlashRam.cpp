@@ -123,7 +123,7 @@ uint32_t CFlashRam::ReadFromFlashStatus(uint32_t PAddr)
     return (uint32_t)(m_FlashStatus >> 32);
 }
 
-bool CFlashRam::LoadFlashram()
+CPath CFlashRam::SaveFilePath()
 {
     CPath FileName(g_Settings->LoadStringVal(Directory_NativeSave).c_str(), stdstr_f("%s.fla", g_Settings->LoadStringVal(Game_GameName).c_str()).c_str());
     if (g_Settings->LoadBool(Setting_UniqueSaveDir))
@@ -133,6 +133,58 @@ bool CFlashRam::LoadFlashram()
 #ifdef _WIN32
     FileName.NormalizePath(CPath(CPath::MODULE_DIRECTORY));
 #endif
+    return FileName;
+}
+
+bool CFlashRam::ReadSaveFile(std::vector<uint8_t> & Data)
+{
+    Data.clear();
+    CPath FileName = SaveFilePath();
+    if (!FileName.Exists())
+    {
+        return false;
+    }
+    CFile File;
+    if (!File.Open(FileName, CFileBase::modeRead))
+    {
+        return false;
+    }
+    uint32_t Length = File.GetLength();
+    if (Length > FlashRamSize)
+    {
+        Length = FlashRamSize;
+    }
+    Data.resize(Length);
+    File.SeekToBegin();
+    if (Length > 0 && File.Read(Data.data(), Length) != Length)
+    {
+        Data.clear();
+        return false;
+    }
+    return true;
+}
+
+void CFlashRam::SetNetplayImagePending(WaitForImageFn Wait, void * Context)
+{
+    m_WaitForImage = Wait;
+    m_WaitContext = Context;
+}
+
+void CFlashRam::SetNetplayImage(const std::vector<uint8_t> * Image)
+{
+    m_WaitForImage = nullptr;
+    m_WaitContext = nullptr;
+    m_HasNetplayImage = Image != nullptr;
+    m_NetplayImage.clear();
+    if (Image != nullptr)
+    {
+        m_NetplayImage = *Image;
+    }
+}
+
+bool CFlashRam::LoadFlashram()
+{
+    CPath FileName = SaveFilePath();
 
     if (!FileName.DirectoryExists())
     {
@@ -210,6 +262,10 @@ void CFlashRam::WriteToFlashCommand(uint32_t FlashRAM_Command)
 }
 uint32_t CFlashRam::WritesSinceReset = 0;
 bool CFlashRam::m_RollbackMode = false;
+bool CFlashRam::m_HasNetplayImage = false;
+CFlashRam::WaitForImageFn CFlashRam::m_WaitForImage = nullptr;
+void * CFlashRam::m_WaitContext = nullptr;
+std::vector<uint8_t> CFlashRam::m_NetplayImage;
 
 void CFlashRam::WriteBlock(const uint8_t * Data, uint32_t Size)
 {
@@ -242,6 +298,20 @@ bool CFlashRam::LoadMemoryImage()
         return true;
     }
     m_Memory.assign(FlashRamSize, 0xFF);
+    if (m_WaitForImage != nullptr)
+    {
+        m_WaitForImage(m_WaitContext); // netplay joiner: the host's save is on its way
+    }
+    if (m_HasNetplayImage)
+    {
+        // Netplay: the host's frozen save; the .fla file is never opened
+        size_t Length = m_NetplayImage.size() < m_Memory.size() ? m_NetplayImage.size() : m_Memory.size();
+        if (Length > 0)
+        {
+            memcpy(m_Memory.data(), m_NetplayImage.data(), Length);
+        }
+        return true;
+    }
     if (!m_File.IsOpen() && !LoadFlashram())
     {
         return true; // no save yet: behaves like an erased chip

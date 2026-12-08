@@ -1,0 +1,63 @@
+#pragma once
+// Connects a netplay session to the running emulator: CN64System calls the
+// CRollbackDriver hooks, and the rollback loop (CNetplayLoop) does the work
+// through the INetplayMachine calls implemented here.
+//
+// Also handles what happens once per game: the host's save is read and sent
+// (the joiner waits for it), both machines get the same controller layout
+// (ports 1 and 2 plain controllers, no paks), and everything is undone when
+// the game closes.
+#include "NetplayLoop.h"
+#include <Project64-core/N64System/N64System.h>
+#include <Project64-core/N64System/Rollback/RollbackDriver.h>
+#include <stdio.h>
+
+class CNetplayDriver :
+    public CRollbackDriver,
+    private INetplayMachine
+{
+public:
+    CNetplayDriver(CN64System & System, const std::shared_ptr<CNetplaySession> & Session);
+    ~CNetplayDriver();
+
+    bool IsResimulating() const override
+    {
+        return m_Loop->IsResimulating();
+    }
+    void OnViRefresh(uint32_t Buttons[4]) override;
+    void OnSafePoint() override;
+    bool PacesFrames() const override
+    {
+        return true;
+    }
+
+private:
+    CNetplayDriver();
+    CNetplayDriver(const CNetplayDriver &);
+    CNetplayDriver & operator=(const CNetplayDriver &);
+
+    // INetplayMachine
+    bool SaveState(std::vector<uint8_t> & Data) override;
+    bool LoadState(const std::vector<uint8_t> & Data) override;
+    uint64_t HashState(const std::vector<uint8_t> & Data) override;
+    uint32_t ReadLocalController() override;
+    void PrepareLiveTick() override;
+    bool StopRequested() override;
+    void ShowStatus(const std::string & Text) override;
+    void SessionEnded(const std::string & Text) override;
+    void LogLine(const std::string & Line) override;
+    void DumpDesync(uint64_t Tick, const std::vector<uint8_t> & Snapshot) override;
+
+    void SyncSave();
+    void WaitForSave();
+    static void WaitForSaveCallback(void * Context);
+
+    CN64System & m_System;
+    std::shared_ptr<CNetplaySession> m_Session;
+    std::unique_ptr<CNetplayLoop> m_Loop;
+    ROLLBACK_SECTIONS m_Sections;
+    FILE * m_Log;
+    FILE * m_InputFile; // PJ64_NETPLAY_INPUT: play a recording as this player's pad
+    std::string m_FailMessage;
+    bool m_SaveReceived; // joiner: the host's save is in (or failed)
+};

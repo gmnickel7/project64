@@ -65,6 +65,12 @@ BOOL CNetplayStartScreen::OnInitDialog(CWindow /*Focus*/, LPARAM /*InitParam*/)
     NetplayApplyLockedGfxPlugin();
     RefreshPlayingAs();
     RescanFolder();
+
+    std::string Auto = NetplayAutoMode();
+    if (Auto == "host" || Auto.compare(0, 5, "join:") == 0)
+    {
+        PostMessage(WM_COMMAND, MAKEWPARAM(Auto == "host" ? IDC_NP_HOST : IDC_NP_JOIN, BN_CLICKED), 0);
+    }
     return TRUE;
 }
 
@@ -322,6 +328,12 @@ void CNetplayStartScreen::OnJoin(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)
     {
         return;
     }
+    std::string Auto = NetplayAutoMode();
+    if (Auto.compare(0, 5, "join:") == 0)
+    {
+        RunLobby(false, Auto.substr(5));
+        return;
+    }
     CNetplayJoinDlg Join;
     if (Join.DoModal(m_hWnd) != IDOK)
     {
@@ -345,7 +357,7 @@ void CNetplayStartScreen::OnQuit(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)
 
 BOOL CNetplayJoinDlg::OnInitDialog(CWindow /*Focus*/, LPARAM /*InitParam*/)
 {
-    CEdit(GetDlgItem(IDC_NP_JOIN_CODE)).LimitText(12);
+    CEdit(GetDlgItem(IDC_NP_JOIN_CODE)).LimitText(64);
     GetDlgItem(IDC_NP_JOIN_CODE).SetFocus();
     return FALSE;
 }
@@ -353,14 +365,15 @@ BOOL CNetplayJoinDlg::OnInitDialog(CWindow /*Focus*/, LPARAM /*InitParam*/)
 void CNetplayJoinDlg::OnOk(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)
 {
     std::string Typed = GetCWindowText(GetDlgItem(IDC_NP_JOIN_CODE));
-    std::string Normalized = Netplay::NormalizeConnectCode(Typed);
-    if (Normalized.empty())
+    // An address now; connect codes once the matchmaking server exists
+    Netplay::JoinTarget Target = Netplay::ParseJoinText(Typed);
+    if (Target.What == Netplay::JoinTarget::Invalid)
     {
-        GetDlgItem(IDC_NP_JOIN_HINT).SetWindowText(L"Codes are 4 letters, a dash and 4 digits.");
+        GetDlgItem(IDC_NP_JOIN_HINT).SetWindowText(L"That isn't an address, like 192.168.1.20:51064.");
         GetDlgItem(IDC_NP_JOIN_CODE).SetFocus();
         return;
     }
-    Code = Normalized;
+    Code = Target.Text;
     EndDialog(IDOK);
 }
 

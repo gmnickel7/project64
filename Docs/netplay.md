@@ -1,0 +1,29 @@
+# Rollback netplay (first version)
+
+Two players, host = player 1, joiner = player 2, Pokemon Stadium 2 only.
+Code: `Source/Project64-core/N64System/Netplay/`. Spec: the "Rollback Netplay for Project64: Design v1" doc.
+
+## How a game runs
+- Lobby (`CNetplayLobbyDlg`): the host listens on UDP `Settings > Netplay > Direct port` (51064) and shows its LAN address. The joiner types that address (`127.0.0.1:51064` on the same PC). Both exchange ROM, versions and settings, press Ready, the host presses Start.
+- `Msg_Start` carries the host's random seed and input delay. Both load the game; `CN64System` sees `CNetplaySession::Active()` and creates `CNetplayDriver` instead of the sync test.
+- Save: the host reads its `.fla` once (read only) and sends it. The joiner waits for it on the emulation thread before the game first reads the chip. Both run from that copy in memory; nothing is written to disk on either side.
+- Controllers: ports 1 and 2 are forced to plain controllers with no pak, 3 and 4 unplugged, on both machines. Each player's own pad is their input plugin's controller 1.
+- Every VI tick (`CNetplayLoop`): pace to 60 Hz (Project64's limiter is off), stall if more than 7 ticks past the newest remote input, read the pad, send all unacknowledged inputs, feed port words (remote predicted as "repeat last"). At the safe point: snapshot to a ring of 10, roll back and re-run on a misprediction, hash every 30th confirmed tick and compare.
+- Time sync: Slippi's middle-third average of the "ticks ahead" samples every 30 ticks; stall up to 5 ticks early on, then 1 tick when far ahead, otherwise run 1% slow while more than 8 ms ahead.
+- Ending: 7 s with no remote input (60 s while booting), the other player leaving, or a hash mismatch pauses the game with a message. Netplay never auto-pauses when the window loses focus.
+
+## Logs and test switches
+- `Logs/netplay-host.csv` / `netplay-joiner.csv`: rollbacks, stalls, time sync, hash checks. A desync writes `netplay-desync-<side>-<tick>.bin` (the local snapshot).
+- `PJ64_NETPLAY_SIM=lag,jitter,loss` (ms, ms, %): simulate a bad connection on received packets, e.g. `40,8,2` on one PC.
+- `PJ64_NETPLAY_AUTO=host` or `join:127.0.0.1:51064`: unattended runs; both press Ready and the host Starts by itself.
+- `PJ64_NETPLAY_INPUT=file.pjri`: play a sync-test recording as this player's pad.
+
+## Tests without Windows
+`sh Source/Project64-core/N64System/Netplay/Tests/run_tests.sh` builds the netplay files with g++ and runs: input bookkeeping, wire format, the UDP link with loss, and whole sessions between two deterministic fake machines over localhost with simulated lag, jitter and loss (unpaced and real time). It checks both machines end with identical history and that a diverging machine is caught as a desync.
+
+## Guesses and gaps
+- Transport is a small built-in reliable/unreliable layer over UDP, not ENet (keeps the build free of a new library; swappable).
+- The player behind does not speed up; only the player ahead slows (Slippi does both).
+- Rollbacks are not skipped when the game didn't read the pad on the mispredicted ticks (design doc idea, later).
+- Joiner-side "Match host settings" values are still not pushed into the emulator; on one PC both copies share settings anyway.
+- No NAT traversal or connect-code server yet; internet play needs the host's UDP port forwarded. DTLS is a later milestone.

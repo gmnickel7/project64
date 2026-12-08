@@ -12,6 +12,8 @@
 #include <Project64-core/N64System/Mips/Transferpak.h>
 #include <Project64-core/N64System/N64Disk.h>
 #include <Project64-core/N64System/N64Rom.h>
+#include <Project64-core/N64System/Netplay/NetplayDriver.h>
+#include <Project64-core/N64System/Netplay/NetplaySession.h>
 #include <Project64-core/N64System/Rollback/RollbackSyncTest.h>
 #include <Project64-core/N64System/SystemGlobals.h>
 #include <float.h>
@@ -60,7 +62,16 @@ CN64System::CN64System(CPlugins * Plugins, uint32_t randomizer_seed, bool SavesR
     if (!SyncSystem)
     {
         // Prototype switch: PJ64_ROLLBACK_SYNCTEST=<every N frames>,<roll back K frames>
-        m_RollbackTest = CRollbackSyncTest::CreateFromEnvironment(*this);
+        // A netplay game started from the lobby takes precedence over the sync test
+        std::shared_ptr<CNetplaySession> Netplay = CNetplaySession::Active();
+        if (Netplay && Netplay->Started())
+        {
+            m_RollbackTest = new CNetplayDriver(*this, Netplay);
+        }
+        else
+        {
+            m_RollbackTest = CRollbackSyncTest::CreateFromEnvironment(*this);
+        }
         CFlashRam::SetRollbackMode(m_RollbackTest != nullptr);
     }
     memset(m_LastSuccessSyncPC, 0, sizeof(m_LastSuccessSyncPC));
@@ -632,6 +643,12 @@ void CN64System::RunLoadedImage(void)
     if (getenv("PJ64_ROLLBACK_INPUT_RECORD") != nullptr || getenv("PJ64_ROLLBACK_INPUT_PLAY") != nullptr)
     {
         Seed = 0x5EED1234;
+    }
+    // Both netplay machines must power on identically, so the host picks the seed
+    std::shared_ptr<CNetplaySession> Netplay = CNetplaySession::Active();
+    if (Netplay && Netplay->Started())
+    {
+        Seed = Netplay->Seed();
     }
     g_BaseSystem = new CN64System(g_Plugins, Seed, false, false);
     if (g_BaseSystem)
@@ -2416,7 +2433,9 @@ void CN64System::RefreshScreen()
     // While a rollback re-simulates frames they must run as fast as possible. Unattended
     // replays of a recording may also run unthrottled (PJ64_ROLLBACK_UNTHROTTLED).
     static const bool Unthrottled = getenv("PJ64_ROLLBACK_INPUT_PLAY") != nullptr && getenv("PJ64_ROLLBACK_UNTHROTTLED") != nullptr;
-    if (!Resimulating && !Unthrottled && (g_SystemSettings.basicMode || g_SystemSettings.limitFps) && (!g_GameSettings.syncToAudio || !g_GameSettings.fullSpeed))
+    // Netplay paces live ticks itself (input timing and time sync with the other player)
+    const bool DriverPaces = m_RollbackTest != nullptr && m_RollbackTest->PacesFrames();
+    if (!Resimulating && !Unthrottled && !DriverPaces && (g_SystemSettings.basicMode || g_SystemSettings.limitFps) && (!g_GameSettings.syncToAudio || !g_GameSettings.fullSpeed))
     {
         if (g_SystemSettings.showCpuPer)
         {

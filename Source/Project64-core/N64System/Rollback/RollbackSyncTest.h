@@ -13,11 +13,13 @@
 #include <vector>
 
 #include <Project64-core/N64System/N64System.h>
+#include <Project64-core/N64System/Rollback/RollbackDriver.h>
 
 // Snapshot section holding values that only plugin threads write; never compared
 extern const char * const RollbackIgnoredSection;
 
-class CRollbackSyncTest
+class CRollbackSyncTest :
+    public CRollbackDriver
 {
 public:
     static CRollbackSyncTest * CreateFromEnvironment(CN64System & System);
@@ -25,15 +27,15 @@ public:
 
     // True while replaying the frames before the current one after a rollback. The
     // last replayed frame is the current frame, which is shown and paced normally.
-    bool IsResimulating() const
+    bool IsResimulating() const override
     {
         return m_ResimTarget != 0 && m_Frame < m_ResimTarget;
     }
 
     // Called at every VI refresh, after the controller plugin was polled
-    void OnViRefresh(uint32_t Buttons[4]);
+    void OnViRefresh(uint32_t Buttons[4]) override;
     // Called from CSystemEvents at the next safe point after OnViRefresh
-    void OnSafePoint();
+    void OnSafePoint() override;
 
 private:
     CRollbackSyncTest(CN64System & System, uint32_t Interval, uint32_t Depth, FILE * Log);

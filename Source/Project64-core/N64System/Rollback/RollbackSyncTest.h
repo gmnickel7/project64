@@ -14,11 +14,21 @@
 
 #include <Project64-core/N64System/N64System.h>
 
+// Snapshot section holding values that only plugin threads write; never compared
+extern const char * const RollbackIgnoredSection;
+
 class CRollbackSyncTest
 {
 public:
     static CRollbackSyncTest * CreateFromEnvironment(CN64System & System);
     ~CRollbackSyncTest();
+
+    // True while replaying the frames before the current one after a rollback. The
+    // last replayed frame is the current frame, which is shown and paced normally.
+    bool IsResimulating() const
+    {
+        return m_ResimTarget != 0 && m_Frame < m_ResimTarget;
+    }
 
     // Called at every VI refresh, after the controller plugin was polled
     void OnViRefresh(uint32_t Buttons[4]);
@@ -44,7 +54,7 @@ private:
 
     SNAPSHOT & Slot(uint64_t Frame);
     INPUT & InputSlot(uint64_t Frame);
-    void ReportDesync(uint64_t Frame, const std::vector<uint8_t> & Expected, const std::vector<uint8_t> & Actual);
+    bool ReportDesync(uint64_t Frame, const std::vector<uint8_t> & Expected, const std::vector<uint8_t> & Actual);
     void WriteSummary();
     static double NowUs();
 
@@ -60,6 +70,7 @@ private:
 
     uint64_t m_Frame;
     uint64_t m_ResimTarget; // 0 when not re-simulating
+    uint64_t m_LastRollbackFrame;
     double m_ResimStartUs;
     double m_LoadUs;
     uint32_t m_LoadDirtyPages;

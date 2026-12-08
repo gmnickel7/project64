@@ -61,6 +61,7 @@ CN64System::CN64System(CPlugins * Plugins, uint32_t randomizer_seed, bool SavesR
     {
         // Prototype switch: PJ64_ROLLBACK_SYNCTEST=<every N frames>,<roll back K frames>
         m_RollbackTest = CRollbackSyncTest::CreateFromEnvironment(*this);
+        CFlashRam::SetRollbackMode(m_RollbackTest != nullptr);
     }
     memset(m_LastSuccessSyncPC, 0, sizeof(m_LastSuccessSyncPC));
     memset(m_Buttons, 0, sizeof(m_Buttons));
@@ -2390,8 +2391,14 @@ void CN64System::RefreshScreen()
         m_CPU_Usage.StartTimer(Timer_UpdateScreen);
     }
 
+    // Frames replayed during a rollback are not shown (presenting them would also wait for vsync)
+    bool Resimulating = IsRollbackResimulating();
+    static const bool DrawResim = getenv("PJ64_ROLLBACK_RESIM_DRAW") != nullptr; // diagnostic
     WriteTrace(TraceVideoPlugin, TraceDebug, "UpdateScreen starting");
-    m_Plugins->Gfx()->UpdateScreen();
+    if (!Resimulating || DrawResim)
+    {
+        m_Plugins->Gfx()->UpdateScreen();
+    }
     if (g_Debugger != nullptr && g_DebugSettings.haveDebugger)
     {
         g_Debugger->FrameDrawn();
@@ -2399,7 +2406,8 @@ void CN64System::RefreshScreen()
     WriteTrace(TraceVideoPlugin, TraceDebug, "UpdateScreen done");
     g_MMU->VideoInterface().UpdateFieldSerration((m_Reg.VI_STATUS_REG & 0x40) != 0);
 
-    if ((g_SystemSettings.basicMode || g_SystemSettings.limitFps) && (!g_GameSettings.syncToAudio || !g_GameSettings.fullSpeed))
+    // While a rollback re-simulates frames they must run as fast as possible
+    if (!Resimulating && (g_SystemSettings.basicMode || g_SystemSettings.limitFps) && (!g_GameSettings.syncToAudio || !g_GameSettings.fullSpeed))
     {
         if (g_SystemSettings.showCpuPer)
         {

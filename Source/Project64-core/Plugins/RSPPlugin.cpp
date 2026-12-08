@@ -432,6 +432,13 @@ bool CRSP_Plugin::MultiThreaded(void) const
     {
         return false;
     }
+    // Rollback needs every RDRAM write to happen on the emulation thread at a fixed point in
+    // emulated time. A threaded RSP finishes its task whenever the host thread gets to it, so
+    // a replay (which runs faster than real time) would see different memory.
+    if (m_System != nullptr && m_System->IsRollbackActive())
+    {
+        return false;
+    }
     return g_GameSettings.rspMultiThreaded && m_SetRspCallbacks != nullptr && m_CallbackMMU != nullptr;
 }
 

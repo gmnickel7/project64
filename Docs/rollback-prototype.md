@@ -122,3 +122,15 @@ K=7 is about 3.5 Stadium game frames). Also run `60,14` once, which covers about
   differ between runs. Netplay should force it synchronous.
 - **TLB rebuild.** `LoadStateFromBuffer` calls `m_TLB.Reset(false)` like the stock
   loader. Stadium does not lean on the TLB much, but its cost shows up in `load_us`.
+
+## Results so far (Stadium 2, 2026-12-08)
+
+- Snapshot save and load: about 0.5 ms each on the test PC.
+- First play-test: 14% of rollbacks desynced, and replays took about 17 ms per frame.
+- Cause of the desyncs: the RSP ran on its own thread, so its RDRAM writes landed at
+  host-dependent times. With rollback active the RSP now runs on the emulation thread
+  (`CRSP_Plugin::MultiThreaded`). FlashRAM is also held in memory and included in every
+  snapshot, and the .fla file is never written while rollback is in use.
+- Replayed frames are no longer drawn, sent to the audio plugin, or paced by the speed
+  limiter. That brought re-simulation to about 4 to 5 ms per frame (goal: about 2 ms).
+- After the fixes: 0 desyncs in 293 rollbacks (K=7 and K=14), title and attract screens.

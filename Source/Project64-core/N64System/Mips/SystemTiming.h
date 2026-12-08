@@ -4,6 +4,7 @@
 #include <Project64-core/3rdParty/zip.h>
 #include <Project64-core/N64System/Mips/Register.h>
 #include <Project64-core/N64System/N64Types.h>
+#include <Project64-core/N64System/Rollback/StateStream.h>
 
 class AudioInterfaceHandler;
 class RomMemoryHandler;
@@ -55,6 +56,8 @@ public:
     void SaveData(CFile & file) const;
     void LoadData(zipFile & file);
     void LoadData(CFile & file);
+    void SaveData(CStateWriter & State) const;
+    void LoadData(CStateReader & State);
 
     void RecordDifference(CLog & LogFile, const CSystemTimer & rSystemTimer);
 

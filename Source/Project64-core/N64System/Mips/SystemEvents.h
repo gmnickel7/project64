@@ -49,6 +49,7 @@ enum SystemEvent
     SysEvent_ResetFunctionTimes,
     SysEvent_DumpFunctionTimes,
     SysEvent_ResetRecompilerCode,
+    SysEvent_RollbackFrame,
 };
 
 const char * SystemEventName(SystemEvent event);

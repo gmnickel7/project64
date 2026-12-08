@@ -52,6 +52,7 @@ const char * SystemEventName(SystemEvent event)
     case SysEvent_ResetFunctionTimes: return "SysEvent_ResetFunctionTimes";
     case SysEvent_DumpFunctionTimes: return "SysEvent_DumpFunctionTimes";
     case SysEvent_ResetRecompilerCode: return "SysEvent_ResetRecompilerCode";
+    case SysEvent_RollbackFrame: return "SysEvent_RollbackFrame";
     }
     static char unknown[100];
     sprintf(unknown, "Unknown(%d)", event);
@@ -100,7 +101,7 @@ void CSystemEvents::ExecuteEvents()
         m_Events.clear();
     }
 
-    bool bPause = false, bLoadedSave = false;
+    bool bPause = false, bLoadedSave = false, bRollbackFrame = false;
     for (EventList::const_iterator iter = Events.begin(); !bLoadedSave && iter != Events.end(); iter++)
     {
         switch (*iter)
@@ -279,10 +280,20 @@ void CSystemEvents::ExecuteEvents()
                 g_Recompiler->ResetRecompCode(true);
             }
             break;
+        case SysEvent_RollbackFrame:
+            // Deferred until every other event in this batch has run, so the snapshot
+            // (and any rollback load) happens at the same point in both timelines
+            bRollbackFrame = true;
+            break;
         default:
             g_Notify->BreakPoint(__FILE__, __LINE__);
             break;
         }
+    }
+
+    if (bRollbackFrame && !bLoadedSave)
+    {
+        m_System.RollbackFrameEvent();
     }
 
     if (bPause)

@@ -1,4 +1,5 @@
 #pragma once
+#include <Project64-core/N64System/Rollback/StateStream.h>
 #include <Project64-core/Settings/DebugSettings.h>
 
 class CFlashRam
@@ -20,6 +21,12 @@ public:
     void DmaToFlashram(uint8_t * Source, int32_t StartOffset, int32_t len);
     uint32_t ReadFromFlashStatus(uint32_t PAddr);
     void WriteToFlashCommand(uint32_t Value);
+
+    // Rollback: command/status state only. Contents are still read from and written to disk,
+    // so a flash write inside a rollback window is NOT undone (counted in WritesSinceReset).
+    void SaveRollbackState(CStateWriter & State) const;
+    void LoadRollbackState(CStateReader & State);
+    static uint32_t WritesSinceReset;
 
 private:
     CFlashRam(void);

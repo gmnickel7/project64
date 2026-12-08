@@ -3,6 +3,7 @@
 #include <Project64-core\Logging.h>
 #include <Project64-core\Settings\DebugSettings.h>
 #include <Project64-core\Settings\GameSettings.h>
+#include <Project64-core/N64System/Rollback/StateStream.h>
 #include <stdint.h>
 
 enum
@@ -52,6 +53,10 @@ public:
     void SetFrequency(uint32_t Dacrate, uint32_t System);
     uint32_t GetLength();
     uint32_t GetStatus();
+
+    // Rollback: internal state that the .pj save format does not carry
+    void SaveRollbackState(CStateWriter & State) const;
+    void LoadRollbackState(CStateReader & State);
 
 private:
     AudioInterfaceHandler();

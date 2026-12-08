@@ -112,6 +112,11 @@ public:
 
     void SetCacheEnabled(bool Enabled);
     void WriteBackDataCache();
+
+    // Rollback: MMU-side state that the .pj save format does not carry
+    // (cache lines, AI/VI internal counters, FlashRAM command state)
+    void SaveRollbackState(CStateWriter & State) const;
+    void LoadRollbackState(CStateReader & State);
     bool CacheEnabled() const
     {
         return m_CacheEnabled;

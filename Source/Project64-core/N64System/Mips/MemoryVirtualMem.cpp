@@ -1551,3 +1551,22 @@ void CMipsMemoryVM::ChangeMiIntrMask()
         g_Reg->MI_INTR_MASK_REG |= MI_INTR_MASK_DP;
     }
 }
+void CMipsMemoryVM::SaveRollbackState(CStateWriter & State) const
+{
+    State.Value(m_CacheEnabled);
+    State.Write(m_DataCache.RawLines(), CDataCache::RawSize());
+    State.Write(m_InstructionCache.RawLines(), CInstructionCache::RawSize());
+    m_AudioInterfaceHandler.SaveRollbackState(State);
+    m_VideoInterfaceHandler.SaveRollbackState(State);
+    const_cast<CMipsMemoryVM *>(this)->m_CartridgeDomain2Address2Handler.FlashRam().SaveRollbackState(State);
+}
+
+void CMipsMemoryVM::LoadRollbackState(CStateReader & State)
+{
+    State.Value(m_CacheEnabled);
+    State.Read(m_DataCache.RawLines(), CDataCache::RawSize());
+    State.Read(m_InstructionCache.RawLines(), CInstructionCache::RawSize());
+    m_AudioInterfaceHandler.LoadRollbackState(State);
+    m_VideoInterfaceHandler.LoadRollbackState(State);
+    m_CartridgeDomain2Address2Handler.FlashRam().LoadRollbackState(State);
+}

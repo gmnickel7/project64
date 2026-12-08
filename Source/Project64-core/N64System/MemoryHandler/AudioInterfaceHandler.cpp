@@ -312,3 +312,21 @@ void AudioInterfaceHandler::LenChanged()
     }
     WriteTrace(TraceAudio, TraceDebug, "Done");
 }
+
+void AudioInterfaceHandler::SaveRollbackState(CStateWriter & State) const
+{
+    State.Value(m_Status);
+    State.Value(m_SecondBuff);
+    State.Value(m_BytesPerSecond);
+    State.Value(m_CountsPerByte);
+    State.Value(m_FramesPerSecond);
+}
+
+void AudioInterfaceHandler::LoadRollbackState(CStateReader & State)
+{
+    State.Value(m_Status);
+    State.Value(m_SecondBuff);
+    State.Value(m_BytesPerSecond);
+    State.Value(m_CountsPerByte);
+    State.Value(m_FramesPerSecond);
+}

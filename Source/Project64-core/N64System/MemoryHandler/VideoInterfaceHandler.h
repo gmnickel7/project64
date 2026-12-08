@@ -1,4 +1,5 @@
 #pragma once
+#include <Project64-core/N64System/Rollback/StateStream.h>
 #include "MemoryHandler.h"
 #include <Project64-core\Logging.h>
 #include <Project64-core\Settings\DebugSettings.h>
@@ -57,6 +58,8 @@ public:
     ~VideoInterfaceHandler();
 
     void UpdateFieldSerration(uint32_t interlaced);
+    void SaveRollbackState(CStateWriter & State) const;
+    void LoadRollbackState(CStateReader & State);
     bool Read32(uint32_t Address, uint32_t & Value);
     bool Write32(uint32_t Address, uint32_t Value, uint32_t Mask);
 

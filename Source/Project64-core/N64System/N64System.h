@@ -25,6 +25,14 @@ class CRSP_Plugin;
 class CRecompiler;
 
 class VideoInterfaceHandler;
+class CRollbackSyncTest;
+
+struct ROLLBACK_SECTION
+{
+    const char * Name;
+    size_t Offset;
+};
+typedef std::vector<ROLLBACK_SECTION> ROLLBACK_SECTIONS;
 
 //#define TEST_SP_TRACKING  // Track the SP to make sure all ops pick it up fine
 enum CN64SystemCB
@@ -94,6 +102,12 @@ public:
     bool LoadState();
     uint32_t GetButtons(int32_t Control) const;
 
+    // Rollback prototype: whole-machine snapshot to/from RAM, no file IO, no Reset(),
+    // and no full recompiler flush (only RDRAM pages that differ are invalidated).
+    bool SaveStateToBuffer(std::vector<uint8_t> & Buffer, ROLLBACK_SECTIONS * Sections = nullptr);
+    bool LoadStateFromBuffer(const std::vector<uint8_t> & Buffer, uint32_t * DirtyPages = nullptr);
+    void RollbackFrameEvent();
+
     void RefreshGameSettings(void);
     void RefreshSyncToAudio(void);
 
@@ -143,6 +157,7 @@ private:
     friend class CArmRecompilerOps;
     friend class CCodeBlock;
     friend class CMipsMemoryVM;
+    friend class CRollbackSyncTest;
     friend class R4300iOp;
     friend class CSystemEvents;
     friend class VideoInterfaceHandler;
@@ -203,6 +218,7 @@ private:
     uint32_t m_SyncCount;
     bool m_SyncSystem;
     CRandom m_Random;
+    CRollbackSyncTest * m_RollbackTest;
 
     // When syncing cores this is the PC where it last synced correctly
     uint64_t m_LastSuccessSyncPC[10];

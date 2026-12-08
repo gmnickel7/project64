@@ -88,6 +88,8 @@
     <ClCompile Include="N64System\N64Disk.cpp" />
     <ClCompile Include="N64System\N64Rom.cpp" />
     <ClCompile Include="N64System\N64System.cpp" />
+    <ClCompile Include="N64System\N64SystemRollback.cpp" />
+    <ClCompile Include="N64System\Rollback\RollbackSyncTest.cpp" />
     <ClCompile Include="N64System\Profiling.cpp" />
     <ClCompile Include="N64System\Recompiler\Aarch64\Aarch64ops.cpp" />
     <ClCompile Include="N64System\Recompiler\Aarch64\Aarch64RecompilerOps.cpp" />
@@ -210,6 +212,8 @@
     <ClInclude Include="N64System\N64Disk.h" />
     <ClInclude Include="N64System\N64Rom.h" />
     <ClInclude Include="N64System\N64System.h" />
+    <ClInclude Include="N64System\Rollback\RollbackSyncTest.h" />
+    <ClInclude Include="N64System\Rollback\StateStream.h" />
     <ClInclude Include="N64System\N64Types.h" />
     <ClInclude Include="N64System\Profiling.h" />
     <ClInclude Include="N64System\Recompiler\Aarch64\Aarch64ops.h" />

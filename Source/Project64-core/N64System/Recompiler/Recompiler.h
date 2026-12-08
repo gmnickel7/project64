@@ -44,6 +44,9 @@ public:
     // Self-modifying code methods
     void ClearRecompCode_Virt(uint32_t VirtualAddress, int32_t length, REMOVE_REASON Reason);
     void ClearRecompCode_Phys(uint32_t PhysicalAddress, int32_t length, REMOVE_REASON Reason);
+    // True if any compiled block starts in the range, i.e. ClearRecompCode_Phys would remove
+    // something (rollback uses it to skip pages that only hold data)
+    bool HasCompiledCode_Phys(uint32_t PhysicalAddress, int32_t length);
 
     void ResetLog();
     void ResetMemoryStackPos();

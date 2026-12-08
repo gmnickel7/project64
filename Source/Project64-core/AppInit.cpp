@@ -235,7 +235,8 @@ bool AppInit(CNotification * Notify, const char * BaseDirectory, int argc, char 
         }
 
 #ifdef _WIN32
-        if (g_Settings->LoadBool(Setting_CheckEmuRunning) &&
+        // Netplay test runs (PJ64_NETPLAY_AUTO) start two copies on one PC on purpose
+        if (g_Settings->LoadBool(Setting_CheckEmuRunning) && getenv("PJ64_NETPLAY_AUTO") == nullptr &&
             pjutil::TerminatedExistingExe())
         {
             ShutdownSystemSettings();

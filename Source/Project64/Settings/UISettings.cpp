@@ -86,6 +86,7 @@ void RegisterUISettings(void)
     AddUISetting(Netplay_InputDelay, new CSettingTypeApplication("Netplay", "Input Delay", (uint32_t)Netplay::InputDelayDefault));
     AddUISetting(Netplay_ServerAddress, new CSettingTypeApplication("Netplay", "Server Address", ""));
     AddUISetting(Netplay_DirectPort, new CSettingTypeApplication("Netplay", "Direct Port", (uint32_t)Netplay::DirectPortDefault));
+    AddUISetting(Netplay_RestoreSettings, new CSettingTypeApplication("Netplay", "Restore Game Settings", ""));
 }
 
 float DPIScale(void)

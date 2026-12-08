@@ -78,10 +78,15 @@ int WINAPI WinMain(HINSTANCE /*hInstance*/, HINSTANCE /*hPrevInstance*/, LPSTR /
             // ROM browser. Passing a game on the command line still starts it
             // directly, which the rollback test launchers rely on.
             WriteTrace(TraceUserInterface, TraceDebug, "Show netplay start screen");
+            // Put back a joiner's own game settings if Project64 closed mid-session
+            NetplayRestoreSessionSettings();
             CNetplayStartScreen StartScreen;
             NetplayLaunch Launch = StartScreen.Run();
             if (Launch.Play)
             {
+                // Netplay plays without Project64's menu bar; its keyboard
+                // shortcuts still work.
+                MainWindow.HideMenuBar();
                 MainWindow.Show(true);
                 isROMLoaded = CN64System::RunFileImage(Launch.RomPath.c_str());
             }
@@ -105,6 +110,8 @@ int WINAPI WinMain(HINSTANCE /*hInstance*/, HINSTANCE /*hPrevInstance*/, LPSTR /
             g_BaseSystem = nullptr;
         }
         WriteTrace(TraceUserInterface, TraceDebug, "System closed");
+        // The joiner's own game settings come back once the online session ends
+        NetplayRestoreSessionSettings();
     }
     catch (...)
     {

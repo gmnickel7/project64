@@ -21,6 +21,7 @@ CMainGui::CMainGui(bool bMainWindow, const char * WindowTitle) :
     m_bMainWindow(bMainWindow),
     m_Created(false),
     m_AttachingMenu(false),
+    m_MenuHidden(false),
     m_MakingVisible(false),
     m_ResetPlugins(false),
     m_ResetInfo(nullptr)
@@ -536,12 +537,21 @@ void CMainGui::SetWindowMenu(CBaseMenu * Menu)
         hMenu = (HMENU)Menu->GetHandle();
     }
 
-    if (hMenu)
+    if (hMenu && !m_MenuHidden)
     {
         SetMenu(m_hMainWindow, hMenu);
     }
 
     m_AttachingMenu = false;
+}
+
+void CMainGui::HideMenuBar(void)
+{
+    m_MenuHidden = true;
+    if (m_hMainWindow != nullptr)
+    {
+        SetMenu(m_hMainWindow, nullptr);
+    }
 }
 
 void CMainGui::RefreshMenu(void)

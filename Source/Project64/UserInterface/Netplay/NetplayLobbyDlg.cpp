@@ -91,8 +91,13 @@ void CNetplayLobbyDlg::OnDestroy()
     {
         m_Session->Leave("left the lobby");
     }
-    // The joiner's own settings come back when they leave
+    // The joiner's own settings come back when they leave. If the game is
+    // starting they stay until the game closes (main.cpp restores them).
     m_Overrides.Restore(m_Local.Settings);
+    if (!m_Result.Play)
+    {
+        NetplayRestoreSessionSettings();
+    }
     SetMsgHandled(FALSE);
 }
 
@@ -556,9 +561,9 @@ void CNetplayLobbyDlg::RunCompatibilityCheck()
         OnLeave(0, IDC_NP_LOBBY_LEAVE, nullptr);
         return;
     }
-    // Session only; restored in OnDestroy. TODO (core thread): push these
-    // values into the emulator through a session settings layer before the
-    // game boots, as the design doc describes. Today they are recorded only.
+    // Session only: the joiner's own values come back when they leave the
+    // lobby or the game closes.
+    NetplayApplySessionSettings(m_Game, m_Peer.Settings);
     m_Overrides.Apply(m_Peer.Settings, m_Local.Settings);
     m_State.SettingsMatched = true;
     Refresh();

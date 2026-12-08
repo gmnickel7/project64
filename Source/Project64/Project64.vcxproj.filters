@@ -228,6 +228,24 @@
     <ClCompile Include="UserInterface\WelcomeScreen.cpp">
       <Filter>Source Files\User Interface Source</Filter>
     </ClCompile>
+    <ClCompile Include="UserInterface\Netplay\NetplayGames.cpp">
+      <Filter>Source Files\User Interface Source</Filter>
+    </ClCompile>
+    <ClCompile Include="UserInterface\Netplay\NetplayLobbyDlg.cpp">
+      <Filter>Source Files\User Interface Source</Filter>
+    </ClCompile>
+    <ClCompile Include="UserInterface\Netplay\NetplayMatchHostDlg.cpp">
+      <Filter>Source Files\User Interface Source</Filter>
+    </ClCompile>
+    <ClCompile Include="UserInterface\Netplay\NetplayModel.cpp">
+      <Filter>Source Files\User Interface Source</Filter>
+    </ClCompile>
+    <ClCompile Include="UserInterface\Netplay\NetplaySettingsDlg.cpp">
+      <Filter>Source Files\User Interface Source</Filter>
+    </ClCompile>
+    <ClCompile Include="UserInterface\Netplay\NetplayStartScreen.cpp">
+      <Filter>Source Files\User Interface Source</Filter>
+    </ClCompile>
     <ClCompile Include="UserInterface\WTLControls\wtl-BitmapPicture.cpp">
       <Filter>Source Files\User Interface Source\WTL Controls Source</Filter>
     </ClCompile>
@@ -548,6 +566,18 @@
     <ClInclude Include="UserInterface\WelcomeScreen.h">
       <Filter>Header Files\User Interface Headers</Filter>
     </ClInclude>
+    <ClInclude Include="UserInterface\Netplay\NetplayGames.h">
+      <Filter>Header Files\User Interface Headers</Filter>
+    </ClInclude>
+    <ClInclude Include="UserInterface\Netplay\NetplayModel.h">
+      <Filter>Header Files\User Interface Headers</Filter>
+    </ClInclude>
+    <ClInclude Include="UserInterface\Netplay\NetplayResource.h">
+      <Filter>Header Files\User Interface Headers</Filter>
+    </ClInclude>
+    <ClInclude Include="UserInterface\Netplay\NetplayUI.h">
+      <Filter>Header Files\User Interface Headers</Filter>
+    </ClInclude>
     <ClInclude Include="UserInterface\WTLControls\wtl-BitmapPicture.h">
       <Filter>Header Files\User Interface Headers\WTL Controls Headers</Filter>
     </ClInclude>
@@ -622,6 +652,9 @@
     <None Include="UserInterface\icons\javascri.bin">
       <Filter>Resource Files</Filter>
     </None>
+    <None Include="UserInterface\Netplay\Netplay.rc2">
+      <Filter>Resource Files</Filter>
+    </None>
   </ItemGroup>
   <ItemGroup>
     <Image Include="res\ListItems.bmp">
@@ -637,6 +670,9 @@
       <Filter>Resource Files</Filter>
     </Image>
     <Image Include="UserInterface\Bitmaps\tri-state.bmp">
+      <Filter>Resource Files</Filter>
+    </Image>
+    <Image Include="UserInterface\Netplay\puppy.bmp">
       <Filter>Resource Files</Filter>
     </Image>
     <Image Include="UserInterface\Bitmaps\ListItems.bmp">

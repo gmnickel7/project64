@@ -1,0 +1,519 @@
+#include "stdafx.h"
+
+#include "NetplayModel.h"
+#include <string.h>
+
+namespace Netplay
+{
+
+static std::string CrcText(uint32_t Crc1, uint32_t Crc2);
+
+const char * const LockedGfxPlugin = "GFX\\Project64-Video.dll";
+const char * const LockedGfxPluginName = "Glide64 (Project64 Video)";
+const char * const ReportIssueUrl = "https://github.com/gmnickel7/project64/issues";
+
+bool IsNicknameChar(char c)
+{
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
+}
+
+bool IsValidNickname(const std::string & Nickname)
+{
+    if (Nickname.size() < (size_t)NicknameMinLength || Nickname.size() > (size_t)NicknameMaxLength)
+    {
+        return false;
+    }
+    for (size_t i = 0; i < Nickname.size(); i++)
+    {
+        if (!IsNicknameChar(Nickname[i]))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::string FilterNickname(const std::string & Text)
+{
+    std::string Result;
+    for (size_t i = 0; i < Text.size() && Result.size() < (size_t)NicknameMaxLength; i++)
+    {
+        if (IsNicknameChar(Text[i]))
+        {
+            Result += Text[i];
+        }
+    }
+    return Result;
+}
+
+std::string NormalizeConnectCode(const std::string & Text)
+{
+    std::string Letters, Digits;
+    bool SeenDash = false;
+    for (size_t i = 0; i < Text.size(); i++)
+    {
+        char c = Text[i];
+        if (c == ' ' || c == '\t')
+        {
+            continue;
+        }
+        if (c == '-')
+        {
+            if (SeenDash || Letters.size() != 4)
+            {
+                return "";
+            }
+            SeenDash = true;
+            continue;
+        }
+        if (Letters.size() < 4)
+        {
+            if (c >= 'a' && c <= 'z')
+            {
+                c = (char)(c - 'a' + 'A');
+            }
+            if (c < 'A' || c > 'Z')
+            {
+                return "";
+            }
+            Letters += c;
+        }
+        else
+        {
+            if (c < '0' || c > '9' || Digits.size() >= 4)
+            {
+                return "";
+            }
+            Digits += c;
+        }
+    }
+    if (Letters.size() != 4 || Digits.size() != 4)
+    {
+        return "";
+    }
+    return Letters + "-" + Digits;
+}
+
+bool IsValidConnectCode(const std::string & Code)
+{
+    return !Code.empty() && NormalizeConnectCode(Code) == Code;
+}
+
+static uint32_t ReadBigEndian32(const uint8_t * p)
+{
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
+}
+
+bool ParseRomHeader(const uint8_t * Data, size_t Length, RomHeaderInfo & Info)
+{
+    if (Data == nullptr || Length < 0x40)
+    {
+        return false;
+    }
+    uint8_t Header[0x40];
+    memcpy(Header, Data, sizeof(Header));
+
+    // Convert to big endian (.z64) order
+    if (Header[0] == 0x80 && Header[1] == 0x37)
+    {
+        // .z64, already big endian
+    }
+    else if (Header[0] == 0x37 && Header[1] == 0x80)
+    {
+        // .v64, 16-bit byte swapped
+        for (size_t i = 0; i < sizeof(Header); i += 2)
+        {
+            uint8_t t = Header[i];
+            Header[i] = Header[i + 1];
+            Header[i + 1] = t;
+        }
+    }
+    else if (Header[0] == 0x40 && Header[3] == 0x80)
+    {
+        // .n64, 32-bit little endian
+        for (size_t i = 0; i < sizeof(Header); i += 4)
+        {
+            uint8_t t0 = Header[i], t1 = Header[i + 1];
+            Header[i] = Header[i + 3];
+            Header[i + 1] = Header[i + 2];
+            Header[i + 2] = t1;
+            Header[i + 3] = t0;
+        }
+    }
+    else
+    {
+        return false;
+    }
+
+    Info.Crc1 = ReadBigEndian32(&Header[0x10]);
+    Info.Crc2 = ReadBigEndian32(&Header[0x14]);
+    Info.CountryCode = Header[0x3E];
+
+    std::string Name;
+    for (size_t i = 0x20; i < 0x34; i++)
+    {
+        char c = (char)Header[i];
+        Name += (c >= 0x20 && c < 0x7F) ? c : ' ';
+    }
+    size_t End = Name.find_last_not_of(' ');
+    Info.InternalName = End == std::string::npos ? "" : Name.substr(0, End + 1);
+    return true;
+}
+
+StadiumGame ClassifyStadium(const std::string & InternalName)
+{
+    // Internal names from Project64.rdb. Note: the Japanese "POKEMON STADIUM 2"
+    // is a different game from the US one; the lobby still matches ROMs
+    // exactly by CRC, so this only affects which dropdown entry it lands in.
+    if (InternalName == "POKEMON STADIUM 2" || InternalName == "POKEMON STADIUM G&S")
+    {
+        return Game_Stadium2;
+    }
+    if (InternalName == "POKEMON STADIUM")
+    {
+        return Game_Stadium1;
+    }
+    return Game_NotStadium;
+}
+
+bool IsNetplayGame(StadiumGame Game)
+{
+    return Game == Game_Stadium2;
+}
+
+const char * StadiumGameName(StadiumGame Game)
+{
+    switch (Game)
+    {
+    case Game_Stadium1: return "Pokemon Stadium";
+    case Game_Stadium2: return "Pokemon Stadium 2";
+    default: return "";
+    }
+}
+
+bool HasRomExtension(const std::string & FileName)
+{
+    static const char * Extensions[] = {".z64", ".n64", ".v64", ".rom", ".bin"};
+    size_t Dot = FileName.find_last_of('.');
+    if (Dot == std::string::npos)
+    {
+        return false;
+    }
+    std::string Ext = FileName.substr(Dot);
+    for (size_t i = 0; i < Ext.size(); i++)
+    {
+        if (Ext[i] >= 'A' && Ext[i] <= 'Z')
+        {
+            Ext[i] = (char)(Ext[i] - 'A' + 'a');
+        }
+    }
+    for (size_t i = 0; i < sizeof(Extensions) / sizeof(Extensions[0]); i++)
+    {
+        if (Ext == Extensions[i])
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+static const char * RegionTag(uint8_t CountryCode)
+{
+    switch (CountryCode)
+    {
+    case 'E': return "U";
+    case 'J': return "J";
+    case 'P':
+    case 'X':
+    case 'Y': return "E";
+    case 'D': return "G";
+    case 'F': return "F";
+    case 'I': return "I";
+    case 'S': return "S";
+    default: return "";
+    }
+}
+
+std::string RomDisplayName(const RomHeaderInfo & Info)
+{
+    StadiumGame Game = ClassifyStadium(Info.InternalName);
+    std::string Name = Game != Game_NotStadium ? StadiumGameName(Game) : Info.InternalName;
+    if (Info.InternalName == "POKEMON STADIUM G&S")
+    {
+        Name = "Pokemon Stadium Kin Gin";
+    }
+    const char * Region = RegionTag(Info.CountryCode);
+    if (Region[0] != '\0')
+    {
+        Name += std::string(" (") + Region + ")";
+    }
+    return Name;
+}
+
+std::string RomIniKey(const RomHeaderInfo & Info)
+{
+    static const char Hex[] = "0123456789ABCDEF";
+    std::string Key = CrcText(Info.Crc1, Info.Crc2) + "-C:";
+    if (Info.CountryCode >= 0x10)
+    {
+        Key += Hex[Info.CountryCode >> 4];
+    }
+    Key += Hex[Info.CountryCode & 0xF];
+    return Key;
+}
+
+PickerStart ResolvePickerStart(const std::string & RememberedFolder, bool RememberedExists, const std::string & DocumentsFolder, bool DocumentsExists)
+{
+    PickerStart Start;
+    if (!RememberedFolder.empty() && RememberedExists)
+    {
+        Start.Where = PickerStart::RememberedFolder;
+        Start.Folder = RememberedFolder;
+    }
+    else if (!DocumentsFolder.empty() && DocumentsExists)
+    {
+        Start.Where = PickerStart::DocumentsFolder;
+        Start.Folder = DocumentsFolder;
+    }
+    else
+    {
+        Start.Where = PickerStart::ReportIssue;
+    }
+    return Start;
+}
+
+std::string FolderOfFile(const std::string & FilePath)
+{
+    size_t Slash = FilePath.find_last_of("\\/");
+    if (Slash == std::string::npos)
+    {
+        return "";
+    }
+    return FilePath.substr(0, Slash + 1);
+}
+
+static std::string CrcText(uint32_t Crc1, uint32_t Crc2)
+{
+    static const char Hex[] = "0123456789ABCDEF";
+    std::string Text;
+    uint32_t Parts[2] = {Crc1, Crc2};
+    for (int p = 0; p < 2; p++)
+    {
+        if (p == 1)
+        {
+            Text += '-';
+        }
+        for (int Shift = 28; Shift >= 0; Shift -= 4)
+        {
+            Text += Hex[(Parts[p] >> Shift) & 0xF];
+        }
+    }
+    return Text;
+}
+
+CompatResult CheckCompatibility(const CompatInfo & Host, const CompatInfo & Joiner)
+{
+    CompatResult Result;
+    if (Host.RomCrc1 != Joiner.RomCrc1 || Host.RomCrc2 != Joiner.RomCrc2)
+    {
+        Result.Blockers.push_back("You need the same game file as the host: " + Host.RomName + " (" + CrcText(Host.RomCrc1, Host.RomCrc2) + ").");
+    }
+    if (Host.EmulatorVersion != Joiner.EmulatorVersion)
+    {
+        Result.Blockers.push_back("You need the same emulator version as the host: " + Host.EmulatorVersion + " (you have " + Joiner.EmulatorVersion + ").");
+    }
+    if (Host.GfxPlugin != Joiner.GfxPlugin)
+    {
+        Result.Blockers.push_back("You need the same graphics plugin as the host: " + Host.GfxPlugin + ".");
+    }
+
+    for (size_t h = 0; h < Host.Settings.size(); h++)
+    {
+        const SyncedSetting & HostSetting = Host.Settings[h];
+        std::string Yours = "(not set)";
+        for (size_t j = 0; j < Joiner.Settings.size(); j++)
+        {
+            if (Joiner.Settings[j].Key == HostSetting.Key)
+            {
+                Yours = Joiner.Settings[j].Value;
+                break;
+            }
+        }
+        if (Yours != HostSetting.Value)
+        {
+            SettingChange Change;
+            Change.Label = HostSetting.Label;
+            Change.Yours = Yours;
+            Change.Host = HostSetting.Value;
+            Result.Changes.push_back(Change);
+        }
+    }
+    return Result;
+}
+
+void SessionOverrides::Apply(const std::vector<SyncedSetting> & Host, std::vector<SyncedSetting> & Local)
+{
+    if (!m_Active)
+    {
+        m_Saved = Local;
+        m_Active = true;
+    }
+    Local = Host;
+}
+
+void SessionOverrides::Restore(std::vector<SyncedSetting> & Local)
+{
+    if (!m_Active)
+    {
+        return;
+    }
+    Local = m_Saved;
+    m_Saved.clear();
+    m_Active = false;
+}
+
+int ClampInputDelay(int Frames)
+{
+    if (Frames < InputDelayMin)
+    {
+        return InputDelayMin;
+    }
+    if (Frames > InputDelayMax)
+    {
+        return InputDelayMax;
+    }
+    return Frames;
+}
+
+bool CanToggleReady(const LobbyState & State)
+{
+    if (!State.PeerPresent || !State.CompatChecked || State.Blocked || State.Starting)
+    {
+        return false;
+    }
+    return State.Role == Role_Host || State.SettingsMatched;
+}
+
+bool CanStartGame(const LobbyState & State)
+{
+    return State.Role == Role_Host && CanToggleReady(State) && State.LocalReady && State.PeerReady;
+}
+
+const char * const ReadyButtonLongestLabel = "Cancel ready";
+
+const char * ReadyButtonLabel(const LobbyState & State)
+{
+    if (State.Starting)
+    {
+        return "Syncing...";
+    }
+    return State.LocalReady ? "Cancel ready" : "Ready";
+}
+
+static LayoutRect MakeRect(int Left, int Top, int Width, int Height)
+{
+    LayoutRect r;
+    r.Left = Left;
+    r.Top = Top;
+    r.Right = Left + Width;
+    r.Bottom = Top + Height;
+    return r;
+}
+
+LobbyLayout ComputeLobbyLayout(int ClientWidth, int ClientHeight, const DialogUnits & u)
+{
+    // Never lay out below the minimum size; the window refuses to shrink
+    // further, so this only matters before the first WM_SIZE.
+    int W = ClientWidth < u.X(LobbyMinWidthDlu) ? u.X(LobbyMinWidthDlu) : ClientWidth;
+    int H = ClientHeight < u.Y(LobbyMinHeightDlu) ? u.Y(LobbyMinHeightDlu) : ClientHeight;
+
+    const int MarginX = u.X(7), MarginY = u.Y(7), GapX = u.X(4), GapY = u.Y(4);
+    const int TextH = u.Y(8), ButtonH = u.Y(14), TextOffset = u.Y(3);
+    const int Left = MarginX, Right = W - MarginX;
+    LobbyLayout L;
+
+    // Header: Lobby [code][Copy] .......... Ping 38 ms [Leave]
+    int y = MarginY;
+    L.Title = MakeRect(Left, y + TextOffset, u.X(28), TextH);
+    L.Code = MakeRect(L.Title.Right + GapX, y, u.X(60), ButtonH);
+    L.Copy = MakeRect(L.Code.Right + GapX, y, u.X(40), ButtonH);
+    L.Leave = MakeRect(Right - u.X(50), y, u.X(50), ButtonH);
+    L.Ping = MakeRect(L.Leave.Left - GapX - u.X(80), y + TextOffset, u.X(80), TextH);
+    y += ButtonH + GapY;
+
+    // Banner row (errors, "you need file X"). Reserved even when empty so
+    // nothing jumps when a message appears.
+    L.Banner = MakeRect(Left, y, Right - Left, u.Y(10));
+    y = L.Banner.Bottom + GapY;
+
+    // Player cards, 50/50 split
+    const int CardW = (Right - Left - GapX) / 2;
+    const int CardH = u.Y(54);
+    for (int i = 0; i < 2; i++)
+    {
+        int CardLeft = i == 0 ? Left : Right - CardW;
+        L.Card[i] = MakeRect(CardLeft, y, CardW, CardH);
+        int InLeft = CardLeft + u.X(8), InRight = CardLeft + CardW - u.X(8);
+        int Row = y + u.Y(12);
+        L.Name[i] = MakeRect(InLeft, Row, InRight - InLeft, TextH);
+        L.Pak[i] = MakeRect(InLeft, Row + u.Y(12), InRight - InLeft, TextH);
+        L.Progress[i] = MakeRect(InRight - u.X(70), Row + u.Y(24), u.X(70), TextH);
+        L.Status[i] = MakeRect(InLeft, Row + u.Y(24), L.Progress[i].Left - GapX - InLeft, TextH);
+    }
+    y += CardH + GapY;
+
+    // Game strip: GAME  Pokemon Stadium 2 (U)        ROM check: Match
+    L.GameLabel = MakeRect(Left, y, u.X(30), TextH);
+    L.RomCheck = MakeRect(Right - u.X(130), y, u.X(130), TextH);
+    L.GameName = MakeRect(L.GameLabel.Right + GapX, y, L.RomCheck.Left - GapX - (L.GameLabel.Right + GapX), TextH);
+    y += TextH + u.Y(6);
+
+    // Footer, pinned to the bottom
+    int FooterTop = H - MarginY - ButtonH;
+    L.Start = MakeRect(Right - u.X(70), FooterTop, u.X(70), ButtonH);
+    L.Ready = MakeRect(L.Start.Left - GapX - u.X(70), FooterTop, u.X(70), ButtonH);
+    L.DelayLabel = MakeRect(Left, FooterTop + TextOffset, u.X(62), TextH);
+    L.DelayCombo = MakeRect(L.DelayLabel.Right + GapX, FooterTop, u.X(32), ButtonH);
+    L.DelaySuffix = MakeRect(L.DelayCombo.Right + GapX, FooterTop + TextOffset, u.X(100), TextH);
+
+    // Save sync fills what is left
+    L.SaveLabel = MakeRect(Left, y, Right - Left, TextH);
+    y = L.SaveLabel.Bottom + u.Y(2);
+    L.SaveList = MakeRect(Left, y, Right - Left, FooterTop - GapY - y);
+    return L;
+}
+
+std::vector<NamedRect> LobbyLeafControls(const LobbyLayout & L)
+{
+    std::vector<NamedRect> v;
+    NamedRect Items[] = {
+        {"Title", L.Title, -1},
+        {"Code", L.Code, -1},
+        {"Copy", L.Copy, -1},
+        {"Ping", L.Ping, -1},
+        {"Leave", L.Leave, -1},
+        {"Banner", L.Banner, -1},
+        {"Name1", L.Name[0], 0},
+        {"Pak1", L.Pak[0], 0},
+        {"Status1", L.Status[0], 0},
+        {"Progress1", L.Progress[0], 0},
+        {"Name2", L.Name[1], 1},
+        {"Pak2", L.Pak[1], 1},
+        {"Status2", L.Status[1], 1},
+        {"Progress2", L.Progress[1], 1},
+        {"GameLabel", L.GameLabel, -1},
+        {"GameName", L.GameName, -1},
+        {"RomCheck", L.RomCheck, -1},
+        {"SaveLabel", L.SaveLabel, -1},
+        {"SaveList", L.SaveList, -1},
+        {"DelayLabel", L.DelayLabel, -1},
+        {"DelayCombo", L.DelayCombo, -1},
+        {"DelaySuffix", L.DelaySuffix, -1},
+        {"Ready", L.Ready, -1},
+        {"Start", L.Start, -1},
+    };
+    v.assign(Items, Items + sizeof(Items) / sizeof(Items[0]));
+    return v;
+}
+
+} // namespace Netplay

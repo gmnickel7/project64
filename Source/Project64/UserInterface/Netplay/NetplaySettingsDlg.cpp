@@ -1,0 +1,186 @@
+#include "stdafx.h"
+
+#include "NetplayUI.h"
+#include <Project64/Settings/UISettings.h>
+#include <Project64/UserInterface/WTLControls/GetCWindowText.h>
+#include <uxtheme.h>
+
+#pragma comment(lib, "uxtheme.lib")
+
+BOOL CNetplaySettingsDlg::OnInitDialog(CWindow /*Focus*/, LPARAM /*InitParam*/)
+{
+    CTabCtrl Tabs(GetDlgItem(IDC_NP_SETTINGS_TABS));
+    const wchar_t * Names[] = {L"Controls", L"Audio", L"Video", L"Netplay"};
+    for (int i = 0; i < 4; i++)
+    {
+        Tabs.InsertItem(i, Names[i]);
+    }
+
+    m_Pages[0] = m_Controls.Create(m_hWnd);
+    m_Pages[1] = m_Audio.Create(m_hWnd);
+    m_Pages[2] = m_Video.Create(m_hWnd);
+    m_Pages[3] = m_Netplay.Create(m_hWnd);
+
+    // Place every page inside the tab's display area
+    CRect Area;
+    Tabs.GetWindowRect(&Area);
+    ScreenToClient(&Area);
+    Tabs.AdjustRect(FALSE, &Area);
+    for (int i = 0; i < 4; i++)
+    {
+        EnableThemeDialogTexture(m_Pages[i], ETDT_ENABLETAB);
+        ::SetWindowPos(m_Pages[i], Tabs, Area.left, Area.top, Area.Width(), Area.Height(), SWP_NOACTIVATE);
+    }
+
+    // Controls
+    m_Controls.GetDlgItem(IDC_NP_CONTROLS_PLUGIN).SetWindowText(stdstr("Controller plugin: " + PluginName(PLUGIN_TYPE_CONTROLLER)).ToUTF16().c_str());
+
+    // Audio
+    m_Audio.GetDlgItem(IDC_NP_AUDIO_PLUGIN).SetWindowText(stdstr("Audio plugin: " + PluginName(PLUGIN_TYPE_AUDIO)).ToUTF16().c_str());
+
+    // Video: the plugin itself is locked so both players match
+    std::string VideoText = std::string("Graphics plugin: ") + Netplay::LockedGfxPluginName + ". Both players use the same graphics plugin, so it can't be changed here.";
+    m_Video.GetDlgItem(IDC_NP_VIDEO_PLUGIN).SetWindowText(stdstr(VideoText).ToUTF16().c_str());
+    m_Video.GetDlgItem(IDC_NP_VIDEO_CONFIG).EnableWindow(m_AllowVideoChanges);
+
+    // Netplay
+    CEdit Nick(m_Netplay.GetDlgItem(IDC_NP_NICK_EDIT));
+    Nick.LimitText(Netplay::NicknameMaxLength);
+    Nick.SetWindowText(stdstr(NetplayNickname()).ToUTF16().c_str());
+
+    CComboBox Delay(m_Netplay.GetDlgItem(IDC_NP_DELAY_COMBO_S));
+    for (int i = Netplay::InputDelayMin; i <= Netplay::InputDelayMax; i++)
+    {
+        Delay.AddString(stdstr_f("%d", i).ToUTF16().c_str());
+    }
+    Delay.SetCurSel(Netplay::ClampInputDelay((int)UISettingsLoadDword(Netplay_InputDelay)) - Netplay::InputDelayMin);
+
+    m_Netplay.GetDlgItem(IDC_NP_SERVER_EDIT).SetWindowText(stdstr(UISettingsLoadStringVal(Netplay_ServerAddress)).ToUTF16().c_str());
+    CEdit Port(m_Netplay.GetDlgItem(IDC_NP_PORT_EDIT));
+    Port.LimitText(5);
+    Port.SetWindowText(stdstr_f("%u", UISettingsLoadDword(Netplay_DirectPort)).ToUTF16().c_str());
+
+    ShowPage(0);
+    return TRUE;
+}
+
+void CNetplaySettingsDlg::OnDestroy()
+{
+    for (int i = 0; i < 4; i++)
+    {
+        if (m_Pages[i] != nullptr && ::IsWindow(m_Pages[i]))
+        {
+            ::DestroyWindow(m_Pages[i]);
+        }
+        m_Pages[i] = nullptr;
+    }
+    SetMsgHandled(FALSE);
+}
+
+void CNetplaySettingsDlg::ShowPage(int Index)
+{
+    for (int i = 0; i < 4; i++)
+    {
+        ::ShowWindow(m_Pages[i], i == Index ? SW_SHOW : SW_HIDE);
+    }
+}
+
+LRESULT CNetplaySettingsDlg::OnTabChange(LPNMHDR /*Header*/)
+{
+    ShowPage(CTabCtrl(GetDlgItem(IDC_NP_SETTINGS_TABS)).GetCurSel());
+    return 0;
+}
+
+std::string CNetplaySettingsDlg::PluginName(PLUGIN_TYPE Type)
+{
+    CPlugin * Plugin = nullptr;
+    if (g_Plugins != nullptr)
+    {
+        switch (Type)
+        {
+        case PLUGIN_TYPE_CONTROLLER: Plugin = g_Plugins->Control(); break;
+        case PLUGIN_TYPE_AUDIO: Plugin = g_Plugins->Audio(); break;
+        case PLUGIN_TYPE_VIDEO: Plugin = g_Plugins->Gfx(); break;
+        default: break;
+        }
+    }
+    if (Plugin == nullptr)
+    {
+        return "(not loaded)";
+    }
+    return Plugin->PluginName();
+}
+
+void CNetplaySettingsDlg::OnConfigController(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)
+{
+    g_Plugins->ConfigPlugin(m_hWnd, PLUGIN_TYPE_CONTROLLER);
+}
+
+void CNetplaySettingsDlg::OnConfigAudio(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)
+{
+    g_Plugins->ConfigPlugin(m_hWnd, PLUGIN_TYPE_AUDIO);
+}
+
+void CNetplaySettingsDlg::OnConfigVideo(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)
+{
+    if (m_AllowVideoChanges)
+    {
+        g_Plugins->ConfigPlugin(m_hWnd, PLUGIN_TYPE_VIDEO);
+    }
+}
+
+void CNetplaySettingsDlg::OnNicknameChange(UINT /*Code*/, int /*Id*/, CWindow Control)
+{
+    // Reject anything but letters and digits as it is typed
+    if (m_FixingNickname)
+    {
+        return;
+    }
+    std::string Typed = GetCWindowText(Control);
+    std::string Filtered = Netplay::FilterNickname(Typed);
+    if (Filtered != Typed)
+    {
+        m_FixingNickname = true;
+        CEdit Edit(Control);
+        int Start = 0, End = 0;
+        Edit.GetSel(Start, End);
+        int Removed = (int)(Typed.size() - Filtered.size());
+        Edit.SetWindowText(stdstr(Filtered).ToUTF16().c_str());
+        int Caret = End - Removed < 0 ? 0 : End - Removed;
+        Edit.SetSel(Caret, Caret);
+        MessageBeep(MB_OK);
+        m_FixingNickname = false;
+    }
+    m_Netplay.GetDlgItem(IDC_NP_NICK_HINT).SetWindowText(Netplay::IsValidNickname(Filtered) ? L"3 to 16 letters (A-Z) and digits (0-9)." : L"Needs 3 to 16 letters or digits.");
+}
+
+void CNetplaySettingsDlg::OnOk(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)
+{
+    std::string Nickname = Netplay::FilterNickname(GetCWindowText(m_Netplay.GetDlgItem(IDC_NP_NICK_EDIT)));
+    if (!Netplay::IsValidNickname(Nickname))
+    {
+        CTabCtrl(GetDlgItem(IDC_NP_SETTINGS_TABS)).SetCurSel(3);
+        ShowPage(3);
+        m_Netplay.GetDlgItem(IDC_NP_NICK_EDIT).SetFocus();
+        m_Netplay.GetDlgItem(IDC_NP_NICK_HINT).SetWindowText(L"Needs 3 to 16 letters or digits.");
+        return;
+    }
+    UISettingsSaveString(Netplay_Nickname, Nickname);
+
+    int Delay = CComboBox(m_Netplay.GetDlgItem(IDC_NP_DELAY_COMBO_S)).GetCurSel();
+    UISettingsSaveDword(Netplay_InputDelay, (uint32_t)Netplay::ClampInputDelay(Delay + Netplay::InputDelayMin));
+
+    UISettingsSaveString(Netplay_ServerAddress, GetCWindowText(m_Netplay.GetDlgItem(IDC_NP_SERVER_EDIT)));
+    uint32_t Port = (uint32_t)atoi(GetCWindowText(m_Netplay.GetDlgItem(IDC_NP_PORT_EDIT)).c_str());
+    if (Port == 0 || Port > 65535)
+    {
+        Port = Netplay::DirectPortDefault;
+    }
+    UISettingsSaveDword(Netplay_DirectPort, Port);
+    EndDialog(IDOK);
+}
+
+void CNetplaySettingsDlg::OnCancel(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)
+{
+    EndDialog(IDCANCEL);
+}

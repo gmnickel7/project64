@@ -49,6 +49,7 @@ END
 
 3 TEXTINCLUDE 
 BEGIN
+    "#include ""Netplay\\\\Netplay.rc2""\r\n"
     "\r\n"
     "\0"
 END
@@ -2374,6 +2375,7 @@ END
 //
 // Generated from the TEXTINCLUDE 3 resource.
 //
+#include "Netplay\\Netplay.rc2"
 
 
 /////////////////////////////////////////////////////////////////////////////

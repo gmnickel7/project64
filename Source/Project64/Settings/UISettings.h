@@ -67,7 +67,16 @@ enum UISettingID
     DebuggerUI_StackTracePos,
     DebuggerUI_SymbolsPos,
     DebuggerUI_TLBPos,
-    DebuggerUI_ExceptionBPPos
+    DebuggerUI_ExceptionBPPos,
+
+    // Netplay lobby
+    Netplay_Nickname,
+    Netplay_GameDir,
+    Netplay_LastFileDir,
+    Netplay_LastGameFile,
+    Netplay_InputDelay,
+    Netplay_ServerAddress,
+    Netplay_DirectPort,
 };
 
 float DPIScale(void);

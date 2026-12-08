@@ -19,6 +19,10 @@ public:
     virtual void OnViRefresh(uint32_t Buttons[4]) = 0;
     // Called from CSystemEvents at the next safe point after OnViRefresh
     virtual void OnSafePoint() = 0;
+    // Called at the end of a VI refresh, after the frame was shown and paced
+    virtual void OnFrameShown()
+    {
+    }
     // True when the driver paces live ticks itself (netplay), so Project64's
     // own speed limiter must not wait as well
     virtual bool PacesFrames() const

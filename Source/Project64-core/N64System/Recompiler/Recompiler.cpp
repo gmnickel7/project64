@@ -450,6 +450,49 @@ void CRecompiler::ClearRecompCode_Phys(uint32_t Address, int length, REMOVE_REAS
     }
 }
 
+bool CRecompiler::HasCompiledCode_Phys(uint32_t Address, int length)
+{
+    if (g_GameSettings.lookUpMode == FuncFind_VirtualLookup)
+    {
+        // Same virtual pages ClearRecompCode_Phys would clear
+        for (uint32_t Page = Address & ~0xFFF; Page < Address + length; Page += 0x1000)
+        {
+            if (FunctionTable()[(Page + 0x80000000) >> 0xC] != nullptr || FunctionTable()[(Page + 0xA0000000) >> 0xC] != nullptr)
+            {
+                return true;
+            }
+            uint32_t VAddr, Index = 0;
+            while (m_TLB.PAddrToVAddr(Page, VAddr, Index))
+            {
+                if (FunctionTable()[VAddr >> 0xC] != nullptr)
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+    if (g_GameSettings.lookUpMode == FuncFind_PhysicalLookup)
+    {
+        if (Address >= g_GameSettings.rdramSize)
+        {
+            return false;
+        }
+        uint32_t End = Address + ((length + 3) & ~3);
+        End = End > g_GameSettings.rdramSize ? g_GameSettings.rdramSize : End;
+        const PCCompiledFunc * Table = JumpTable();
+        for (uint32_t i = Address >> 2, n = End >> 2; i < n; i++)
+        {
+            if (Table[i] != nullptr)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+    return true;
+}
+
 void CRecompiler::ClearRecompCode_Virt(uint32_t Address, int length, REMOVE_REASON Reason)
 {
     uint32_t AddressIndex, WriteStart;

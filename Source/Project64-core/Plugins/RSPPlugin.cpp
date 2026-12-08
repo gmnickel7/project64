@@ -552,28 +552,11 @@ void CRSP_Plugin::RunRSP()
     const double TaskStartUs = RollbackActive ? RollbackNowUs() : 0;
     if (TaskType == 1 && g_GameSettings.useHleGfx && DataPtr != 0)
     {
-        if (Resimulating && m_System->RollbackSkipResimDlists())
+        // Replayed frames still run the graphics plugin: GLideN64 writes fills and draws into
+        // RDRAM frame buffers even with its buffer copies off, so skipping lists desyncs
+        if (m_Plugins->Gfx()->ProcessDList != nullptr)
         {
-            // A re-simulated frame is never shown, so skip drawing it. The game only sees the
-            // end of the list: the DP interrupt and the idle DPC status. This is only correct
-            // while the graphics plugin does not copy frame or depth buffers into RDRAM
-            // (GLideN64's own settings for Pokemon Stadium 2 turn both copies off).
-            Reg.m_GfxIntrReg |= MI_INTR_DP;
-            Reg.DPC_STATUS_REG &= ~(DPC_STATUS_PIPE_BUSY | DPC_STATUS_CMD_BUSY | DPC_STATUS_START_GCLK);
-            g_RollbackResimProfile.SkippedDlists += 1;
-        }
-        else if (m_Plugins->Gfx()->ProcessDList != nullptr)
-        {
-            const bool HadDp = (Reg.m_GfxIntrReg & MI_INTR_DP) != 0;
             m_Plugins->Gfx()->ProcessDList();
-            if (RollbackActive && !Resimulating && !HadDp)
-            {
-                g_RollbackLiveDlists += 1;
-                if ((Reg.m_GfxIntrReg & MI_INTR_DP) == 0)
-                {
-                    g_RollbackLiveDlistsWithoutDp += 1;
-                }
-            }
         }
         Reg.SP_STATUS_REG |= (0x0203);
         if ((Reg.SP_STATUS_REG & SP_STATUS_INTR_BREAK) != 0)
@@ -626,20 +609,21 @@ void CRSP_Plugin::RunRSP()
             WriteTrace(TraceRSP, TraceDebug, "Do cycles - done");
         }
     }
-    if (Resimulating)
+    if (RollbackActive)
     {
+        RollbackProfile & Profile = Resimulating ? g_RollbackResimProfile : g_RollbackLiveProfile;
         double TaskUs = RollbackNowUs() - TaskStartUs;
         switch (TaskType)
         {
         case 1:
-            g_RollbackResimProfile.DlistUs += TaskUs;
-            g_RollbackResimProfile.Dlists += 1;
+            Profile.DlistUs += TaskUs;
+            Profile.Dlists += 1;
             break;
         case 2:
-            g_RollbackResimProfile.AlistUs += TaskUs;
-            g_RollbackResimProfile.Alists += 1;
+            Profile.AlistUs += TaskUs;
+            Profile.Alists += 1;
             break;
-        default: g_RollbackResimProfile.RspOtherUs += TaskUs; break;
+        default: Profile.RspOtherUs += TaskUs; break;
         }
     }
     if (g_DebugSettings.recordExecutionTimes || g_SystemSettings.showCpuPer)

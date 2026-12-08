@@ -145,7 +145,11 @@ CRollbackSyncTest::CRollbackSyncTest(CN64System & System, uint32_t Interval, uin
     m_InputPlay(nullptr),
     m_InputRecord(nullptr),
     m_InputEnded(false),
-    m_StopFrame(0)
+    m_StopFrame(0),
+    m_LoadCodePages(0),
+    m_LiveResumeUs(0),
+    m_LiveAtResume(),
+    m_LiveMeasured()
 {
     for (size_t i = 0; i < m_Ring.size(); i++)
     {
@@ -188,6 +192,21 @@ CRollbackSyncTest::INPUT & CRollbackSyncTest::InputSlot(uint64_t Frame)
 
 void CRollbackSyncTest::OnViRefresh(uint32_t Buttons[4])
 {
+    // A live frame's emulation cost, for comparison with replayed frames: the time since the
+    // previous live frame was shown, minus RSP work and the snapshot measured on their own
+    if (m_LiveResumeUs != 0)
+    {
+        const RollbackProfile & Now = g_RollbackLiveProfile;
+        double PartsUs = (Now.DlistUs - m_LiveAtResume.DlistUs) + (Now.AlistUs - m_LiveAtResume.AlistUs) +
+                         (Now.RspOtherUs - m_LiveAtResume.RspOtherUs) + (Now.SaveUs - m_LiveAtResume.SaveUs);
+        m_LiveMeasured.DlistUs += Now.DlistUs - m_LiveAtResume.DlistUs;
+        m_LiveMeasured.AlistUs += Now.AlistUs - m_LiveAtResume.AlistUs;
+        m_LiveMeasured.RspOtherUs += Now.RspOtherUs - m_LiveAtResume.RspOtherUs;
+        m_LiveMeasured.SaveUs += Now.SaveUs - m_LiveAtResume.SaveUs;
+        m_LiveMeasured.EmuUs += (NowUs() - m_LiveResumeUs) - PartsUs;
+        m_LiveMeasured.Frames += 1;
+        m_LiveResumeUs = 0;
+    }
     m_Frame += 1;
     INPUT & Input = InputSlot(m_Frame);
     if (m_ResimTarget != 0 && Input.Frame == m_Frame)
@@ -200,6 +219,16 @@ void CRollbackSyncTest::OnViRefresh(uint32_t Buttons[4])
         LiveInput(Buttons);
         Input.Frame = m_Frame;
         memcpy(Input.Buttons, Buttons, sizeof(Input.Buttons));
+    }
+}
+
+void CRollbackSyncTest::OnFrameShown()
+{
+    // Start timing the next live frame, unless this frame was replayed
+    if (!IsResimulating() && m_ResimTarget == 0)
+    {
+        m_LiveAtResume = g_RollbackLiveProfile;
+        m_LiveResumeUs = NowUs();
     }
 }
 
@@ -216,6 +245,10 @@ void CRollbackSyncTest::OnSafePoint()
     if (m_ResimTarget != 0)
     {
         g_RollbackResimProfile.SaveUs += SaveUs;
+    }
+    else
+    {
+        g_RollbackLiveProfile.SaveUs += SaveUs;
     }
     m_SaveUsTotal += SaveUs;
     m_SaveUsMax = SaveUs > m_SaveUsMax ? SaveUs : m_SaveUsMax;
@@ -265,11 +298,10 @@ void CRollbackSyncTest::OnSafePoint()
             // (CPU, timers, interrupts). The comparison only exists in this test.
             const RollbackProfile & P = g_RollbackResimProfile;
             double EmuMs = ResimMs - m_LoadUs / 1000.0 - (P.DlistUs + P.AlistUs + P.RspOtherUs + P.SaveUs + P.CompareUs) / 1000.0;
-            fprintf(m_Log, "rollback,%llu,%u,,,%.0f,%u,%.2f,%.2f,%u,%u,dlist=%.2f(%u%s) alist=%.2f(%u) rsp=%.2f save=%.2f cmp=%.2f emu=%.2f\n",
+            fprintf(m_Log, "rollback,%llu,%u,,,%.0f,%u,%.2f,%.2f,%u,%u,dlist=%.2f(%u) alist=%.2f(%u) rsp=%.2f save=%.2f cmp=%.2f emu=%.2f codepages=%u\n",
                     (unsigned long long)m_Frame, m_Depth, m_LoadUs, m_LoadDirtyPages, ResimMs, ResimMs / m_Depth, m_DesyncsThisRollback,
-                    CFlashRam::WritesSinceReset - m_FlashWritesAtRollback, P.DlistUs / 1000.0, P.Dlists,
-                    P.SkippedDlists != 0 ? " skipped" : "", P.AlistUs / 1000.0, P.Alists, P.RspOtherUs / 1000.0,
-                    P.SaveUs / 1000.0, P.CompareUs / 1000.0, EmuMs);
+                    CFlashRam::WritesSinceReset - m_FlashWritesAtRollback, P.DlistUs / 1000.0, P.Dlists, P.AlistUs / 1000.0,
+                    P.Alists, P.RspOtherUs / 1000.0, P.SaveUs / 1000.0, P.CompareUs / 1000.0, EmuMs, m_LoadCodePages);
             fflush(m_Log);
         }
         m_ResimTarget = 0;
@@ -291,11 +323,13 @@ void CRollbackSyncTest::OnSafePoint()
             return;
         }
         g_RollbackResimProfile.Reset();
+        m_LiveResumeUs = 0;
         m_ResimStartUs = NowUs();
         m_FlashWritesAtRollback = CFlashRam::WritesSinceReset;
         m_DesyncsThisRollback = 0;
         m_LoadDirtyPages = 0;
-        if (!m_System.LoadStateFromBuffer(Target.Data, &m_LoadDirtyPages))
+        m_LoadCodePages = 0;
+        if (!m_System.LoadStateFromBuffer(Target.Data, &m_LoadDirtyPages, &m_LoadCodePages))
         {
             if (m_Log != nullptr)
             {
@@ -379,12 +413,16 @@ void CRollbackSyncTest::WriteSummary()
 {
     if (m_Log != nullptr && m_SaveCount > 0)
     {
-        fprintf(m_Log, "summary,%llu,%u,%.0f,%.0f,,,,,%llu,%u,%llu rollbacks; %u frames with EXL set; snapshot %u bytes; live dlists %u (%u without DP)\n",
+        const RollbackProfile & L = m_LiveMeasured;
+        double n = L.Frames != 0 ? L.Frames : 1;
+        fprintf(m_Log, "summary,%llu,%u,%.0f,%.0f,,,,,%llu,%u,%llu rollbacks; %u frames with EXL set; snapshot %u bytes; live per frame over %u frames: dlist=%.2f alist=%.2f rsp=%.2f save=%.2f emu=%.2f\n",
                 (unsigned long long)m_Frame, m_Depth, m_SaveUsTotal / m_SaveCount, m_SaveUsMax,
                 (unsigned long long)m_TotalDesyncFrames, CFlashRam::WritesSinceReset, (unsigned long long)m_TotalRollbacks,
-                m_ExceptionLevelFrames, (uint32_t)Slot(m_Frame).Data.size(), g_RollbackLiveDlists, g_RollbackLiveDlistsWithoutDp);
+                m_ExceptionLevelFrames, (uint32_t)Slot(m_Frame).Data.size(), L.Frames, L.DlistUs / n / 1000.0,
+                L.AlistUs / n / 1000.0, L.RspOtherUs / n / 1000.0, L.SaveUs / n / 1000.0, L.EmuUs / n / 1000.0);
         fflush(m_Log);
     }
+    m_LiveMeasured.Reset();
     m_SaveUsTotal = 0;
     m_SaveUsMax = 0;
     m_SaveCount = 0;

@@ -13,7 +13,7 @@ const double StallLimitMs = 7000;      // Slippi drops a peer after 7 s of stall
 const double BootStallLimitMs = 60000; // both games loading and booting
 const double ResendWhileStalledUs = 8000;
 const uint32_t TimeSyncInterval = 30; // ticks, SLIPPI_ONLINE_LOCKSTEP_INTERVAL
-const uint64_t FastSyncTicks = 600;   // first 10 s (boot screens): line up quickly
+const uint64_t FastSyncTicks = 120;   // first 2 s: line up quickly
 
 std::string Format(const char * Text, ...)
 {
@@ -357,7 +357,24 @@ bool CNetplayLoop::ShouldSnapshot(uint64_t Tick)
     // pad, so snapshot those. Stadium reads every other VI, so the guess is
     // "same as two ticks ago". Never go more than two ticks without one, and
     // always keep the ticks the desync check hashes.
-    if ((Tick % CNetplaySession::HashIntervalTicks) == 0 || Tick < 3 || Tick - m_LastSnapshotTick >= 2)
+    if ((Tick % CNetplaySession::HashIntervalTicks) == 0 || Tick < 3)
+    {
+        return true;
+    }
+    // A correction can only be for a tick after the newest confirmed remote
+    // input, so a rollback never has to start before that tick. Re-run ticks
+    // older than it (most of a rollback) don't need a snapshot; the
+    // confirmed tick itself always gets one.
+    uint64_t Confirmed = m_Inputs.RemoteConfirmed();
+    if (Tick == Confirmed)
+    {
+        return true;
+    }
+    if (Tick < Confirmed)
+    {
+        return false;
+    }
+    if (Tick - m_LastSnapshotTick >= 2)
     {
         return true;
     }

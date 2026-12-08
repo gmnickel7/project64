@@ -157,6 +157,7 @@ void CFlashRam::WriteToFlashCommand(uint32_t FlashRAM_Command)
             {
                 m_File.Seek(m_FlashRAM_Offset, CFile::begin);
                 m_File.Write(EmptyBlock, sizeof(EmptyBlock));
+                WritesSinceReset += 1;
             }
             break;
         case FLASHRAM_MODE_WRITE:
@@ -175,6 +176,7 @@ void CFlashRam::WriteToFlashCommand(uint32_t FlashRAM_Command)
                 {
                     m_File.Seek(m_FlashRAM_Offset, CFile::begin);
                     m_File.Write(FlipBuffer, sizeof(EmptyBlock));
+                    WritesSinceReset += 1;
                 }
             }
             break;
@@ -212,4 +214,19 @@ void CFlashRam::WriteToFlashCommand(uint32_t FlashRAM_Command)
             g_Notify->DisplayError(stdstr_f("Writing %X to flash RAM command register", FlashRAM_Command).c_str());
         }
     }
+}
+uint32_t CFlashRam::WritesSinceReset = 0;
+
+void CFlashRam::SaveRollbackState(CStateWriter & State) const
+{
+    State.Value(m_FlashFlag);
+    State.Value(m_FlashStatus);
+    State.Value(m_FlashRAM_Offset);
+}
+
+void CFlashRam::LoadRollbackState(CStateReader & State)
+{
+    State.Value(m_FlashFlag);
+    State.Value(m_FlashStatus);
+    State.Value(m_FlashRAM_Offset);
 }

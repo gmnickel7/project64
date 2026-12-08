@@ -1,4 +1,5 @@
 #pragma once
+#include <stddef.h>
 #include <stdint.h>
 
 class CMipsMemoryVM;
@@ -15,6 +16,20 @@ public:
     CInstructionCache(CMipsMemoryVM & MMU);
 
     void Reset();
+
+    // Rollback: raw line storage (tags, flags and data) so snapshots can copy it verbatim
+    void * RawLines()
+    {
+        return m_Lines;
+    }
+    const void * RawLines() const
+    {
+        return m_Lines;
+    }
+    static size_t RawSize()
+    {
+        return sizeof(CacheLine) * LineCount;
+    }
 
     uint32_t Fetch(uint32_t VAddr, uint32_t PAddr);
 

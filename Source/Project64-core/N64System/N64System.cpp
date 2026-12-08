@@ -12,6 +12,7 @@
 #include <Project64-core/N64System/Mips/Transferpak.h>
 #include <Project64-core/N64System/N64Disk.h>
 #include <Project64-core/N64System/N64Rom.h>
+#include <Project64-core/N64System/Rollback/RollbackSyncTest.h>
 #include <Project64-core/N64System/SystemGlobals.h>
 #include <float.h>
 #include <time.h>
@@ -52,9 +53,15 @@ CN64System::CN64System(CPlugins * Plugins, uint32_t randomizer_seed, bool SavesR
     m_thread(nullptr),
     m_hPauseEvent(true),
     m_SyncSystem(SyncSystem),
-    m_Random(randomizer_seed)
+    m_Random(randomizer_seed),
+    m_RollbackTest(nullptr)
 {
     WriteTrace(TraceN64System, TraceDebug, "Start");
+    if (!SyncSystem)
+    {
+        // Prototype switch: PJ64_ROLLBACK_SYNCTEST=<every N frames>,<roll back K frames>
+        m_RollbackTest = CRollbackSyncTest::CreateFromEnvironment(*this);
+    }
     memset(m_LastSuccessSyncPC, 0, sizeof(m_LastSuccessSyncPC));
     memset(m_Buttons, 0, sizeof(m_Buttons));
 
@@ -127,6 +134,8 @@ CN64System::CN64System(CPlugins * Plugins, uint32_t randomizer_seed, bool SavesR
 CN64System::~CN64System()
 {
     SetActiveSystem(false);
+    delete m_RollbackTest;
+    m_RollbackTest = nullptr;
     Transferpak::Release();
     if (m_SyncCPU)
     {
@@ -2260,6 +2269,11 @@ bool CN64System::LoadState(const char * FileName)
 uint32_t CN64System::GetButtons(int32_t Control) const
 {
     CControl_Plugin::fnGetKeys GetKeys = m_Plugins->Control()->GetKeys;
+    if (m_RollbackTest != nullptr)
+    {
+        // Rollback needs input latched once per frame so it can be recorded and replayed
+        return m_Buttons[Control];
+    }
     if (!g_SystemSettings.updateControllerOnRefresh && GetKeys != nullptr)
     {
         BUTTONS Keys;
@@ -2352,7 +2366,7 @@ void CN64System::RefreshScreen()
     {
         m_MMU_VM.AudioInterface().SetViIntr(VI_INTR_TIME);
     }
-    if (g_SystemSettings.updateControllerOnRefresh && m_Plugins->Control()->GetKeys != nullptr)
+    if ((g_SystemSettings.updateControllerOnRefresh || m_RollbackTest != nullptr) && m_Plugins->Control()->GetKeys != nullptr)
     {
         BUTTONS Keys;
         memset(&Keys, 0, sizeof(Keys));
@@ -2362,6 +2376,13 @@ void CN64System::RefreshScreen()
             m_Plugins->Control()->GetKeys(Control, &Keys);
             m_Buttons[Control] = m_SyncSystem ? g_BaseSystem->m_Buttons[Control] : Keys.Value;
         }
+    }
+    if (m_RollbackTest != nullptr && !m_SyncSystem)
+    {
+        // Records live input, or replays recorded input while re-simulating, then
+        // queues SysEvent_RollbackFrame so the snapshot is taken at a safe point
+        m_RollbackTest->OnViRefresh(m_Buttons);
+        m_SystemEvents.QueueEvent(SysEvent_RollbackFrame);
     }
 
     if (g_SystemSettings.showCpuPer)

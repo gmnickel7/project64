@@ -461,3 +461,18 @@ bool CSystemTimer::operator!=(const CSystemTimer & rSystemTimer) const
 {
     return !(*this == rSystemTimer);
 }
+void CSystemTimer::SaveData(CStateWriter & State) const
+{
+    State.Write((const void *)&m_TimerDetatils, sizeof(m_TimerDetatils));
+    State.Value(m_LastUpdate);
+    State.Value(m_NextTimer);
+    State.Value(m_Current);
+}
+
+void CSystemTimer::LoadData(CStateReader & State)
+{
+    State.Read((void *)&m_TimerDetatils, sizeof(m_TimerDetatils));
+    State.Value(m_LastUpdate);
+    State.Value(m_NextTimer);
+    State.Value(m_Current);
+}

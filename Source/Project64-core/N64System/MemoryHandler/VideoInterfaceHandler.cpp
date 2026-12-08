@@ -239,3 +239,17 @@ void VideoInterfaceHandler::SystemReset(void)
     UpdateFieldSerration((VI_STATUS_REG & 0x40) != 0);
     UpdateHalfLine();
 }
+
+void VideoInterfaceHandler::SaveRollbackState(CStateWriter & State) const
+{
+    State.Value(m_FieldSerration);
+    State.Value(m_HalfLine);
+    State.Value(m_HalfLineCheck);
+}
+
+void VideoInterfaceHandler::LoadRollbackState(CStateReader & State)
+{
+    State.Value(m_FieldSerration);
+    State.Value(m_HalfLine);
+    State.Value(m_HalfLineCheck);
+}

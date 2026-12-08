@@ -30,6 +30,8 @@ Code: `Source/Project64-core/N64System/Netplay/`. Spec: the "Rollback Netplay fo
 
 ## Logs and test switches
 - `Logs/netplay-host.csv` / `netplay-joiner.csv`: rollbacks, stalls, time sync, hash checks. A desync writes `netplay-desync-<side>-<tick>.bin` (the local snapshot).
+- `PJ64_NETPLAY_SEED=<number>` (host): fixed power-on seed, so a recorded run takes the same path every time.
+- GLideN64 frame buffer findings (Stadium 2, Eager Eevee minigame): the noisy background stays noisy with every copy setting, and is identical on both players, so it is not a copy problem. Color copies to RDRAM only touch the two 640x480 frame buffers (0x6D3F80, 0x76A000) and do not change game logic, but they roughly double replay cost; aux and depth copies do change the game's path; blue-noise dithering makes copies differ between players. So netplay requires copyToRDRAM, copyDepthToRDRAM, copyAuxToRDRAM and copyFromRDRAM all 0 (lobby check `GfxSync`).
 - `PJ64_NETPLAY_SIM=lag,jitter,loss` (ms, ms, %): simulate a bad connection on received packets, e.g. `40,8,2` on one PC.
 - `PJ64_NETPLAY_AUTO=host` or `join:127.0.0.1:51064`: unattended runs; both press Ready and the host Starts by itself.
 - `PJ64_NETPLAY_INPUT=file.pjri`: play a sync-test recording as this player's pad.

@@ -214,7 +214,7 @@ uint64_t CNetplayDriver::HashState(const std::vector<uint8_t> & Data)
                     size_t First = Start + m_HashSkip[r].first, Last = Start + m_HashSkip[r].second;
                     if (First <= Pos && Pos < Last)
                     {
-                        Next = std::min(Last, End);
+                        Next = (std::min)(Last, End);
                         Skipped = true;
                         break;
                     }

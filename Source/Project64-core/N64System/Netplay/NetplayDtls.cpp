@@ -56,6 +56,7 @@ struct CNetplayDtls::IMPL
     SENDER Sender;
     const uint8_t * Incoming;
     size_t IncomingSize;
+    bool Prepared;
     bool Started;
     bool Ready;
     bool Failed;
@@ -71,6 +72,7 @@ struct CNetplayDtls::IMPL
     IMPL() :
         Incoming(nullptr),
         IncomingSize(0),
+        Prepared(false),
         Started(false),
         Ready(false),
         Failed(false),
@@ -174,10 +176,18 @@ void CNetplayDtls::Fail(const char * What, int Code)
     m_Impl->Error = Message;
 }
 
-bool CNetplayDtls::Start(Role Role, const SENDER & Send, std::string & Error)
+bool CNetplayDtls::Prepare(std::string & Error)
 {
     IMPL & d = *m_Impl;
-    d.Sender = Send;
+    if (d.Prepared)
+    {
+        return true;
+    }
+    if (d.Failed)
+    {
+        Error = d.Error;
+        return false;
+    }
     int Result = (int)psa_crypto_init();
     if (Result != 0)
     {
@@ -246,8 +256,23 @@ bool CNetplayDtls::Start(Role Role, const SENDER & Send, std::string & Error)
     unsigned char Hash[32];
     mbedtls_sha256(DerStart, (size_t)DerSize, Hash, 0);
     d.LocalFingerprint = Hex(Hash, sizeof(Hash));
+    d.Prepared = true;
+    return true;
+}
 
-    Result = mbedtls_ssl_config_defaults(&d.Config, Role == Role_Server ? MBEDTLS_SSL_IS_SERVER : MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_DATAGRAM, MBEDTLS_SSL_PRESET_DEFAULT);
+bool CNetplayDtls::Start(Role Role, const SENDER & Send, std::string & Error)
+{
+    IMPL & d = *m_Impl;
+    if (d.Started || !Prepare(Error))
+    {
+        if (d.Started)
+        {
+            Error = "already started";
+        }
+        return false;
+    }
+    d.Sender = Send;
+    int Result = mbedtls_ssl_config_defaults(&d.Config, Role == Role_Server ? MBEDTLS_SSL_IS_SERVER : MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_DATAGRAM, MBEDTLS_SSL_PRESET_DEFAULT);
     if (Result != 0)
     {
         Fail("Could not set up DTLS", Result);

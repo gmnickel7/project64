@@ -11,8 +11,11 @@
 #include "NetplayDtls.h"
 #include "NetplayInputs.h"
 #include "NetplayLoop.h"
+#include "NetplayMatch.h"
 #include "NetplaySession.h"
+#include "NetplayWire.h"
 #include <algorithm>
+#include <atomic>
 #include <deque>
 #include <map>
 #include <stddef.h>
@@ -352,6 +355,103 @@ static void TestLinkAndLobby()
 }
 
 // ---------------------------------------------------------------------------
+// Connect codes through the connect-code server
+// ---------------------------------------------------------------------------
+
+static std::string LoopbackAddress(uint16_t Port)
+{
+    return "127.0.0.1:" + std::to_string(Port);
+}
+
+static void TestConnectCode()
+{
+    printf("Connect code: host gets a code, joiner joins with it, wrong codes and keys are refused\n");
+    CMatchServer Server;
+    CHECK(Server.Open(0));
+    std::atomic<bool> Stop(false);
+    std::thread ServerThread([&]() {
+        while (!Stop)
+        {
+            Server.Poll(5);
+        }
+    });
+    NetAddress ServerAddress;
+    NetParseAddress("127.0.0.1", Server.LocalPort(), ServerAddress);
+
+    CNetplaySession Host(CNetplaySession::Role_Host);
+    CHECK(Host.Link().HostWithCode(0, ServerAddress));
+    std::string Code;
+    for (int i = 0; i < 500 && Code.empty(); i++)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        Code = Host.Link().ConnectCode();
+    }
+    CHECK(Code.size() == 9 && Code[4] == '-');
+    printf("  code %s\n", Code.c_str());
+
+    // A code nobody has
+    CNetplaySession Lost(CNetplaySession::Role_Joiner);
+    CHECK(Lost.Link().JoinWithCode(ServerAddress, Code == "ZZZZ-0000" ? "ZZZZ-0001" : "ZZZZ-0000"));
+    CNetplaySession::Event e;
+    CHECK(WaitEvent(Lost, CNetplaySession::Ev_Closed, e));
+    CHECK(e.Text.find("No lobby") != std::string::npos);
+
+    CNetplaySession Joiner(CNetplaySession::Role_Joiner);
+    CHECK(Joiner.Link().JoinWithCode(ServerAddress, Code));
+    CHECK(WaitEvent(Joiner, CNetplaySession::Ev_Connected, e));
+    CHECK(WaitEvent(Host, CNetplaySession::Ev_Connected, e));
+    CHECK(!Host.Link().SecurityCode().empty() && Host.Link().SecurityCode() == Joiner.Link().SecurityCode());
+    // The lobby is full, so the code stops working
+    for (int i = 0; i < 100 && Server.HostCount() != 0; i++)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    CHECK(Server.HostCount() == 0);
+    Joiner.Leave("test over");
+    Host.Leave("test over");
+
+    // A server (or someone in between) that hands out the wrong key: the
+    // joiner reaches the host but refuses it
+    CNetplaySession Host2(CNetplaySession::Role_Host);
+    CHECK(Host2.Host(0));
+    CUdpSocket Fake;
+    CHECK(Fake.Open(0));
+    NetAddress FakeAddress;
+    NetParseAddress("127.0.0.1", Fake.LocalPort(), FakeAddress);
+    CNetplaySession Fooled(CNetplaySession::Role_Joiner);
+    CHECK(Fooled.Link().JoinWithCode(FakeAddress, "ABCD-1234"));
+    bool Answered = false;
+    for (int i = 0; i < 300 && !Answered; i++)
+    {
+        uint8_t Buffer[1500];
+        NetAddress From;
+        Fake.Wait(10);
+        int Got = Fake.RecvFrom(From, Buffer, sizeof(Buffer));
+        if (Got > 0 && Buffer[0] == NetplayMatch::Pkt_Lookup)
+        {
+            std::vector<uint8_t> Packet;
+            CNetWriter w(Packet);
+            w.U8(NetplayMatch::Pkt_Found);
+            w.U16(NetplayMatch::Version);
+            w.Str("ABCD-1234");
+            w.Str(LoopbackAddress(Host2.Link().LocalPort()));
+            w.Str("");
+            w.Str(std::string(64, 'A'));
+            Fake.SendTo(From, Packet.data(), Packet.size());
+            Answered = true;
+        }
+    }
+    CHECK(Answered);
+    CHECK(WaitEvent(Fooled, CNetplaySession::Ev_Closed, e));
+    CHECK(e.Text.find("Security check failed") != std::string::npos);
+
+    Stop = true;
+    ServerThread.join();
+    std::vector<std::string> Log = Server.TakeLog();
+    CHECK(!Log.empty());
+}
+
+// ---------------------------------------------------------------------------
 // Whole sessions between two fake machines
 // ---------------------------------------------------------------------------
 
@@ -648,6 +748,7 @@ int main(int argc, char ** argv)
     TestWire();
     TestDtls();
     TestLinkAndLobby();
+    TestConnectCode();
     const Scenario Scenarios[] = {
         {"LAN", 2, 1, 0, 0, 3000, false},
         {"no delay, 30 ms lag", 0, 30, 0, 0, 3000, false},

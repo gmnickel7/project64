@@ -8,7 +8,7 @@ Here=$(cd "$(dirname "$0")" && pwd)
 Src=$(dirname "$Here")
 Work=$(mktemp -d)
 trap 'rm -rf "$Work"' EXIT
-for f in NetplayDtls NetplayInputs NetplayLink NetplayLoop NetplaySession NetplaySocket; do
+for f in NetplayDtls NetplayInputs NetplayLink NetplayMatch NetplayLoop NetplaySession NetplaySocket; do
     ln -s "$Src/$f.cpp" "$Work/$f.cpp"
     ln -s "$Src/$f.h" "$Work/$f.h"
 done

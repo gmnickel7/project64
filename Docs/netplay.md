@@ -26,7 +26,8 @@ Code: `Source/Project64-core/N64System/Netplay/`. Spec: the "Rollback Netplay fo
 - With a server set, the host's lobby shows a code like `PKMN-4821` once the server answers (the address still works too). The joiner types the code; the server tells each player the other's public and local address and certificate fingerprint, both send packets at each other (UDP hole punching), and after the DTLS handshake each side checks that the other's certificate is the one the server named.
 - The code stops working when Player 2 connects or 30 s after the host's last keepalive (sent every 5 s). 30 code lookups per IP per minute.
 - Server program: `Source/NetplayServer` (`sh build.sh`, then `./netplay-server [port]`). Linux or macOS, no disk or database; logs codes, never addresses. Protocol in `NetplayMatch.h`.
-- Not yet: a relay for routers that block hole punching ("Hide my IP"), and encryption between players and the server (the fingerprints it hands out are only as safe as the path to the server).
+- Relay: if the joiner hears nothing directly from the host 2.5 s after the server named it, it also says hello through the server, which passes packets on unchanged (still DTLS end to end). Whichever path answers first is used for the whole session; the lobby log/CSV can tell via `CNetplayLink::Relayed()`. Relays are forgotten after 60 s without traffic, at most 256 at once. `PJ64_NETPLAY_FORCE_RELAY=1` on the joiner skips direct packets (tests).
+- Not yet: hiding each player's IP from the other ("Hide my IP"; the server still shares addresses for the direct attempt), and encryption between players and the server (the fingerprints it hands out are only as safe as the path to the server).
 
 ## Logs and test switches
 - `Logs/netplay-host.csv` / `netplay-joiner.csv`: rollbacks, stalls, time sync, hash checks. A desync writes `netplay-desync-<side>-<tick>.bin` (the local snapshot).

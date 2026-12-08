@@ -30,6 +30,11 @@ size_t CMatchServer::HostCount() const
     return m_Hosts.size();
 }
 
+size_t CMatchServer::RelayCount() const
+{
+    return m_Relays.size();
+}
+
 std::vector<std::string> CMatchServer::TakeLog()
 {
     std::vector<std::string> Log;
@@ -117,6 +122,10 @@ void CMatchServer::Poll(int WaitMs)
                 ++i;
             }
         }
+        for (std::map<uint32_t, RELAY>::iterator i = m_Relays.begin(); i != m_Relays.end();)
+        {
+            i = Now - i->second.LastUs > RelayIdleMs * 1000.0 ? m_Relays.erase(i) : ++i;
+        }
         for (std::map<uint32_t, GUESSES>::iterator i = m_Guesses.begin(); i != m_Guesses.end();)
         {
             i = Now - i->second.WindowStartUs > 60000000.0 ? m_Guesses.erase(i) : ++i;
@@ -136,6 +145,25 @@ void CMatchServer::Handle(const NetAddress & From, const uint8_t * Data, size_t 
     if (PeerVersion != Version)
     {
         Refuse(From, "This game version doesn't match the connect-code server. Update the game.");
+        return;
+    }
+
+    if (Type == Pkt_Relay)
+    {
+        uint32_t Token = r.U32();
+        std::map<uint32_t, RELAY>::iterator Pair = m_Relays.find(Token);
+        if (r.Bad() || Pair == m_Relays.end())
+        {
+            return;
+        }
+        RELAY & Relay = Pair->second;
+        if (From != Relay.Host && From != Relay.Joiner)
+        {
+            return;
+        }
+        Relay.LastUs = Now;
+        // Passed on unchanged: the player's DTLS records stay end-to-end
+        m_Socket.SendTo(From == Relay.Host ? Relay.Joiner : Relay.Host, Data, Size);
         return;
     }
 
@@ -160,7 +188,6 @@ void CMatchServer::Handle(const NetAddress & From, const uint8_t * Data, size_t 
         }
         if (IsNew)
         {
-            Code = NewCode();
             m_Log.push_back("registered " + Code);
         }
         HOST & Host = m_Hosts[Code];
@@ -223,12 +250,29 @@ void CMatchServer::Handle(const NetAddress & From, const uint8_t * Data, size_t 
             return;
         }
         const HOST & Host = Found->second;
+        // A relay between the two, for routers that block direct packets
+        if (m_Relays.size() >= MaxRelays)
+        {
+            Refuse(From, "The connect-code server is full right now. Try again in a minute.");
+            return;
+        }
+        uint32_t Token;
+        do
+        {
+            Token = (uint32_t)m_Random();
+        } while (Token == 0 || m_Relays.find(Token) != m_Relays.end());
+        RELAY & Relay = m_Relays[Token];
+        Relay.Host = Host.Public;
+        Relay.Joiner = From;
+        Relay.LastUs = Now;
+
         w.U8(Pkt_Found);
         w.U16(Version);
         w.Str(Code);
         w.Str(Host.Public.ToString());
         w.Str(Host.Local);
         w.Str(Host.Fingerprint);
+        w.U32(Token);
         Send(From, Packet);
 
         std::vector<uint8_t> ToHost;
@@ -238,6 +282,7 @@ void CMatchServer::Handle(const NetAddress & From, const uint8_t * Data, size_t 
         h.Str(From.ToString());
         h.Str(Local);
         h.Str(Fingerprint);
+        h.U32(Token);
         Send(Host.Public, ToHost);
         m_Log.push_back("introduced a player to " + Code);
     }

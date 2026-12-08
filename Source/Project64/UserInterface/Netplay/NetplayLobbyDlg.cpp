@@ -330,7 +330,9 @@ static uint16_t DirectPort()
 // The connect-code server from Settings > Netplay; false when none is set
 static bool ServerAddress(NetAddress & Address)
 {
-    std::string Text = UISettingsLoadStringVal(Netplay_ServerAddress);
+    // Test switch: PJ64_NETPLAY_SERVER overrides the setting
+    const char * Override = getenv("PJ64_NETPLAY_SERVER");
+    std::string Text = Override != nullptr ? std::string(Override) : UISettingsLoadStringVal(Netplay_ServerAddress);
     return !Text.empty() && NetParseAddress(Text, NetplayMatch::DefaultPort, Address);
 }
 
@@ -501,6 +503,21 @@ void CNetplayLobbyDlg::ShowConnectCode()
     {
         m_Code = Code;
         GetDlgItem(IDC_NP_LOBBY_CODE).SetWindowText(stdstr(m_Code).ToUTF16().c_str());
+        if (!NetplayAutoMode().empty())
+        {
+            // Unattended test runs start the joiner with this code
+            CPath CodeFile(g_Settings->LoadStringVal(Directory_Log).c_str(), "netplay-code.txt");
+            if (!CodeFile.DirectoryExists())
+            {
+                CodeFile.DirectoryCreate();
+            }
+            FILE * File = fopen(CodeFile, "w");
+            if (File != nullptr)
+            {
+                fprintf(File, "%s\n", m_Code.c_str());
+                fclose(File);
+            }
+        }
         SetBanner("Send Player 2 the code " + m_Code + ". Your address " + m_DirectAddress + " works too.");
     }
     std::string Problem = m_Session->Link().ServerProblem();

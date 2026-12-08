@@ -39,7 +39,7 @@
       <AdditionalOptions>/ignore:4221%(AdditionalOptions)</AdditionalOptions>
     </Lib>
     <ClCompile>
-      <AdditionalIncludeDirectories>$(SolutionDir)Source\3rdParty\SoftFloat-3e\source\include;$(SolutionDir)Source\3rdParty\asmjit\src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(SolutionDir)Source\3rdParty\SoftFloat-3e\source\include;$(SolutionDir)Source\3rdParty\asmjit\src;$(SolutionDir)Source\3rdParty\mbedtls\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemGroup>
@@ -91,6 +91,9 @@
     <ClCompile Include="N64System\N64SystemRollback.cpp" />
     <ClCompile Include="N64System\Rollback\RollbackSyncTest.cpp" />
     <ClCompile Include="N64System\Netplay\NetplayDriver.cpp" />
+    <ClCompile Include="N64System\Netplay\NetplayDtls.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="N64System\Netplay\NetplayInputs.cpp" />
     <ClCompile Include="N64System\Netplay\NetplayLink.cpp" />
     <ClCompile Include="N64System\Netplay\NetplayLoop.cpp" />
@@ -225,6 +228,7 @@
     <ClInclude Include="N64System\Netplay\NetplayLink.h" />
     <ClInclude Include="N64System\Netplay\NetplayLoop.h" />
     <ClInclude Include="N64System\Netplay\NetplaySession.h" />
+    <ClInclude Include="N64System\Netplay\NetplayDtls.h" />
     <ClInclude Include="N64System\Netplay\NetplaySocket.h" />
     <ClInclude Include="N64System\Netplay\NetplayWire.h" />
     <ClInclude Include="N64System\Rollback\RollbackDriver.h" />
@@ -311,6 +315,9 @@
     </ProjectReference>
     <ProjectReference Include="..\3rdParty\softfloat-3e\softfloat.vcxproj">
       <Project>{2c54e724-7c6b-4a70-b4fb-421cf5cddd79}</Project>
+    </ProjectReference>
+    <ProjectReference Include="..\3rdParty\mbedtls\mbedtls.vcxproj">
+      <Project>{6e5b3a2c-41d7-4c8e-9f1a-2b7d0c5e8a31}</Project>
     </ProjectReference>
     <ProjectReference Include="..\3rdParty\zlib\zlib.vcxproj">
       <Project>{731bd205-2826-4631-b7af-117658e88dbc}</Project>

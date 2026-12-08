@@ -20,6 +20,14 @@ Code: `Source/Project64-core/N64System/Netplay/`. Spec: the "Rollback Netplay fo
 - Unencrypted packets other than hello/welcome/busy are ignored; tampered or replayed records are dropped by DTLS. The netplay CSV logs the cipher suite and code (`secure` line).
 - A handshake that does not finish within the link timeout (10 s) closes the link.
 
+## Connect codes
+
+- Settings > Netplay > connect-code server (host name or IP, port 51065 by default). Empty means play by address only, as before.
+- With a server set, the host's lobby shows a code like `PKMN-4821` once the server answers (the address still works too). The joiner types the code; the server tells each player the other's public and local address and certificate fingerprint, both send packets at each other (UDP hole punching), and after the DTLS handshake each side checks that the other's certificate is the one the server named.
+- The code stops working when Player 2 connects or 30 s after the host's last keepalive (sent every 5 s). 30 code lookups per IP per minute.
+- Server program: `Source/NetplayServer` (`sh build.sh`, then `./netplay-server [port]`). Linux or macOS, no disk or database; logs codes, never addresses. Protocol in `NetplayMatch.h`.
+- Not yet: a relay for routers that block hole punching ("Hide my IP"), and encryption between players and the server (the fingerprints it hands out are only as safe as the path to the server).
+
 ## Logs and test switches
 - `Logs/netplay-host.csv` / `netplay-joiner.csv`: rollbacks, stalls, time sync, hash checks. A desync writes `netplay-desync-<side>-<tick>.bin` (the local snapshot).
 - `PJ64_NETPLAY_SIM=lag,jitter,loss` (ms, ms, %): simulate a bad connection on received packets, e.g. `40,8,2` on one PC.

@@ -482,6 +482,9 @@
     <ClInclude Include="N64System\Netplay\NetplaySession.h">
       <Filter>Header Files\N64 System</Filter>
     </ClInclude>
+    <ClInclude Include="N64System\Netplay\NetplayMatch.h">
+      <Filter>Header Files\N64 System</Filter>
+    </ClInclude>
     <ClInclude Include="N64System\Netplay\NetplayDtls.h">
       <Filter>Header Files\N64 System</Filter>
     </ClInclude>

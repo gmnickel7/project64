@@ -33,7 +33,10 @@ public:
     CNetplayDtls();
     ~CNetplayDtls();
 
-    // Makes the key and certificate and starts the handshake. Send is
+    // Makes the key and certificate, so LocalFingerprint() can be given to the
+    // connect-code server before the handshake. Start does it if needed.
+    bool Prepare(std::string & Error);
+    // Starts the handshake. Send is
     // called for every datagram DTLS wants on the wire.
     bool Start(Role Role, const SENDER & Send, std::string & Error);
     // A datagram from the peer. Decrypted application packets are appended

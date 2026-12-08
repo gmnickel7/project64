@@ -229,6 +229,7 @@
     <ClInclude Include="N64System\Netplay\NetplayLoop.h" />
     <ClInclude Include="N64System\Netplay\NetplaySession.h" />
     <ClInclude Include="N64System\Netplay\NetplayDtls.h" />
+    <ClInclude Include="N64System\Netplay\NetplayMatch.h" />
     <ClInclude Include="N64System\Netplay\NetplaySocket.h" />
     <ClInclude Include="N64System\Netplay\NetplayWire.h" />
     <ClInclude Include="N64System\Rollback\RollbackDriver.h" />

@@ -55,6 +55,13 @@ public:
 
     bool Host(uint16_t Port);
     bool Join(const NetAddress & HostAddress);
+    // Through the connect-code server (NetplayMatch.h). The host still takes
+    // direct joins by address; ConnectCode() is empty until the server
+    // answers, and ServerProblem() says why when it can't.
+    bool HostWithCode(uint16_t Port, const NetAddress & Server);
+    bool JoinWithCode(const NetAddress & Server, const std::string & Code);
+    std::string ConnectCode();
+    std::string ServerProblem();
     // Sends a goodbye (best effort) and closes the socket
     void Close(const std::string & Reason);
 
@@ -116,6 +123,7 @@ private:
         Pkt_Ping = 7,
         Pkt_Pong = 8,
         Pkt_Bye = 9,
+        Pkt_Punch = 10, // opens the sender's router for the peer; ignored
     };
 
     struct OUTGOING
@@ -133,6 +141,18 @@ private:
     void HandleDecrypted(const uint8_t * Data, size_t Size);
     void StartSecuring(const NetAddress & Peer, CNetplayDtls::Role Role);
     void SendDatagram(const uint8_t * Data, size_t Size);
+    void SendDatagramTo(const NetAddress & To, const uint8_t * Data, size_t Size);
+    void HandleServer(const uint8_t * Data, size_t Size);
+    void PollServer(double Now);
+    std::string LocalAddress();
+    bool CheckPeerFingerprint();
+
+    struct INTRODUCED
+    {
+        std::vector<NetAddress> Addresses; // public, then local
+        std::string Fingerprint;
+        double SinceUs;
+    };
     void SendRaw(const std::vector<uint8_t> & Packet);
     void SendControl(uint8_t Type, uint32_t Value = 0);
     void Connected(const NetAddress & Peer);
@@ -149,7 +169,20 @@ private:
     NetAddress m_Peer;
     uint32_t m_SessionId; // chosen by the joiner, echoed by the host
     std::unique_ptr<CNetplayDtls> m_Dtls;
+    std::string m_ExpectedFingerprint; // from the connect-code server
     double m_SecuringSinceUs;
+
+    // Connect-code server
+    bool m_UseServer;
+    NetAddress m_Server;
+    std::string m_Code;
+    std::string m_ServerProblem;
+    double m_LastServerUs;
+    double m_ServerAskedUs;
+    bool m_Registered;
+    std::vector<INTRODUCED> m_Introduced; // host: joiners the server named
+    std::vector<NetAddress> m_Candidates; // joiner: the host's addresses
+    double m_LastPunchUs;
     double m_LastHeardUs;
     double m_LastHelloUs;
     double m_LastPingUs;

@@ -21,6 +21,8 @@ Code: `Source/Project64-core/N64System/Netplay/`. Spec: the "Rollback Netplay fo
 
 - `PJ64_NETPLAY_SIM="lag,jitter,loss,every,hold,drop"`: the last three add hiccups (every `every` s, incoming packets freeze for `hold` ms then arrive at once, then `drop` ms of packets are lost). Set it on one copy only to test one player with bad internet.
 - Lobby blocks Play when either player's GLideN64 would copy frame buffers into RDRAM for the game (copyToRDRAM / copyDepthToRDRAM, after GLideN64.custom.ini when per-game settings are on). Sent as the synced setting `GfxSync`; read from the ini files next to the GLideN64 DLL.
+- Time sync stays Slippi-like (fast catch-up only in the first 2 s). A 10 s fast phase was tried: with lag in one direction only it made the host stall ~900 times in 20 s, because the "ticks ahead" estimate (RTT/2 each way) is biased there. So the joiner may wait a few seconds during boot when it starts ahead.
+- Snapshots: none for re-run ticks older than the newest confirmed remote input (a rollback can never start there); hash ticks and the confirmed tick itself are always kept.
 - Known: with lag in one direction only, time sync (which assumes RTT/2 each way) puts most of the rollbacks on the host side. Total rollbacks are fine; it is just uneven.
 
 ## Tests without Windows

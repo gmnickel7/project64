@@ -1,0 +1,266 @@
+#pragma once
+// Netplay lobby logic that does not depend on Windows, so it can be unit tested
+// on any platform (see Source/Project64/UserInterface/Netplay/Tests).
+
+#include <stddef.h>
+#include <stdint.h>
+#include <string>
+#include <vector>
+
+namespace Netplay
+{
+
+// ---------------------------------------------------------------------------
+// Fixed choices
+// ---------------------------------------------------------------------------
+
+// Graphics plugin both players must use. Garrett chose "Glide64"; Project64's
+// bundled Project64-Video plugin is the Glide64 code base. To switch to
+// GLideN64 change only this line to "GFX\\GLideN64\\GLideN64.dll".
+extern const char * const LockedGfxPlugin;
+extern const char * const LockedGfxPluginName;
+
+extern const char * const ReportIssueUrl;
+
+enum
+{
+    NicknameMinLength = 3,
+    NicknameMaxLength = 16,
+    InputDelayMin = 0,
+    InputDelayMax = 8,
+    InputDelayDefault = 2, // Guess: tuned once the rollback core is measured
+    DirectPortDefault = 51064,
+    MaxPlayers = 2,
+};
+
+// ---------------------------------------------------------------------------
+// Nicknames: letters A-Z, a-z and digits 0-9 only, 3 to 16 characters
+// ---------------------------------------------------------------------------
+
+bool IsNicknameChar(char c);
+bool IsValidNickname(const std::string & Nickname);
+// Drops every character that is not allowed and cuts the result to the
+// maximum length. Used while typing and on anything received from the network.
+std::string FilterNickname(const std::string & Text);
+
+// ---------------------------------------------------------------------------
+// Connect codes, e.g. PKMN-4821 (guess on the exact format until the
+// connect-code server exists: four letters, a dash, four digits)
+// ---------------------------------------------------------------------------
+
+// Upper-cases, removes spaces and adds the dash if it was left out.
+// Returns an empty string if the text cannot be a connect code.
+std::string NormalizeConnectCode(const std::string & Text);
+bool IsValidConnectCode(const std::string & Code);
+
+// ---------------------------------------------------------------------------
+// ROM files
+// ---------------------------------------------------------------------------
+
+enum StadiumGame
+{
+    Game_NotStadium = 0,
+    Game_Stadium1 = 1,
+    Game_Stadium2 = 2,
+};
+
+struct RomHeaderInfo
+{
+    uint32_t Crc1;
+    uint32_t Crc2;
+    uint8_t CountryCode;
+    std::string InternalName;
+};
+
+// Reads the 64 byte N64 header in any byte order (.z64, .v64, .n64).
+bool ParseRomHeader(const uint8_t * Data, size_t Length, RomHeaderInfo & Info);
+StadiumGame ClassifyStadium(const std::string & InternalName);
+const char * StadiumGameName(StadiumGame Game);
+bool HasRomExtension(const std::string & FileName);
+// "Pokemon Stadium 2 (U)" style name from the header, for the game dropdown.
+std::string RomDisplayName(const RomHeaderInfo & Info);
+// Section name in Project64.rdb and the game settings, "CRC1-CRC2-C:XX".
+std::string RomIniKey(const RomHeaderInfo & Info);
+
+// Where the "Open game file" picker starts.
+struct PickerStart
+{
+    enum Kind
+    {
+        RememberedFolder,
+        DocumentsFolder,
+        ReportIssue,
+    };
+    Kind Where;
+    std::string Folder;
+};
+
+PickerStart ResolvePickerStart(const std::string & RememberedFolder, bool RememberedExists, const std::string & DocumentsFolder, bool DocumentsExists);
+
+// Folder that holds a file path ("C:\Games\a.z64" -> "C:\Games\").
+std::string FolderOfFile(const std::string & FilePath);
+
+// ---------------------------------------------------------------------------
+// Compatibility check
+// ---------------------------------------------------------------------------
+
+struct SyncedSetting
+{
+    std::string Key;   // Stable id sent over the network, e.g. "CounterFactor"
+    std::string Label; // Shown to the player, e.g. "Counter factor"
+    std::string Value; // Display value, e.g. "2"
+};
+
+struct CompatInfo
+{
+    std::string Nickname;
+    std::string EmulatorVersion;
+    std::string GfxPlugin;
+    uint32_t RomCrc1;
+    uint32_t RomCrc2;
+    std::string RomName;
+    std::vector<SyncedSetting> Settings;
+};
+
+struct SettingChange
+{
+    std::string Label;
+    std::string Yours;
+    std::string Host;
+};
+
+struct CompatResult
+{
+    // Problems the "Match host settings?" popup cannot fix (ROM, emulator
+    // version). Each entry is one line for the lobby banner.
+    std::vector<std::string> Blockers;
+    // Settings that will change on the joiner if they accept the popup.
+    std::vector<SettingChange> Changes;
+
+    bool CanPlay() const
+    {
+        return Blockers.empty();
+    }
+    bool NeedsMatchPopup() const
+    {
+        return Blockers.empty() && !Changes.empty();
+    }
+};
+
+CompatResult CheckCompatibility(const CompatInfo & Host, const CompatInfo & Joiner);
+
+// Keeps the joiner's own values so they come back when the joiner leaves.
+class SessionOverrides
+{
+public:
+    void Apply(const std::vector<SyncedSetting> & Host, std::vector<SyncedSetting> & Local);
+    void Restore(std::vector<SyncedSetting> & Local);
+    bool Active() const
+    {
+        return m_Active;
+    }
+
+private:
+    bool m_Active = false;
+    std::vector<SyncedSetting> m_Saved;
+};
+
+int ClampInputDelay(int Frames);
+
+// ---------------------------------------------------------------------------
+// Lobby state: which buttons are enabled and what the player cards say
+// ---------------------------------------------------------------------------
+
+enum LobbyRole
+{
+    Role_Host,
+    Role_Joiner,
+};
+
+struct LobbyState
+{
+    LobbyRole Role = Role_Host;
+    bool PeerPresent = false;
+    bool CompatChecked = false;
+    bool Blocked = false;         // ROM or emulator mismatch
+    bool SettingsMatched = false; // Joiner accepted "Match host settings?" (or nothing differed)
+    bool LocalReady = false;
+    bool PeerReady = false;
+    bool Starting = false; // Host pressed Start, saves are syncing
+};
+
+bool CanToggleReady(const LobbyState & State);
+bool CanStartGame(const LobbyState & State);
+// The Ready button is sized for the longest of these so the layout never moves.
+const char * ReadyButtonLabel(const LobbyState & State);
+extern const char * const ReadyButtonLongestLabel;
+
+// ---------------------------------------------------------------------------
+// Lobby window layout. Everything is placed in its own slot from dialog units,
+// so no control can sit on top of another at any window size or DPI. Tested in
+// Tests/NetplayModelTest.cpp.
+// ---------------------------------------------------------------------------
+
+struct LayoutRect
+{
+    int Left = 0, Top = 0, Right = 0, Bottom = 0;
+    int Width() const
+    {
+        return Right - Left;
+    }
+    int Height() const
+    {
+        return Bottom - Top;
+    }
+};
+
+// Pixels for 4 horizontal and 8 vertical dialog units, as MapDialogRect gives
+// them for the rectangle (0, 0, 4, 8). At 100% scaling this is about 6 x 13.
+struct DialogUnits
+{
+    int BaseX;
+    int BaseY;
+    int X(int Dlu) const
+    {
+        return (Dlu * BaseX) / 4;
+    }
+    int Y(int Dlu) const
+    {
+        return (Dlu * BaseY) / 8;
+    }
+};
+
+enum
+{
+    LobbyMinWidthDlu = 500,
+    LobbyMinHeightDlu = 300,
+};
+
+struct LobbyLayout
+{
+    // Header
+    LayoutRect Title, Code, Copy, Ping, Leave;
+    // Message banner, its own row under the header
+    LayoutRect Banner;
+    // Player cards, index 0 = port 1 (host, always left), 1 = port 2
+    LayoutRect Card[2], Name[2], Pak[2], Status[2], Progress[2];
+    // Game strip
+    LayoutRect GameLabel, GameName, RomCheck;
+    // Save sync region, the only one that grows
+    LayoutRect SaveLabel, SaveList;
+    // Footer
+    LayoutRect DelayLabel, DelayCombo, DelaySuffix, Ready, Start;
+};
+
+LobbyLayout ComputeLobbyLayout(int ClientWidth, int ClientHeight, const DialogUnits & Units);
+
+struct NamedRect
+{
+    const char * Name;
+    LayoutRect Rect;
+    int Container; // -1 = dialog, 0 or 1 = inside Card[n]
+};
+// Every control that holds content (cards themselves excluded), for checks.
+std::vector<NamedRect> LobbyLeafControls(const LobbyLayout & Layout);
+
+} // namespace Netplay

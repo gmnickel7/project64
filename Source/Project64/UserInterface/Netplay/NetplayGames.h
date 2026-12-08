@@ -1,0 +1,46 @@
+#pragma once
+// Windows side of the netplay lobby: finding game files, the folder and file
+// pickers, and collecting this player's settings for the compatibility check.
+
+#include <Project64/UserInterface/Netplay/NetplayModel.h>
+#include <string>
+#include <vector>
+
+struct NetplayGameFile
+{
+    std::string Path;
+    std::string DisplayName;
+    Netplay::RomHeaderInfo Header;
+    Netplay::StadiumGame Game;
+};
+
+typedef std::vector<NetplayGameFile> NetplayGameList;
+
+struct NetplayLaunch
+{
+    bool Play = false;
+    bool IsHost = true;
+    std::string RomPath;
+};
+
+bool NetplayReadGameFile(const std::string & Path, NetplayGameFile & Game);
+// Lists the Pokemon Stadium games in a folder (not its subfolders, guess).
+NetplayGameList NetplayScanGameFolder(const std::string & Folder);
+bool NetplayFolderExists(const std::string & Folder);
+std::string NetplayDocumentsFolder();
+
+enum NetplayPickResult
+{
+    NetplayPick_Chosen,
+    NetplayPick_Cancelled,
+    NetplayPick_Failed, // The picker could not be opened at all
+};
+
+NetplayPickResult NetplayPickFolder(HWND Parent, const std::string & StartFolder, std::string & Chosen);
+NetplayPickResult NetplayPickFile(HWND Parent, const std::string & StartFolder, std::string & Chosen);
+
+// Nickname from Settings > Netplay. Makes one up (Player1234) the first time.
+std::string NetplayNickname();
+Netplay::CompatInfo NetplayLocalCompatInfo(const NetplayGameFile & Game);
+// Puts the locked graphics plugin in place for both players.
+void NetplayApplyLockedGfxPlugin();

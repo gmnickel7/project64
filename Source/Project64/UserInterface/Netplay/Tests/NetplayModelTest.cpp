@@ -1,0 +1,332 @@
+// Unit tests for NetplayModel. Build and run from this folder:
+//   g++ -std=c++14 -Wall -Wextra -I. ../NetplayModel.cpp NetplayModelTest.cpp -o NetplayModelTest && ./NetplayModelTest
+#include "../NetplayModel.h"
+#include <stdio.h>
+#include <string.h>
+
+static int g_Failures = 0;
+static int g_Checks = 0;
+
+#define CHECK(expr)                                                \
+    do                                                             \
+    {                                                              \
+        g_Checks++;                                                \
+        if (!(expr))                                               \
+        {                                                          \
+            g_Failures++;                                          \
+            printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #expr); \
+        }                                                          \
+    } while (0)
+
+using namespace Netplay;
+
+static void TestNicknames()
+{
+    CHECK(IsValidNickname("Garrett"));
+    CHECK(IsValidNickname("abc"));
+    CHECK(IsValidNickname("ABCDEFGHIJ012345"));
+    CHECK(!IsValidNickname("ab"));
+    CHECK(!IsValidNickname("ABCDEFGHIJ0123456"));
+    CHECK(!IsValidNickname("Gar rett"));
+    CHECK(!IsValidNickname("Garrett!"));
+    CHECK(!IsValidNickname("Jos\xc3\xa9"));
+    CHECK(!IsValidNickname(""));
+    CHECK(FilterNickname("Ga rr-ett!") == "Garrett");
+    CHECK(FilterNickname("Jos\xc3\xa9") == "Jos");
+    CHECK(FilterNickname("ABCDEFGHIJ0123456789") == "ABCDEFGHIJ012345");
+    CHECK(FilterNickname("<script>") == "script");
+}
+
+static void TestConnectCodes()
+{
+    CHECK(NormalizeConnectCode("PKMN-4821") == "PKMN-4821");
+    CHECK(NormalizeConnectCode("pkmn4821") == "PKMN-4821");
+    CHECK(NormalizeConnectCode(" pkmn - 4821 ") == "PKMN-4821");
+    CHECK(NormalizeConnectCode("PKM-4821") == "");
+    CHECK(NormalizeConnectCode("PKMN-482") == "");
+    CHECK(NormalizeConnectCode("PKMN-48211") == "");
+    CHECK(NormalizeConnectCode("PKMN--4821") == "");
+    CHECK(NormalizeConnectCode("PK1N-4821") == "");
+    CHECK(IsValidConnectCode("PKMN-4821"));
+    CHECK(!IsValidConnectCode("pkmn-4821"));
+    CHECK(!IsValidConnectCode(""));
+}
+
+static void MakeHeader(uint8_t * h, const char * Name)
+{
+    memset(h, 0, 0x40);
+    h[0] = 0x80;
+    h[1] = 0x37;
+    h[2] = 0x12;
+    h[3] = 0x40;
+    // CRC1 0x03571182, CRC2 0x892FD06D (Pokemon Stadium 2 (U))
+    const uint8_t Crc[8] = {0x03, 0x57, 0x11, 0x82, 0x89, 0x2F, 0xD0, 0x6D};
+    memcpy(&h[0x10], Crc, 8);
+    memset(&h[0x20], ' ', 20);
+    memcpy(&h[0x20], Name, strlen(Name));
+    h[0x3E] = 'E';
+}
+
+static void TestRomHeader()
+{
+    uint8_t z64[0x40], v64[0x40], n64[0x40];
+    MakeHeader(z64, "POKEMON STADIUM 2");
+    for (int i = 0; i < 0x40; i += 2)
+    {
+        v64[i] = z64[i + 1];
+        v64[i + 1] = z64[i];
+    }
+    for (int i = 0; i < 0x40; i += 4)
+    {
+        n64[i] = z64[i + 3];
+        n64[i + 1] = z64[i + 2];
+        n64[i + 2] = z64[i + 1];
+        n64[i + 3] = z64[i];
+    }
+    const uint8_t * Images[3] = {z64, v64, n64};
+    for (int i = 0; i < 3; i++)
+    {
+        RomHeaderInfo Info;
+        CHECK(ParseRomHeader(Images[i], 0x40, Info));
+        CHECK(Info.Crc1 == 0x03571182u);
+        CHECK(Info.Crc2 == 0x892FD06Du);
+        CHECK(Info.CountryCode == 'E');
+        CHECK(Info.InternalName == "POKEMON STADIUM 2");
+        CHECK(ClassifyStadium(Info.InternalName) == Game_Stadium2);
+    }
+    RomHeaderInfo Info;
+    CHECK(!ParseRomHeader(z64, 0x3F, Info));
+    uint8_t Junk[0x40] = {0};
+    CHECK(!ParseRomHeader(Junk, 0x40, Info));
+
+    CHECK(ParseRomHeader(z64, 0x40, Info));
+    CHECK(RomDisplayName(Info) == "Pokemon Stadium 2 (U)");
+    CHECK(RomIniKey(Info) == "03571182-892FD06D-C:45");
+    CHECK(ClassifyStadium("POKEMON STADIUM") == Game_Stadium1);
+    CHECK(ClassifyStadium("POKEMON STADIUM G&S") == Game_Stadium2);
+    CHECK(ClassifyStadium("SUPER MARIO 64") == Game_NotStadium);
+    CHECK(HasRomExtension("Stadium 2.Z64"));
+    CHECK(HasRomExtension("a.v64"));
+    CHECK(!HasRomExtension("a.sav"));
+    CHECK(!HasRomExtension("z64"));
+}
+
+static void TestPicker()
+{
+    PickerStart s = ResolvePickerStart("C:\\Games\\", true, "C:\\Users\\a\\Documents\\", true);
+    CHECK(s.Where == PickerStart::RememberedFolder && s.Folder == "C:\\Games\\");
+    s = ResolvePickerStart("C:\\Gone\\", false, "C:\\Users\\a\\Documents\\", true);
+    CHECK(s.Where == PickerStart::DocumentsFolder && s.Folder == "C:\\Users\\a\\Documents\\");
+    s = ResolvePickerStart("", false, "C:\\Users\\a\\Documents\\", true);
+    CHECK(s.Where == PickerStart::DocumentsFolder);
+    s = ResolvePickerStart("C:\\Gone\\", false, "", false);
+    CHECK(s.Where == PickerStart::ReportIssue);
+    CHECK(FolderOfFile("C:\\Games\\Stadium 2.z64") == "C:\\Games\\");
+    CHECK(FolderOfFile("Stadium 2.z64") == "");
+}
+
+static CompatInfo MakeInfo()
+{
+    CompatInfo Info;
+    Info.Nickname = "Host";
+    Info.EmulatorVersion = "4.0.0.1";
+    Info.GfxPlugin = LockedGfxPlugin;
+    Info.RomCrc1 = 0x03571182;
+    Info.RomCrc2 = 0x892FD06D;
+    Info.RomName = "Pokemon Stadium 2 (U)";
+    SyncedSetting a = {"CounterFactor", "Counter factor", "1"};
+    SyncedSetting b = {"CpuType", "CPU core", "Recompiler"};
+    Info.Settings.push_back(a);
+    Info.Settings.push_back(b);
+    return Info;
+}
+
+static void TestCompatibility()
+{
+    CompatInfo Host = MakeInfo(), Joiner = MakeInfo();
+    CompatResult r = CheckCompatibility(Host, Joiner);
+    CHECK(r.CanPlay() && !r.NeedsMatchPopup());
+
+    Joiner.Settings[0].Value = "2";
+    r = CheckCompatibility(Host, Joiner);
+    CHECK(r.CanPlay() && r.NeedsMatchPopup());
+    CHECK(r.Changes.size() == 1);
+    CHECK(r.Changes[0].Label == "Counter factor" && r.Changes[0].Yours == "2" && r.Changes[0].Host == "1");
+
+    Joiner.Settings.pop_back();
+    r = CheckCompatibility(Host, Joiner);
+    CHECK(r.Changes.size() == 2 && r.Changes[1].Yours == "(not set)");
+
+    Joiner = MakeInfo();
+    Joiner.RomCrc2 ^= 1;
+    Joiner.Settings[0].Value = "2";
+    r = CheckCompatibility(Host, Joiner);
+    CHECK(!r.CanPlay() && !r.NeedsMatchPopup());
+    CHECK(r.Blockers.size() == 1 && r.Blockers[0].find("03571182-892FD06D") != std::string::npos);
+
+    Joiner = MakeInfo();
+    Joiner.EmulatorVersion = "4.0.0.2";
+    Joiner.GfxPlugin = "GFX\\GLideN64\\GLideN64.dll";
+    r = CheckCompatibility(Host, Joiner);
+    CHECK(r.Blockers.size() == 2);
+}
+
+static void TestOverrides()
+{
+    CompatInfo Host = MakeInfo(), Joiner = MakeInfo();
+    Joiner.Settings[0].Value = "2";
+    std::vector<SyncedSetting> Local = Joiner.Settings;
+    SessionOverrides o;
+    o.Apply(Host.Settings, Local);
+    CHECK(o.Active() && Local[0].Value == "1");
+    o.Apply(Host.Settings, Local); // a second apply must not lose the joiner's own values
+    o.Restore(Local);
+    CHECK(!o.Active() && Local[0].Value == "2");
+    o.Restore(Local);
+    CHECK(Local[0].Value == "2");
+}
+
+static void TestInputDelay()
+{
+    CHECK(ClampInputDelay(-1) == 0);
+    CHECK(ClampInputDelay(2) == 2);
+    CHECK(ClampInputDelay(99) == InputDelayMax);
+}
+
+static void TestLobbyState()
+{
+    LobbyState s;
+    CHECK(!CanToggleReady(s));
+    s.PeerPresent = true;
+    s.CompatChecked = true;
+    CHECK(CanToggleReady(s));
+    CHECK(!CanStartGame(s));
+    s.LocalReady = true;
+    s.PeerReady = true;
+    CHECK(CanStartGame(s));
+    CHECK(strcmp(ReadyButtonLabel(s), "Cancel ready") == 0);
+    s.Blocked = true;
+    CHECK(!CanToggleReady(s) && !CanStartGame(s));
+
+    LobbyState j;
+    j.Role = Role_Joiner;
+    j.PeerPresent = true;
+    j.CompatChecked = true;
+    CHECK(!CanToggleReady(j)); // must accept the host's settings first
+    j.SettingsMatched = true;
+    CHECK(CanToggleReady(j));
+    j.LocalReady = j.PeerReady = true;
+    CHECK(!CanStartGame(j)); // only the host starts
+    CHECK(strlen(ReadyButtonLongestLabel) >= strlen(ReadyButtonLabel(j)));
+    j.Starting = true;
+    CHECK(strlen(ReadyButtonLongestLabel) >= strlen(ReadyButtonLabel(j)));
+}
+
+static bool Inside(const LayoutRect & Inner, const LayoutRect & Outer)
+{
+    return Inner.Left >= Outer.Left && Inner.Top >= Outer.Top && Inner.Right <= Outer.Right && Inner.Bottom <= Outer.Bottom;
+}
+
+static bool Overlap(const LayoutRect & a, const LayoutRect & b)
+{
+    return a.Left < b.Right && b.Left < a.Right && a.Top < b.Bottom && b.Top < a.Bottom;
+}
+
+static void TestLobbyLayout()
+{
+    // 100%, 125%, 150%, 200% Windows scaling for MS Shell Dlg 8
+    const DialogUnits Scales[] = {{6, 13}, {7, 16}, {9, 20}, {12, 26}};
+    int Problems = 0;
+    for (size_t s = 0; s < sizeof(Scales) / sizeof(Scales[0]); s++)
+    {
+        const DialogUnits & u = Scales[s];
+        int MinW = u.X(LobbyMinWidthDlu), MinH = u.Y(LobbyMinHeightDlu);
+        for (int w = MinW; w <= MinW * 3; w += 37)
+        {
+            for (int h = MinH; h <= MinH * 3; h += 41)
+            {
+                LobbyLayout L = ComputeLobbyLayout(w, h, u);
+                LayoutRect Client;
+                Client.Right = w;
+                Client.Bottom = h;
+                std::vector<NamedRect> Leaves = LobbyLeafControls(L);
+                for (size_t i = 0; i < Leaves.size(); i++)
+                {
+                    const NamedRect & a = Leaves[i];
+                    bool ok = a.Rect.Width() > 0 && a.Rect.Height() > 0 && Inside(a.Rect, Client);
+                    if (a.Container >= 0)
+                    {
+                        // Inside the card, below its caption
+                        LayoutRect Body = L.Card[a.Container];
+                        Body.Top += u.Y(10);
+                        ok = ok && Inside(a.Rect, Body);
+                    }
+                    else
+                    {
+                        ok = ok && !Overlap(a.Rect, L.Card[0]) && !Overlap(a.Rect, L.Card[1]);
+                    }
+                    for (size_t j = i + 1; j < Leaves.size(); j++)
+                    {
+                        if (Overlap(a.Rect, Leaves[j].Rect))
+                        {
+                            ok = false;
+                            if (Problems < 10)
+                            {
+                                printf("  overlap %s / %s at %dx%d scale %d\n", a.Name, Leaves[j].Name, w, h, (int)s);
+                            }
+                        }
+                    }
+                    if (!ok)
+                    {
+                        Problems++;
+                    }
+                }
+                if (Overlap(L.Card[0], L.Card[1]) || !Inside(L.Card[1], Client))
+                {
+                    Problems++;
+                }
+                // Cards split 50/50, port 1 on the left
+                if (L.Card[0].Width() != L.Card[1].Width() || L.Card[0].Left >= L.Card[1].Left)
+                {
+                    Problems++;
+                }
+                // Ready button fits its longest label (about 4 dlu per character plus padding)
+                if (L.Ready.Width() < u.X((int)strlen(ReadyButtonLongestLabel) * 4 + 8))
+                {
+                    Problems++;
+                }
+                // A 16 character nickname fits without truncation
+                if (L.Name[0].Width() < u.X(NicknameMaxLength * 4))
+                {
+                    Problems++;
+                }
+                // The save list keeps a usable height
+                if (L.SaveList.Height() < u.Y(30))
+                {
+                    Problems++;
+                }
+            }
+        }
+    }
+    CHECK(Problems == 0);
+
+    // Below the minimum the layout stays at the minimum instead of squeezing
+    DialogUnits u = {6, 13};
+    LobbyLayout Small = ComputeLobbyLayout(100, 100, u), Min = ComputeLobbyLayout(u.X(LobbyMinWidthDlu), u.Y(LobbyMinHeightDlu), u);
+    CHECK(Small.SaveList.Bottom == Min.SaveList.Bottom && Small.Leave.Right == Min.Leave.Right);
+}
+
+int main()
+{
+    TestNicknames();
+    TestConnectCodes();
+    TestRomHeader();
+    TestPicker();
+    TestCompatibility();
+    TestOverrides();
+    TestInputDelay();
+    TestLobbyState();
+    TestLobbyLayout();
+    printf("%d checks, %d failures\n", g_Checks, g_Failures);
+    return g_Failures == 0 ? 0 : 1;
+}

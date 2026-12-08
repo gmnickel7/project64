@@ -375,9 +375,26 @@ static void TestGlidenSync()
     CHECK(!r.CanPlay() && r.Blockers[0] == "Host: bad" && r.Changes.empty());
 }
 
+static void TestCpuBuild()
+{
+    CompatInfo Host = MakeInfo(), Joiner = MakeInfo();
+    Host.Settings.push_back(CpuBuildSetting(false, false));
+    Joiner.Settings.push_back(CpuBuildSetting(false, false));
+    CHECK(CheckCompatibility(Host, Joiner).CanPlay());
+    CHECK(CheckCompatibility(Host, Joiner).Changes.empty());
+    Joiner.Settings.back() = CpuBuildSetting(true, true);
+    CompatResult r = CheckCompatibility(Host, Joiner);
+    CHECK(!r.CanPlay() && r.Changes.empty());
+    CHECK(r.Blockers[0].find("32-bit") != std::string::npos && r.Blockers[0].find("64-bit, interpreter only") != std::string::npos);
+    // An older peer that doesn't send it isn't blocked by it
+    Joiner.Settings.pop_back();
+    CHECK(CheckCompatibility(Host, Joiner).CanPlay());
+}
+
 int main()
 {
     TestGlidenSync();
+    TestCpuBuild();
     TestJoinText();
     TestNicknames();
     TestConnectCodes();

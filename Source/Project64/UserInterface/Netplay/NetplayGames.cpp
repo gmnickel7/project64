@@ -340,6 +340,7 @@ Netplay::CompatInfo NetplayLocalCompatInfo(const NetplayGameFile & Game)
         Info.Settings.push_back(Setting);
     }
     Info.Settings.push_back(Netplay::GlidenSyncSetting(LocalGlidenSyncProblem(Game)));
+    Info.Settings.push_back(Netplay::CpuBuildSetting(sizeof(void *) == 8, g_Settings->LoadBool(Setting_ForceInterpreterCPU)));
     return Info;
 }
 

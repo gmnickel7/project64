@@ -13,7 +13,7 @@ const double StallLimitMs = 7000;      // Slippi drops a peer after 7 s of stall
 const double BootStallLimitMs = 60000; // both games loading and booting
 const double ResendWhileStalledUs = 8000;
 const uint32_t TimeSyncInterval = 30; // ticks, SLIPPI_ONLINE_LOCKSTEP_INTERVAL
-const uint64_t FastSyncTicks = 120;   // first 2 s: line up quickly
+const uint64_t FastSyncTicks = 600;   // first 10 s (boot screens): line up quickly
 
 std::string Format(const char * Text, ...)
 {

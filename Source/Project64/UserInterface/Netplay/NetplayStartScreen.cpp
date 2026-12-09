@@ -365,11 +365,11 @@ BOOL CNetplayJoinDlg::OnInitDialog(CWindow /*Focus*/, LPARAM /*InitParam*/)
 void CNetplayJoinDlg::OnOk(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)
 {
     std::string Typed = GetCWindowText(GetDlgItem(IDC_NP_JOIN_CODE));
-    // An address now; connect codes once the matchmaking server exists
+    // A connect code or the host's address
     Netplay::JoinTarget Target = Netplay::ParseJoinText(Typed);
     if (Target.What == Netplay::JoinTarget::Invalid)
     {
-        GetDlgItem(IDC_NP_JOIN_HINT).SetWindowText(L"That isn't an address, like 192.168.1.20:51064.");
+        GetDlgItem(IDC_NP_JOIN_HINT).SetWindowText(L"Type a code like PKMN-4821 or an address.");
         GetDlgItem(IDC_NP_JOIN_CODE).SetFocus();
         return;
     }

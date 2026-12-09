@@ -1,7 +1,9 @@
 #include "stdafx.h"
 
 #include "NetplayLink.h"
+#include "NetplayMatch.h"
 #include "NetplayWire.h"
+#include <algorithm>
 #include <chrono>
 #include <math.h>
 #include <stdio.h>
@@ -27,6 +29,17 @@ CNetplayLink::CNetplayLink() :
     m_StopThread(false),
     m_State(State_Idle),
     m_SessionId(0),
+    m_SecuringSinceUs(0),
+    m_UseServer(false),
+    m_LastServerUs(0),
+    m_ServerAskedUs(0),
+    m_Registered(false),
+    m_LastPunchUs(0),
+    m_RelayToken(0),
+    m_Relay(false),
+    m_InRelay(false),
+    m_ForceRelay(false),
+    m_FoundUs(0),
     m_LastHeardUs(0),
     m_LastHelloUs(0),
     m_LastPingUs(0),
@@ -43,6 +56,8 @@ CNetplayLink::CNetplayLink() :
     m_SpikeDropUs(0),
     m_SimStartUs(NowUs())
 {
+    const char * Force = getenv("PJ64_NETPLAY_FORCE_RELAY");
+    m_ForceRelay = Force != nullptr && Force[0] == '1';
     const char * Sim = getenv("PJ64_NETPLAY_SIM");
     if (Sim != nullptr && Sim[0] != '\0')
     {
@@ -119,6 +134,16 @@ bool CNetplayLink::Host(uint16_t Port)
         m_CloseReason = "Could not open port " + std::to_string(Port) + ": " + m_Socket.LastError();
         return false;
     }
+    m_Dtls.reset();
+    m_ExpectedFingerprint.clear();
+    m_UseServer = false;
+    m_Code.clear();
+    m_ServerProblem.clear();
+    m_Registered = false;
+    m_Introduced.clear();
+    m_Candidates.clear();
+    m_RelayToken = 0;
+    m_Relay = false;
     m_State = State_Listening;
     m_LastHeardUs = NowUs();
     Start();
@@ -136,6 +161,20 @@ bool CNetplayLink::Join(const NetAddress & HostAddress)
         return false;
     }
     m_Peer = HostAddress;
+    m_Dtls.reset();
+    m_ExpectedFingerprint.clear();
+    m_UseServer = false;
+    m_Code.clear();
+    m_ServerProblem.clear();
+    m_Registered = false;
+    m_Introduced.clear();
+    m_Candidates.clear();
+    m_RelayToken = 0;
+    m_Relay = false;
+    if (HostAddress.Valid())
+    {
+        m_Candidates.push_back(HostAddress);
+    }
     srand((unsigned)time(nullptr) ^ (unsigned)(NowUs()));
     m_SessionId = ((uint32_t)rand() << 16) ^ (uint32_t)rand() ^ (uint32_t)NowUs();
     if (m_SessionId == 0)
@@ -147,6 +186,248 @@ bool CNetplayLink::Join(const NetAddress & HostAddress)
     m_LastHelloUs = 0;
     Start();
     return true;
+}
+
+bool CNetplayLink::HostWithCode(uint16_t Port, const NetAddress & Server)
+{
+    if (!Host(Port))
+    {
+        return false;
+    }
+    std::lock_guard<std::recursive_mutex> Guard(m_Lock);
+    m_UseServer = true;
+    m_Server = Server;
+    m_LastServerUs = 0;
+    m_ServerAskedUs = 0;
+    m_Dtls.reset(new CNetplayDtls);
+    std::string Error;
+    if (!m_Dtls->Prepare(Error))
+    {
+        CloseLocked("Could not make a key for the secure connection: " + Error, false);
+        return false;
+    }
+    return true;
+}
+
+bool CNetplayLink::JoinWithCode(const NetAddress & Server, const std::string & Code)
+{
+    if (!Join(NetAddress()))
+    {
+        return false;
+    }
+    std::lock_guard<std::recursive_mutex> Guard(m_Lock);
+    m_Candidates.clear(); // until the server names the host
+    m_UseServer = true;
+    m_Server = Server;
+    m_Code = Code;
+    m_LastServerUs = 0;
+    m_Dtls.reset(new CNetplayDtls);
+    std::string Error;
+    if (!m_Dtls->Prepare(Error))
+    {
+        CloseLocked("Could not make a key for the secure connection: " + Error, false);
+        return false;
+    }
+    return true;
+}
+
+std::string CNetplayLink::ConnectCode()
+{
+    std::lock_guard<std::recursive_mutex> Guard(m_Lock);
+    return m_Registered || m_State == State_Connecting ? m_Code : std::string();
+}
+
+std::string CNetplayLink::ServerProblem()
+{
+    std::lock_guard<std::recursive_mutex> Guard(m_Lock);
+    return m_ServerProblem;
+}
+
+std::string CNetplayLink::LocalAddress()
+{
+    std::vector<std::string> Addresses = NetLocalAddresses();
+    return Addresses.empty() ? std::string() : Addresses[0] + ":" + std::to_string(m_Socket.LocalPort());
+}
+
+void CNetplayLink::PollServer(double Now)
+{
+    if (!m_UseServer || !m_Dtls)
+    {
+        return;
+    }
+    if (m_State == State_Listening)
+    {
+        double Interval = m_Registered ? NetplayMatch::KeepaliveMs * 1000.0 : 1000000.0;
+        if (Now - m_LastServerUs >= Interval)
+        {
+            if (m_ServerAskedUs == 0)
+            {
+                m_ServerAskedUs = Now;
+            }
+            else if (!m_Registered && Now - m_ServerAskedUs > 5000000.0)
+            {
+                m_ServerProblem = "No answer from the connect-code server, so there is no code. Players can still join with your address.";
+            }
+            m_LastServerUs = Now;
+            std::vector<uint8_t> Packet;
+            CNetWriter w(Packet);
+            w.U8(NetplayMatch::Pkt_Register);
+            w.U16(NetplayMatch::Version);
+            w.Str(m_Code);
+            w.Str(m_Dtls->LocalFingerprint());
+            w.Str(LocalAddress());
+            SendDatagramTo(m_Server, Packet.data(), Packet.size());
+        }
+        // Open this side's router to every joiner the server named, for a
+        // few seconds
+        if (Now - m_LastPunchUs >= 200000)
+        {
+            m_LastPunchUs = Now;
+            for (size_t i = 0; i < m_Introduced.size(); i++)
+            {
+                if (Now - m_Introduced[i].SinceUs > 10000000.0)
+                {
+                    continue;
+                }
+                std::vector<uint8_t> Packet;
+                CNetWriter w(Packet);
+                w.U8(Pkt_Punch);
+                w.U32(0);
+                for (size_t a = 0; a < m_Introduced[i].Addresses.size(); a++)
+                {
+                    SendDatagramTo(m_Introduced[i].Addresses[a], Packet.data(), Packet.size());
+                }
+            }
+        }
+    }
+    else if (m_State == State_Connecting && m_Candidates.empty() && Now - m_LastServerUs >= 1000000.0)
+    {
+        m_LastServerUs = Now;
+        std::vector<uint8_t> Packet;
+        CNetWriter w(Packet);
+        w.U8(NetplayMatch::Pkt_Lookup);
+        w.U16(NetplayMatch::Version);
+        w.Str(m_Code);
+        w.Str(m_Dtls->LocalFingerprint());
+        w.Str(LocalAddress());
+        SendDatagramTo(m_Server, Packet.data(), Packet.size());
+    }
+}
+
+void CNetplayLink::HandleServer(const uint8_t * Data, size_t Size)
+{
+    CNetReader r(Data, Size);
+    uint8_t Type = r.U8();
+    r.U16(); // version, checked by the server
+    switch (Type)
+    {
+    case NetplayMatch::Pkt_Registered:
+    {
+        std::string Code = r.Str();
+        if (!r.Bad() && m_State == State_Listening)
+        {
+            m_Code = Code;
+            m_Registered = true;
+            m_ServerProblem.clear();
+            m_Arrived.notify_all();
+        }
+        break;
+    }
+    case NetplayMatch::Pkt_Found:
+    {
+        std::string Code = r.Str(), Public = r.Str(), Local = r.Str(), Fingerprint = r.Str();
+        uint32_t Token = r.U32();
+        if (r.Bad() || m_State != State_Connecting || Code != m_Code || !m_Candidates.empty())
+        {
+            break;
+        }
+        NetAddress Address;
+        if (NetParseAddress(Public, 0, Address) && Address.Valid())
+        {
+            m_Candidates.push_back(Address);
+        }
+        // The host's address on its own network, for two players behind
+        // the same router
+        if (NetParseAddress(Local, 0, Address) && Address.Valid() && std::find(m_Candidates.begin(), m_Candidates.end(), Address) == m_Candidates.end())
+        {
+            m_Candidates.push_back(Address);
+        }
+        if (m_Candidates.empty())
+        {
+            CloseLocked("The connect-code server sent an address that doesn't work.", false);
+            break;
+        }
+        m_Peer = m_Candidates[0];
+        m_ExpectedFingerprint = Fingerprint;
+        m_RelayToken = Token;
+        m_FoundUs = NowUs();
+        m_LastHelloUs = 0;
+        m_LastHeardUs = NowUs(); // a fresh wait for the host itself
+        break;
+    }
+    case NetplayMatch::Pkt_NotFound:
+    {
+        r.Str();
+        std::string Reason = r.Str();
+        if (m_State == State_Connecting && m_Candidates.empty())
+        {
+            CloseLocked(Reason, false);
+        }
+        break;
+    }
+    case NetplayMatch::Pkt_Refused:
+    {
+        std::string Reason = r.Str();
+        if (m_State == State_Connecting && m_Candidates.empty())
+        {
+            CloseLocked(Reason, false);
+        }
+        else if (m_State == State_Listening)
+        {
+            m_ServerProblem = Reason;
+        }
+        break;
+    }
+    case NetplayMatch::Pkt_Incoming:
+    {
+        std::string Public = r.Str(), Local = r.Str(), Fingerprint = r.Str();
+        uint32_t Token = r.U32();
+        if (r.Bad() || m_State != State_Listening)
+        {
+            break;
+        }
+        INTRODUCED Joiner;
+        NetAddress Address;
+        if (NetParseAddress(Public, 0, Address) && Address.Valid())
+        {
+            Joiner.Addresses.push_back(Address);
+        }
+        if (NetParseAddress(Local, 0, Address) && Address.Valid() && std::find(Joiner.Addresses.begin(), Joiner.Addresses.end(), Address) == Joiner.Addresses.end())
+        {
+            Joiner.Addresses.push_back(Address);
+        }
+        if (Joiner.Addresses.empty())
+        {
+            break;
+        }
+        Joiner.Fingerprint = Fingerprint;
+        Joiner.RelayToken = Token;
+        Joiner.SinceUs = NowUs();
+        m_Introduced.push_back(Joiner);
+        m_LastPunchUs = 0; // punch now
+        break;
+    }
+    }
+}
+
+bool CNetplayLink::CheckPeerFingerprint()
+{
+    if (m_ExpectedFingerprint.empty() || m_Dtls->PeerFingerprint() == m_ExpectedFingerprint)
+    {
+        return true;
+    }
+    CloseLocked("Security check failed: the other player's key is not the one the connect-code server named. Someone may be in between; try again.", false);
+    return false;
 }
 
 void CNetplayLink::Close(const std::string & Reason)
@@ -163,6 +444,16 @@ void CNetplayLink::CloseLocked(const std::string & Reason, bool SayBye)
     if (m_State == State_Closed || m_State == State_Idle)
     {
         return;
+    }
+    if (m_UseServer && m_Registered)
+    {
+        std::vector<uint8_t> Packet;
+        CNetWriter w(Packet);
+        w.U8(NetplayMatch::Pkt_Unregister);
+        w.U16(NetplayMatch::Version);
+        w.Str(m_Code);
+        SendDatagramTo(m_Server, Packet.data(), Packet.size());
+        m_Registered = false;
     }
     if (SayBye && m_State == State_Connected)
     {
@@ -211,6 +502,24 @@ double CNetplayLink::RttMs()
     return m_RttMs;
 }
 
+std::string CNetplayLink::SecurityCode()
+{
+    std::lock_guard<std::recursive_mutex> Guard(m_Lock);
+    return m_Dtls && m_Dtls->Ready() ? m_Dtls->SecurityCode() : std::string();
+}
+
+std::string CNetplayLink::PeerFingerprint()
+{
+    std::lock_guard<std::recursive_mutex> Guard(m_Lock);
+    return m_Dtls && m_Dtls->Ready() ? m_Dtls->PeerFingerprint() : std::string();
+}
+
+std::string CNetplayLink::CipherSuite()
+{
+    std::lock_guard<std::recursive_mutex> Guard(m_Lock);
+    return m_Dtls && m_Dtls->Ready() ? m_Dtls->CipherSuite() : std::string();
+}
+
 double CNetplayLink::SilentMs()
 {
     std::lock_guard<std::recursive_mutex> Guard(m_Lock);
@@ -234,9 +543,47 @@ bool CNetplayLink::WaitForMessage(int TimeoutMs)
     return !m_ReliableIn.empty() || !m_UnreliableIn.empty();
 }
 
+void CNetplayLink::SendDatagram(const uint8_t * Data, size_t Size)
+{
+    if (m_Relay)
+    {
+        SendViaRelay(Data, Size);
+        return;
+    }
+    m_Socket.SendTo(m_Peer, Data, Size);
+}
+
+void CNetplayLink::SendViaRelay(const uint8_t * Data, size_t Size)
+{
+    std::vector<uint8_t> Packet;
+    Packet.reserve(Size + 7);
+    CNetWriter w(Packet);
+    w.U8(NetplayMatch::Pkt_Relay);
+    w.U16(NetplayMatch::Version);
+    w.U32(m_RelayToken);
+    w.Bytes(Data, Size);
+    m_Socket.SendTo(m_Server, Packet.data(), Packet.size());
+}
+
+bool CNetplayLink::Relayed()
+{
+    std::lock_guard<std::recursive_mutex> Guard(m_Lock);
+    return m_Relay;
+}
+
+void CNetplayLink::SendDatagramTo(const NetAddress & To, const uint8_t * Data, size_t Size)
+{
+    m_Socket.SendTo(To, Data, Size);
+}
+
 void CNetplayLink::SendRaw(const std::vector<uint8_t> & Packet)
 {
-    m_Socket.SendTo(m_Peer, Packet.data(), Packet.size());
+    // Only hello and welcome go out in the clear (SendControl); everything
+    // else waits for the secure connection
+    if (m_Dtls && m_Dtls->Ready())
+    {
+        m_Dtls->Send(Packet.data(), Packet.size());
+    }
 }
 
 void CNetplayLink::SendControl(uint8_t Type, uint32_t Value)
@@ -257,7 +604,14 @@ void CNetplayLink::SendControl(uint8_t Type, uint32_t Value)
     {
         w.U64((uint64_t)NowUs());
     }
-    SendRaw(Packet);
+    if (Type == Pkt_Hello || Type == Pkt_Welcome)
+    {
+        SendDatagram(Packet.data(), Packet.size());
+    }
+    else
+    {
+        SendRaw(Packet);
+    }
 }
 
 void CNetplayLink::SendReliable(const std::vector<uint8_t> & Message)
@@ -336,12 +690,41 @@ bool CNetplayLink::PopUnreliable(std::vector<uint8_t> & Message)
 
 void CNetplayLink::Connected(const NetAddress & Peer)
 {
+    if (m_UseServer && m_Registered)
+    {
+        // The lobby is full: the code stops working
+        std::vector<uint8_t> Packet;
+        CNetWriter w(Packet);
+        w.U8(NetplayMatch::Pkt_Unregister);
+        w.U16(NetplayMatch::Version);
+        w.Str(m_Code);
+        SendDatagramTo(m_Server, Packet.data(), Packet.size());
+        m_Registered = false;
+    }
     m_Peer = Peer;
     m_State = State_Connected;
     m_LastHeardUs = NowUs();
     m_LastPingUs = 0;
     FillWindow(NowUs());
     m_Arrived.notify_all();
+}
+
+void CNetplayLink::StartSecuring(const NetAddress & Peer, CNetplayDtls::Role Role)
+{
+    m_Peer = Peer;
+    m_State = State_Securing;
+    m_SecuringSinceUs = NowUs();
+    m_LastHeardUs = m_SecuringSinceUs;
+    if (!m_Dtls)
+    {
+        m_Dtls.reset(new CNetplayDtls);
+    }
+    std::string Error;
+    CNetplayDtls::SENDER Send = [this](const uint8_t * Data, size_t Size) { SendDatagram(Data, Size); };
+    if (!m_Dtls->Start(Role, Send, Error))
+    {
+        CloseLocked("Could not start a secure connection: " + Error, false);
+    }
 }
 
 void CNetplayLink::PollLocked(double Now)
@@ -394,10 +777,27 @@ void CNetplayLink::PollLocked(double Now)
         m_SimHeld.erase(m_SimHeld.begin());
         HandlePacket(Packet.first, Packet.second.data(), Packet.second.size());
     }
-    if (m_State == State_Connecting && Now - m_LastHelloUs >= HelloIntervalUs)
+    PollServer(Now);
+    if (m_State == State_Connecting && !m_Candidates.empty() && Now - m_LastHelloUs >= HelloIntervalUs)
     {
         m_LastHelloUs = Now;
-        SendControl(Pkt_Hello);
+        std::vector<uint8_t> Packet;
+        CNetWriter w(Packet);
+        w.U8(Pkt_Hello);
+        w.U32(m_SessionId);
+        w.U16(ProtocolVersion);
+        if (!m_ForceRelay)
+        {
+            for (size_t i = 0; i < m_Candidates.size(); i++)
+            {
+                SendDatagramTo(m_Candidates[i], Packet.data(), Packet.size());
+            }
+        }
+        // Nothing back directly for a while: try through the server too
+        if (m_UseServer && m_RelayToken != 0 && (m_ForceRelay || Now - m_FoundUs >= NetplayMatch::RelayAfterMs * 1000.0))
+        {
+            SendViaRelay(Packet.data(), Packet.size());
+        }
     }
     if (m_State == State_Connected)
     {
@@ -418,18 +818,104 @@ void CNetplayLink::PollLocked(double Now)
             }
         }
     }
+    if (m_State == State_Securing && m_Dtls)
+    {
+        m_Dtls->Poll(); // handshake retransmissions
+        if (m_Dtls->Failed())
+        {
+            CloseLocked("Could not set up a secure connection: " + m_Dtls->Error(), false);
+        }
+        else if ((Now - m_SecuringSinceUs) / 1000.0 > m_TimeoutMs)
+        {
+            CloseLocked("Could not set up a secure connection with the other player (no answer).", false);
+        }
+    }
     if ((m_State == State_Connected || m_State == State_Connecting) && (Now - m_LastHeardUs) / 1000.0 > m_TimeoutMs)
     {
-        CloseLocked(m_State == State_Connecting ? "No answer from the host. Check the address and that the host is in the lobby." : "Connection lost: nothing heard from the other player for a while.", false);
+        CloseLocked(m_State == State_Connecting ? (m_Candidates.empty() ? "No answer from the connect-code server. Check your internet, or join with the host's address." : (m_UseServer ? "Could not reach the host. One of your routers may block direct connections; try joining with the host's address." : "No answer from the host. Check the address and that the host is in the lobby.")) : "Connection lost: nothing heard from the other player for a while.", false);
     }
 }
 
 void CNetplayLink::HandlePacket(const NetAddress & From, const uint8_t * Data, size_t Size)
 {
+    if (CNetplayDtls::IsDtlsRecord(Data, Size))
+    {
+        if (!m_Dtls || From != m_Peer || (m_State != State_Securing && m_State != State_Connected))
+        {
+            return;
+        }
+        std::vector<std::vector<uint8_t>> Plain;
+        m_Dtls->Feed(Data, Size, Plain);
+        if (m_Dtls->Failed())
+        {
+            CloseLocked(m_State == State_Securing ? "Could not set up a secure connection: " + m_Dtls->Error() : "The secure connection broke: " + m_Dtls->Error(), false);
+            return;
+        }
+        if (m_State == State_Securing && m_Dtls->Ready())
+        {
+            if (!CheckPeerFingerprint())
+            {
+                return;
+            }
+            Connected(m_Peer);
+        }
+        for (size_t i = 0; i < Plain.size() && m_State == State_Connected; i++)
+        {
+            HandleDecrypted(Plain[i].data(), Plain[i].size());
+        }
+        return;
+    }
+
+    if (NetplayMatch::IsMatchPacket(Data, Size))
+    {
+        if (!m_UseServer || From != m_Server || m_InRelay)
+        {
+            return;
+        }
+        if (Data[0] != NetplayMatch::Pkt_Relay)
+        {
+            HandleServer(Data, Size);
+            return;
+        }
+        // A link packet from the other player, through the server
+        CNetReader r(Data, Size);
+        r.U8();
+        r.U16();
+        uint32_t Token = r.U32();
+        if (r.Bad() || Token == 0)
+        {
+            return;
+        }
+        NetAddress Sender;
+        if (m_State == State_Listening)
+        {
+            for (size_t i = 0; i < m_Introduced.size(); i++)
+            {
+                if (m_Introduced[i].RelayToken == Token)
+                {
+                    Sender = m_Introduced[i].Addresses[0];
+                    m_RelayToken = Token;
+                }
+            }
+        }
+        else if (Token == m_RelayToken)
+        {
+            Sender = m_Peer;
+        }
+        if (!Sender.Valid())
+        {
+            return;
+        }
+        m_InRelay = true;
+        HandlePacket(Sender, Data + 7, Size - 7);
+        m_InRelay = false;
+        return;
+    }
+
     CNetReader r(Data, Size);
     uint8_t Type = r.U8();
     uint32_t SessionId = r.U32();
-    if (r.Bad())
+    if (r.Bad() || Type == Pkt_Punch)
     {
         return;
     }
@@ -450,12 +936,28 @@ void CNetplayLink::HandlePacket(const NetAddress & From, const uint8_t * Data, s
                 return;
             }
             m_SessionId = SessionId;
-            Connected(From);
+            // A joiner the connect-code server named must show the key the
+            // server was given
+            m_ExpectedFingerprint.clear();
+            for (size_t i = 0; i < m_Introduced.size(); i++)
+            {
+                if (std::find(m_Introduced[i].Addresses.begin(), m_Introduced[i].Addresses.end(), From) != m_Introduced[i].Addresses.end())
+                {
+                    m_ExpectedFingerprint = m_Introduced[i].Fingerprint;
+                }
+            }
+            m_Relay = m_InRelay;
+            StartSecuring(From, CNetplayDtls::Role_Server);
             SendControl(Pkt_Welcome);
         }
-        else if (m_State == State_Connected && From == m_Peer && SessionId == m_SessionId)
+        else if ((m_State == State_Securing || m_State == State_Connected) && From == m_Peer && SessionId == m_SessionId)
         {
             SendControl(Pkt_Welcome); // our welcome was lost
+        }
+        else if (SessionId == m_SessionId && m_State != State_Listening)
+        {
+            // The same joiner trying our other address (public and local);
+            // the first one to arrive is used
         }
         else
         {
@@ -469,31 +971,44 @@ void CNetplayLink::HandlePacket(const NetAddress & From, const uint8_t * Data, s
         return;
     }
 
-    if (From != m_Peer || SessionId != m_SessionId)
+    bool FromHost = From == m_Peer || (m_State == State_Connecting && std::find(m_Candidates.begin(), m_Candidates.end(), From) != m_Candidates.end());
+    if (!FromHost || SessionId != m_SessionId)
     {
         return; // not from our peer
+    }
+
+    // Only the welcome and busy answers come in the clear; anything else
+    // unencrypted is ignored
+    if (Type == Pkt_Welcome && m_State == State_Connecting)
+    {
+        m_LastHeardUs = NowUs();
+        if (r.U16() != ProtocolVersion)
+        {
+            CloseLocked("The host runs a different netplay version.", false);
+            return;
+        }
+        m_Relay = m_InRelay;
+        StartSecuring(From, CNetplayDtls::Role_Client);
+    }
+    else if (Type == Pkt_Busy && m_State == State_Connecting)
+    {
+        CloseLocked(r.Str(), false);
+    }
+}
+
+void CNetplayLink::HandleDecrypted(const uint8_t * Data, size_t Size)
+{
+    CNetReader r(Data, Size);
+    uint8_t Type = r.U8();
+    uint32_t SessionId = r.U32();
+    if (r.Bad() || SessionId != m_SessionId)
+    {
+        return;
     }
     m_LastHeardUs = NowUs();
 
     switch (Type)
     {
-    case Pkt_Welcome:
-        if (m_State == State_Connecting)
-        {
-            if (r.U16() != ProtocolVersion)
-            {
-                CloseLocked("The host runs a different netplay version.", false);
-                return;
-            }
-            Connected(From);
-        }
-        break;
-    case Pkt_Busy:
-        if (m_State == State_Connecting)
-        {
-            CloseLocked(r.Str(), false);
-        }
-        break;
     case Pkt_Reliable:
         if (m_State == State_Connected)
         {

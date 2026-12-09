@@ -1,6 +1,7 @@
 #include "stdafx.h"
 
 #include "NetplayUI.h"
+#include <Project64-core/N64System/Netplay/NetplayMatch.h>
 #include <Project64/Settings/UISettings.h>
 
 enum
@@ -138,6 +139,7 @@ void CNetplayLobbyDlg::Layout()
     Place(m_hWnd, IDC_NP_LOBBY_TITLE, L.Title);
     Place(m_hWnd, IDC_NP_LOBBY_CODE, L.Code);
     Place(m_hWnd, IDC_NP_LOBBY_COPY, L.Copy);
+    Place(m_hWnd, IDC_NP_LOBBY_SECURE, L.Secure);
     Place(m_hWnd, IDC_NP_LOBBY_PING, L.Ping);
     Place(m_hWnd, IDC_NP_LOBBY_LEAVE, L.Leave);
     Place(m_hWnd, IDC_NP_LOBBY_BANNER, L.Banner);
@@ -259,6 +261,10 @@ void CNetplayLobbyDlg::Refresh()
     CProgressBarCtrl(GetDlgItem(IDC_NP_P2_PROGRESS)).SetPos(0);
 
     double Rtt = s.PeerPresent && m_Session ? m_Session->Link().RttMs() : 0;
+    // Both players see the same code; if the codes differ, someone is in
+    // between
+    std::string Code = s.PeerPresent && m_Session ? m_Session->Link().SecurityCode() : std::string();
+    SetText(IDC_NP_LOBBY_SECURE, Code.empty() ? std::string() : "Encrypted, code " + Code);
     SetText(IDC_NP_LOBBY_PING, Rtt > 0 ? std::string(stdstr_f("Ping %d ms", (int)(Rtt + 0.5))) : std::string("Ping -"));
     SetButtonText(IDC_NP_LOBBY_READY, Netplay::ReadyButtonLabel(s));
     GetDlgItem(IDC_NP_LOBBY_READY).EnableWindow(Netplay::CanToggleReady(s));
@@ -321,15 +327,27 @@ static uint16_t DirectPort()
     return Port >= 1024 && Port <= 65535 ? (uint16_t)Port : (uint16_t)Netplay::DirectPortDefault;
 }
 
+// The connect-code server from Settings > Netplay; false when none is set
+static bool ServerAddress(NetAddress & Address)
+{
+    // Test switch: PJ64_NETPLAY_SERVER overrides the setting
+    const char * Override = getenv("PJ64_NETPLAY_SERVER");
+    std::string Text = Override != nullptr ? std::string(Override) : UISettingsLoadStringVal(Netplay_ServerAddress);
+    return !Text.empty() && NetParseAddress(Text, NetplayMatch::DefaultPort, Address);
+}
+
 void CNetplayLobbyDlg::StartNetwork()
 {
-    // Direct connection by address for now. Guess: connect codes go through
-    // the Slippi-style server once it exists; the joiner's box takes either.
+    // The host gets a connect code when a server is set and can always be
+    // joined by address too; the joiner's box takes either.
     uint16_t Port = DirectPort();
+    NetAddress Server;
+    bool HaveServer = ServerAddress(Server);
     if (m_IsHost)
     {
         m_Session.reset(new CNetplaySession(CNetplaySession::Role_Host));
-        if (!m_Session->Host(Port))
+        m_ServerNote.clear();
+        if (!(HaveServer ? m_Session->Link().HostWithCode(Port, Server) : m_Session->Host(Port)))
         {
             m_NetworkFailed = true;
             m_Code = "-";
@@ -338,6 +356,12 @@ void CNetplayLobbyDlg::StartNetwork()
         }
         std::vector<std::string> Addresses = NetLocalAddresses();
         m_Code = stdstr_f("%s:%u", Addresses.empty() ? "127.0.0.1" : Addresses[0].c_str(), Port);
+        m_DirectAddress = m_Code;
+        if (HaveServer)
+        {
+            SetBanner(stdstr_f("Getting a connect code... Player 2 can also join with your address above (on this PC: 127.0.0.1:%u).", Port));
+            return;
+        }
         SetBanner(stdstr_f("Send Player 2 your address above. On this same PC use 127.0.0.1:%u. Over the internet, UDP port %u must be forwarded to this PC.", Port, Port));
         return;
     }
@@ -346,8 +370,20 @@ void CNetplayLobbyDlg::StartNetwork()
     m_Session.reset(new CNetplaySession(CNetplaySession::Role_Joiner));
     if (Target.What == Netplay::JoinTarget::ConnectCode)
     {
-        m_NetworkFailed = true;
-        SetBanner("Connect codes need the matchmaking server, which isn't running yet. Leave, then join with the address in the host's lobby.");
+        if (!HaveServer)
+        {
+            m_NetworkFailed = true;
+            SetBanner("Connect codes need a connect-code server in Settings > Netplay. Leave, then join with the address in the host's lobby.");
+            return;
+        }
+        if (!m_Session->Link().JoinWithCode(Server, Target.Text))
+        {
+            m_NetworkFailed = true;
+            SetBanner(m_Session->Link().CloseReason());
+            return;
+        }
+        m_Code = Target.Text;
+        SetBanner("Looking up " + m_Code + "...");
         return;
     }
     NetAddress Address;
@@ -456,12 +492,49 @@ void CNetplayLobbyDlg::PeerLeft(const std::string & Reason)
     SetBanner("Disconnected: " + Reason + " Leave, then join again.");
 }
 
+void CNetplayLobbyDlg::ShowConnectCode()
+{
+    if (!m_IsHost || !m_Session || m_State.PeerPresent || m_NetworkFailed)
+    {
+        return;
+    }
+    std::string Code = m_Session->Link().ConnectCode();
+    if (!Code.empty() && Code != m_Code)
+    {
+        m_Code = Code;
+        GetDlgItem(IDC_NP_LOBBY_CODE).SetWindowText(stdstr(m_Code).ToUTF16().c_str());
+        if (!NetplayAutoMode().empty())
+        {
+            // Unattended test runs start the joiner with this code
+            CPath CodeFile(g_Settings->LoadStringVal(Directory_Log).c_str(), "netplay-code.txt");
+            if (!CodeFile.DirectoryExists())
+            {
+                CodeFile.DirectoryCreate();
+            }
+            FILE * File = fopen(CodeFile, "w");
+            if (File != nullptr)
+            {
+                fprintf(File, "%s\n", m_Code.c_str());
+                fclose(File);
+            }
+        }
+        SetBanner("Send Player 2 the code " + m_Code + ". Your address " + m_DirectAddress + " works too.");
+    }
+    std::string Problem = m_Session->Link().ServerProblem();
+    if (!Problem.empty() && Problem != m_ServerNote)
+    {
+        m_ServerNote = Problem;
+        SetBanner(Problem + " (" + m_DirectAddress + ")");
+    }
+}
+
 void CNetplayLobbyDlg::NetTick()
 {
     if (!m_Session || m_PopupOpen || m_Result.Play)
     {
         return;
     }
+    ShowConnectCode();
     CNetplaySession::Event Event;
     while (!m_PopupOpen && !m_Result.Play && m_Session && m_Session->PollEvent(Event))
     {

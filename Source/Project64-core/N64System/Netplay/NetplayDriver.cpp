@@ -7,6 +7,7 @@
 #include <Project64-core/N64System/SystemGlobals.h>
 #include <Project64-core/Plugin.h>
 #include <Project64-core/Plugins/ControllerPlugin.h>
+#include <algorithm>
 
 #ifdef _WIN32
 #include <Windows.h>
@@ -47,6 +48,31 @@ CNetplayDriver::CNetplayDriver(CN64System & System, const std::shared_ptr<CNetpl
         }
         LogLine(std::string("input-file,0,,,,") + (m_InputFile != nullptr ? "playing " : "cannot read ") + InputPath);
     }
+
+    // Testing: "78F000-7FFFFF,..." (hex RDRAM addresses, inclusive) are left
+    // out of the desync hash, e.g. frame buffers GLideN64 copies into
+    const char * Skip = getenv("PJ64_NETPLAY_HASH_SKIP");
+    for (const char * p = Skip; p != nullptr && *p != '\0';)
+    {
+        char * End = nullptr;
+        unsigned long First = strtoul(p, &End, 16);
+        if (End == p || *End != '-')
+        {
+            break;
+        }
+        p = End + 1;
+        unsigned long Last = strtoul(p, &End, 16);
+        if (End == p || Last < First)
+        {
+            break;
+        }
+        m_HashSkip.push_back(std::make_pair((uint32_t)First, (uint32_t)Last + 1));
+        LogLine(stdstr_f("hash-skip,0,%X,%X,,RDRAM left out of the desync hash", (uint32_t)First, (uint32_t)Last));
+        p = *End == ',' ? End + 1 : End;
+    }
+
+    std::string Code = m_Session->Link().SecurityCode();
+    LogLine(Code.empty() ? std::string("secure,0,,,,NOT encrypted") : "secure,0,,,," + m_Session->Link().CipherSuite() + " security code " + Code + (m_Session->Link().Relayed() ? " (through the relay)" : ""));
 
     CControl_Plugin::SetNetplayLayout(true);
     m_Loop.reset(new CNetplayLoop(*this, m_Session));
@@ -170,10 +196,42 @@ uint64_t CNetplayDriver::HashState(const std::vector<uint8_t> & Data)
         }
         size_t Start = m_Sections[s].Offset;
         size_t End = s + 1 < m_Sections.size() ? m_Sections[s + 1].Offset : Data.size();
-        if (Start < End && End <= Data.size())
+        if (Start >= End || End > Data.size())
         {
-            Hash = CNetplaySession::HashBytes(Data.data() + Start, End - Start, Hash);
+            continue;
         }
+        if (!m_HashSkip.empty() && strcmp(m_Sections[s].Name, "rdram") == 0)
+        {
+            // Hash around the skipped ranges (sorted not required: each
+            // byte is kept unless some range covers it)
+            size_t Pos = Start;
+            while (Pos < End)
+            {
+                size_t Next = End;
+                bool Skipped = false;
+                for (size_t r = 0; r < m_HashSkip.size(); r++)
+                {
+                    size_t First = Start + m_HashSkip[r].first, Last = Start + m_HashSkip[r].second;
+                    if (First <= Pos && Pos < Last)
+                    {
+                        Next = (std::min)(Last, End);
+                        Skipped = true;
+                        break;
+                    }
+                    if (First > Pos && First < Next)
+                    {
+                        Next = First;
+                    }
+                }
+                if (!Skipped)
+                {
+                    Hash = CNetplaySession::HashBytes(Data.data() + Pos, Next - Pos, Hash);
+                }
+                Pos = Next;
+            }
+            continue;
+        }
+        Hash = CNetplaySession::HashBytes(Data.data() + Start, End - Start, Hash);
     }
     return Hash;
 }

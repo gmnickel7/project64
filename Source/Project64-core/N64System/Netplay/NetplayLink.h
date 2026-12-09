@@ -11,14 +11,20 @@
 // build free of a new library; it can be swapped for ENet without touching
 // the rollback code, since only CNetplaySession uses this class.
 //
+// Everything after the first hello/welcome travels inside DTLS 1.2 (see
+// NetplayDtls.h): the host is the DTLS server, the joiner the client. The
+// link counts as connected only once that handshake is done.
+//
 // A background thread receives packets, acknowledges them, answers pings and
 // resends, so the link stays alive while the game is loading or paused.
 // All public methods are safe to call from any thread.
+#include "NetplayDtls.h"
 #include "NetplaySocket.h"
 #include <atomic>
 #include <condition_variable>
 #include <deque>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <stdint.h>
 #include <string>
@@ -33,14 +39,15 @@ public:
         State_Idle,
         State_Listening,  // host, waiting for a joiner
         State_Connecting, // joiner, saying hello until the host answers
+        State_Securing,   // both, DTLS handshake under way
         State_Connected,
         State_Closed, // see CloseReason()
     };
 
     enum
     {
-        ProtocolVersion = 1,
-        MaxPayload = 1100, // keeps every datagram under common path MTUs
+        ProtocolVersion = 2, // 2: encrypted
+        MaxPayload = 1100,   // keeps every datagram under common path MTUs
     };
 
     CNetplayLink();
@@ -48,6 +55,15 @@ public:
 
     bool Host(uint16_t Port);
     bool Join(const NetAddress & HostAddress);
+    // True when packets go through the connect-code server's relay
+    bool Relayed();
+    // Through the connect-code server (NetplayMatch.h). The host still takes
+    // direct joins by address; ConnectCode() is empty until the server
+    // answers, and ServerProblem() says why when it can't.
+    bool HostWithCode(uint16_t Port, const NetAddress & Server);
+    bool JoinWithCode(const NetAddress & Server, const std::string & Code);
+    std::string ConnectCode();
+    std::string ServerProblem();
     // Sends a goodbye (best effort) and closes the socket
     void Close(const std::string & Reason);
 
@@ -63,6 +79,12 @@ public:
     double RttMs();
     // Milliseconds since anything arrived from the peer
     double SilentMs();
+    // The secure connection, once connected: both players see the same
+    // code, and can compare it to know nobody sits in between
+    std::string SecurityCode();
+    std::string PeerFingerprint();
+    std::string CipherSuite();
+
     // Silence longer than this closes the link ("connection lost")
     void SetTimeoutMs(double Ms);
 
@@ -103,6 +125,7 @@ private:
         Pkt_Ping = 7,
         Pkt_Pong = 8,
         Pkt_Bye = 9,
+        Pkt_Punch = 10, // opens the sender's router for the peer; ignored
     };
 
     struct OUTGOING
@@ -117,6 +140,23 @@ private:
     void Stop();
     void PollLocked(double Now);
     void HandlePacket(const NetAddress & From, const uint8_t * Data, size_t Size);
+    void HandleDecrypted(const uint8_t * Data, size_t Size);
+    void StartSecuring(const NetAddress & Peer, CNetplayDtls::Role Role);
+    void SendDatagram(const uint8_t * Data, size_t Size);
+    void SendDatagramTo(const NetAddress & To, const uint8_t * Data, size_t Size);
+    void SendViaRelay(const uint8_t * Data, size_t Size);
+    void HandleServer(const uint8_t * Data, size_t Size);
+    void PollServer(double Now);
+    std::string LocalAddress();
+    bool CheckPeerFingerprint();
+
+    struct INTRODUCED
+    {
+        std::vector<NetAddress> Addresses; // public, then local
+        std::string Fingerprint;
+        uint32_t RelayToken;
+        double SinceUs;
+    };
     void SendRaw(const std::vector<uint8_t> & Packet);
     void SendControl(uint8_t Type, uint32_t Value = 0);
     void Connected(const NetAddress & Peer);
@@ -132,6 +172,28 @@ private:
     std::string m_CloseReason;
     NetAddress m_Peer;
     uint32_t m_SessionId; // chosen by the joiner, echoed by the host
+    std::unique_ptr<CNetplayDtls> m_Dtls;
+    std::string m_ExpectedFingerprint; // from the connect-code server
+    double m_SecuringSinceUs;
+
+    // Connect-code server
+    bool m_UseServer;
+    NetAddress m_Server;
+    std::string m_Code;
+    std::string m_ServerProblem;
+    double m_LastServerUs;
+    double m_ServerAskedUs;
+    bool m_Registered;
+    std::vector<INTRODUCED> m_Introduced; // host: joiners the server named
+    std::vector<NetAddress> m_Candidates; // joiner: the host's addresses
+    // Relay through the server (NetplayMatch.h), when direct packets don't
+    // get through
+    uint32_t m_RelayToken;
+    bool m_Relay;      // this connection goes through the relay
+    bool m_InRelay;    // the packet being handled came through the relay
+    bool m_ForceRelay; // test switch PJ64_NETPLAY_FORCE_RELAY=1
+    double m_FoundUs;  // joiner: when the server named the host
+    double m_LastPunchUs;
     double m_LastHeardUs;
     double m_LastHelloUs;
     double m_LastPingUs;

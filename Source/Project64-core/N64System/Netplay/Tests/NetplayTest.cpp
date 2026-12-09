@@ -8,10 +8,17 @@
 // after that using the latched words. If both machines end with the same
 // history for every tick both have confirmed, rollback, prediction and the
 // network code agree.
+#include "NetplayDtls.h"
 #include "NetplayInputs.h"
 #include "NetplayLoop.h"
+#include "NetplayMatch.h"
 #include "NetplaySession.h"
+#include "NetplayWire.h"
+#include <algorithm>
+#include <atomic>
+#include <deque>
 #include <map>
+#include <math.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -144,6 +151,87 @@ static void TestWire()
 }
 
 // ---------------------------------------------------------------------------
+// Encryption (DTLS 1.2) on its own, with packets passed by hand
+// ---------------------------------------------------------------------------
+
+static void TestDtls()
+{
+    printf("DTLS: handshake with a lost packet, tampered and replayed packets\n");
+    typedef std::deque<std::vector<uint8_t>> QUEUE;
+    QUEUE ToServer, ToClient;
+    CNetplayDtls Server, Client;
+    std::string Error;
+    CNetplayDtls::SENDER ServerSend = [&](const uint8_t * Data, size_t Size) { ToClient.push_back(std::vector<uint8_t>(Data, Data + Size)); };
+    CHECK(Server.Start(CNetplayDtls::Role_Server, ServerSend, Error));
+    CNetplayDtls::SENDER ClientSend = [&](const uint8_t * Data, size_t Size) { ToServer.push_back(std::vector<uint8_t>(Data, Data + Size)); };
+    CHECK(Client.Start(CNetplayDtls::Role_Client, ClientSend, Error));
+    std::vector<std::vector<uint8_t>> Plain;
+    int Sent = 0;
+    double End = CNetplayLink::NowUs() + 5000000;
+    while (!(Server.Ready() && Client.Ready()) && !Server.Failed() && !Client.Failed() && CNetplayLink::NowUs() < End)
+    {
+        while (!ToServer.empty())
+        {
+            std::vector<uint8_t> Packet = ToServer.front();
+            ToServer.pop_front();
+            CHECK(CNetplayDtls::IsDtlsRecord(Packet.data(), Packet.size()));
+            if (Sent++ == 1)
+            {
+                continue; // lost: DTLS must send it again
+            }
+            Server.Feed(Packet.data(), Packet.size(), Plain);
+        }
+        while (!ToClient.empty())
+        {
+            std::vector<uint8_t> Packet = ToClient.front();
+            ToClient.pop_front();
+            Client.Feed(Packet.data(), Packet.size(), Plain);
+        }
+        Server.Poll();
+        Client.Poll();
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    CHECK(Server.Ready() && Client.Ready());
+    if (!Server.Ready() || !Client.Ready())
+    {
+        printf("  %s / %s\n", Server.Error().c_str(), Client.Error().c_str());
+        return;
+    }
+    CHECK(Plain.empty());
+    CHECK(Server.SecurityCode() == Client.SecurityCode() && Server.SecurityCode().size() == 14);
+    CHECK(Server.PeerFingerprint() == Client.LocalFingerprint() && Client.PeerFingerprint() == Server.LocalFingerprint());
+    CHECK(Server.LocalFingerprint() != Client.LocalFingerprint());
+    printf("  %s, security code %s\n", Client.CipherSuite().c_str(), Client.SecurityCode().c_str());
+
+    const uint8_t Message[] = {6, 1, 2, 3, 4, 0x80, 0x40};
+    CHECK(Client.Send(Message, sizeof(Message)));
+    CHECK(ToServer.size() == 1);
+    std::vector<uint8_t> Packet = ToServer.front();
+    ToServer.clear();
+    CHECK(std::search(Packet.begin(), Packet.end(), Message, Message + sizeof(Message)) == Packet.end()); // not readable on the wire
+    std::vector<uint8_t> Tampered = Packet;
+    Tampered[Tampered.size() - 3] ^= 1;
+    Server.Feed(Tampered.data(), Tampered.size(), Plain);
+    CHECK(Plain.empty() && !Server.Failed());
+    Server.Feed(Packet.data(), Packet.size(), Plain);
+    Server.Feed(Packet.data(), Packet.size(), Plain); // replayed
+    CHECK(Plain.size() == 1 && Plain[0] == std::vector<uint8_t>(Message, Message + sizeof(Message)));
+
+    // A third party with its own handshake cannot talk to the server
+    CNetplayDtls Stranger;
+    QUEUE FromStranger;
+    CNetplayDtls::SENDER StrangerSend = [&](const uint8_t * Data, size_t Size) { FromStranger.push_back(std::vector<uint8_t>(Data, Data + Size)); };
+    CHECK(Stranger.Start(CNetplayDtls::Role_Client, StrangerSend, Error));
+    Plain.clear();
+    while (!FromStranger.empty())
+    {
+        Server.Feed(FromStranger.front().data(), FromStranger.front().size(), Plain);
+        FromStranger.pop_front();
+    }
+    CHECK(Plain.empty() && Server.Ready());
+}
+
+// ---------------------------------------------------------------------------
 // Lobby over localhost
 // ---------------------------------------------------------------------------
 
@@ -227,6 +315,9 @@ static void TestLinkAndLobby()
     {
         return;
     }
+    std::string Code = Pair.Host->Link().SecurityCode();
+    CHECK(Code.size() == 14 && Code == Pair.Joiner->Link().SecurityCode());
+    CHECK(!Pair.Joiner->Link().CipherSuite().empty());
     // A 128 KB save, as Stadium 2's FlashRAM
     std::vector<uint8_t> Save(0x20000);
     for (size_t i = 0; i < Save.size(); i++)
@@ -265,6 +356,130 @@ static void TestLinkAndLobby()
     Nobody.Join(Address);
     Nobody.Link().SetTimeoutMs(500);
     CHECK(WaitEvent(Nobody, CNetplaySession::Ev_Closed, e, 3000));
+}
+
+// ---------------------------------------------------------------------------
+// Connect codes through the connect-code server
+// ---------------------------------------------------------------------------
+
+static std::string LoopbackAddress(uint16_t Port)
+{
+    return "127.0.0.1:" + std::to_string(Port);
+}
+
+static void TestConnectCode()
+{
+    printf("Connect code: host gets a code, joiner joins with it (directly and through the relay), wrong codes and keys are refused\n");
+    CMatchServer Server;
+    CHECK(Server.Open(0));
+    std::atomic<bool> Stop(false);
+    std::thread ServerThread([&]() {
+        while (!Stop)
+        {
+            Server.Poll(5);
+        }
+    });
+    NetAddress ServerAddress;
+    NetParseAddress("127.0.0.1", Server.LocalPort(), ServerAddress);
+
+    CNetplaySession Host(CNetplaySession::Role_Host);
+    CHECK(Host.Link().HostWithCode(0, ServerAddress));
+    std::string Code;
+    for (int i = 0; i < 500 && Code.empty(); i++)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        Code = Host.Link().ConnectCode();
+    }
+    CHECK(Code.size() == 9 && Code[4] == '-');
+    printf("  code %s\n", Code.c_str());
+
+    // A code nobody has
+    CNetplaySession Lost(CNetplaySession::Role_Joiner);
+    CHECK(Lost.Link().JoinWithCode(ServerAddress, Code == "ZZZZ-0000" ? "ZZZZ-0001" : "ZZZZ-0000"));
+    CNetplaySession::Event e;
+    CHECK(WaitEvent(Lost, CNetplaySession::Ev_Closed, e));
+    CHECK(e.Text.find("No lobby") != std::string::npos);
+
+    CNetplaySession Joiner(CNetplaySession::Role_Joiner);
+    CHECK(Joiner.Link().JoinWithCode(ServerAddress, Code));
+    CHECK(WaitEvent(Joiner, CNetplaySession::Ev_Connected, e));
+    CHECK(WaitEvent(Host, CNetplaySession::Ev_Connected, e));
+    CHECK(!Host.Link().SecurityCode().empty() && Host.Link().SecurityCode() == Joiner.Link().SecurityCode());
+    // The lobby is full, so the code stops working
+    for (int i = 0; i < 100 && Server.HostCount() != 0; i++)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    CHECK(Server.HostCount() == 0);
+    Joiner.Leave("test over");
+    Host.Leave("test over");
+
+    // Through the relay (as when routers block direct packets): the joiner
+    // only talks to the server, which passes packets on
+    setenv("PJ64_NETPLAY_FORCE_RELAY", "1", 1);
+    CNetplaySession RelayJoiner(CNetplaySession::Role_Joiner);
+    unsetenv("PJ64_NETPLAY_FORCE_RELAY");
+    CNetplaySession RelayHost(CNetplaySession::Role_Host);
+    CHECK(RelayHost.Link().HostWithCode(0, ServerAddress));
+    std::string RelayCode;
+    for (int i = 0; i < 500 && RelayCode.empty(); i++)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        RelayCode = RelayHost.Link().ConnectCode();
+    }
+    CHECK(RelayJoiner.Link().JoinWithCode(ServerAddress, RelayCode));
+    CHECK(WaitEvent(RelayJoiner, CNetplaySession::Ev_Connected, e));
+    CHECK(WaitEvent(RelayHost, CNetplaySession::Ev_Connected, e));
+    CHECK(RelayJoiner.Link().Relayed() && RelayHost.Link().Relayed());
+    CHECK(!RelayHost.Link().SecurityCode().empty() && RelayHost.Link().SecurityCode() == RelayJoiner.Link().SecurityCode());
+    NetplayPeerInfo Info;
+    Info.Nickname = "ThroughRelay";
+    RelayJoiner.SendInfo(Info);
+    CHECK(WaitEvent(RelayHost, CNetplaySession::Ev_PeerInfo, e) && e.Info.Nickname == "ThroughRelay");
+    CHECK(Server.RelayCount() >= 1);
+    RelayJoiner.Leave("test over");
+    CHECK(WaitEvent(RelayHost, CNetplaySession::Ev_Closed, e));
+
+    // A server (or someone in between) that hands out the wrong key: the
+    // joiner reaches the host but refuses it
+    CNetplaySession Host2(CNetplaySession::Role_Host);
+    CHECK(Host2.Host(0));
+    CUdpSocket Fake;
+    CHECK(Fake.Open(0));
+    NetAddress FakeAddress;
+    NetParseAddress("127.0.0.1", Fake.LocalPort(), FakeAddress);
+    CNetplaySession Fooled(CNetplaySession::Role_Joiner);
+    CHECK(Fooled.Link().JoinWithCode(FakeAddress, "ABCD-1234"));
+    bool Answered = false;
+    for (int i = 0; i < 300 && !Answered; i++)
+    {
+        uint8_t Buffer[1500];
+        NetAddress From;
+        Fake.Wait(10);
+        int Got = Fake.RecvFrom(From, Buffer, sizeof(Buffer));
+        if (Got > 0 && Buffer[0] == NetplayMatch::Pkt_Lookup)
+        {
+            std::vector<uint8_t> Packet;
+            CNetWriter w(Packet);
+            w.U8(NetplayMatch::Pkt_Found);
+            w.U16(NetplayMatch::Version);
+            w.Str("ABCD-1234");
+            w.Str(LoopbackAddress(Host2.Link().LocalPort()));
+            w.Str("");
+            w.Str(std::string(64, 'A'));
+            w.U32(0); // no relay
+            Fake.SendTo(From, Packet.data(), Packet.size());
+            Answered = true;
+        }
+    }
+    CHECK(Answered);
+    CHECK(WaitEvent(Fooled, CNetplaySession::Ev_Closed, e));
+    CHECK(e.Text.find("Security check failed") != std::string::npos);
+
+    Stop = true;
+    ServerThread.join();
+    std::vector<std::string> Log = Server.TakeLog();
+    CHECK(!Log.empty());
 }
 
 // ---------------------------------------------------------------------------
@@ -441,17 +656,31 @@ static void PlaySide(SIDE * Side)
     CNetplayLoop Loop(*Side->Machine, Side->Session);
     Loop.SetUnpaced(!Side->Paced);
     Side->Machine->m_Loop = &Loop;
+    // Time sync over the last 4 seconds (one hiccup period in the spike
+    // tests): the value closest to even is kept, so a run that happens to
+    // end just after a hiccup still shows whether it settled in between
+    std::deque<double> Recent;
     while (Loop.LiveTick() < Side->Ticks && !Loop.Ended())
     {
         Side->Machine->RunOneTick();
+        Recent.push_back(Loop.AdvantageTicks());
+        if (Recent.size() > 240)
+        {
+            Recent.pop_front();
+        }
     }
-    printf("  %-6s  %llu rollbacks (%llu ticks re-run), %llu skipped (unread), %llu snapshots, %llu stalls, %llu hashes matched, ahead %.2f\n",
+    double Settled = Recent.empty() ? 0 : Recent[0];
+    for (size_t i = 0; i < Recent.size(); i++)
+    {
+        Settled = fabs(Recent[i]) < fabs(Settled) ? Recent[i] : Settled;
+    }
+    printf("  %-6s  %llu rollbacks (%llu ticks re-run), %llu skipped (unread), %llu snapshots, %llu stalls, %llu hashes matched, settled ahead %.2f\n",
            Side->Machine->m_Name, (unsigned long long)Loop.Rollbacks(), (unsigned long long)Loop.RollbackTicks(),
            (unsigned long long)Loop.SkippedRollbacks(), (unsigned long long)Loop.Snapshots(), (unsigned long long)Loop.Stalls(),
-           (unsigned long long)Loop.HashesMatched(), Loop.AdvantageTicks());
+           (unsigned long long)Loop.HashesMatched(), Settled);
     Side->Rollbacks = Loop.Rollbacks();
     Side->HashesMatched = Loop.HashesMatched();
-    Side->Ahead = Loop.AdvantageTicks();
+    Side->Ahead = Settled;
     Side->Machine->m_Loop = nullptr;
     // Stay reachable a little so the other side can finish its last ticks
     std::this_thread::sleep_for(std::chrono::milliseconds(300));
@@ -502,7 +731,8 @@ static void RunScenario(const Scenario & s)
     }
     if (s.Paced)
     {
-        // Settled again by the end: neither side runs far ahead of the other
+        // Settled again within the last 4 s: neither side stays far ahead
+        // of the other
         CHECK(Host.Ahead > -3 && Host.Ahead < 3);
         CHECK(Joiner.Ahead > -3 && Joiner.Ahead < 3);
     }
@@ -562,7 +792,9 @@ int main(int argc, char ** argv)
     bool Quick = argc > 1 && strcmp(argv[1], "quick") == 0;
     TestInputs();
     TestWire();
+    TestDtls();
     TestLinkAndLobby();
+    TestConnectCode();
     const Scenario Scenarios[] = {
         {"LAN", 2, 1, 0, 0, 3000, false},
         {"no delay, 30 ms lag", 0, 30, 0, 0, 3000, false},

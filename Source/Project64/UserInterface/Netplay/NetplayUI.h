@@ -304,12 +304,15 @@ private:
     void SendLocalInfo();
     void RunCompatibilityCheck();
     void Launch();
+    void ShowConnectCode();
 
     bool m_IsHost;
     NetplayGameFile m_Game;
     bool m_HaveGame;
     NetplayGameList m_Games;
     std::string m_Code;
+    std::string m_DirectAddress; // host: shown until the server gives a code
+    std::string m_ServerNote;    // host: last connect-code problem shown
     Netplay::LobbyState m_State;
     Netplay::CompatInfo m_Local, m_Peer;
     Netplay::SessionOverrides m_Overrides;

@@ -218,6 +218,8 @@ private:
     CRecompiler * m_Recomp;
     CSpeedLimiter m_Limiter;
     bool m_EndEmulation;
+    // Shown instead of "CPU paused" by the next pause (netplay's end message)
+    std::string m_PauseMessage;
     bool m_InReset;
     int32_t m_NextTimer;
     CSystemTimer m_SystemTimer;

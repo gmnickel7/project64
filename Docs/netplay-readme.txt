@@ -1,0 +1,36 @@
+Rollback N64 - online 2-player Pokemon Stadium 2
+================================================
+
+Getting started
+1. Unzip this folder anywhere (for example your Documents folder).
+2. Start Project64.exe. It opens the netplay start screen.
+3. Type a nickname (3 to 16 letters or digits).
+4. Click "Choose games folder..." and pick the folder with your Pokemon
+   Stadium 2 ROM (.z64, .n64 or .v64; zipped ROMs are not read), or use
+   "Open game file...". Both players need the same ROM.
+5. Click Settings, then "Configure controller..." on the Controls tab,
+   to set up your controller.
+
+Playing
+- One player clicks Host. After a moment the lobby shows a connect code
+  like PKMN-4821. Send that code to the other player.
+- The other player clicks Join and types the code.
+- Both press Ready, then the host presses "Start game".
+- The lobby shows a security code (for example "Encrypted, code
+  3063-085A-65FF"). If you want to be sure nobody is in between, check that
+  both of you see the same code.
+
+Good to know
+- The host is Player 1 and the joiner is Player 2. The host's save file is
+  used for the match and is never changed by playing online.
+- Settings > Netplay has "Hide my IP address from the other player". With it
+  on, the match goes through the connect-code server instead of straight
+  between you, which adds a little lag.
+- If the connect-code server can't be reached, the host's lobby also shows
+  an address the other player can type instead of a code (over the
+  internet, the host's UDP port 51064 must then be forwarded).
+- Both players use the GLideN64 graphics plugin; it is set up already.
+
+Problems
+Report them at https://github.com/gmnickel7/project64/issues and attach the
+files in the Logs folder next to Project64.exe if there are any.

@@ -383,7 +383,13 @@ void CNetplayStartScreen::OnSaveLogs(UINT /*Code*/, int /*Id*/, CWindow /*Contro
     // connect-code server saw, and the netplay settings. No addresses.
     wchar_t Desktop[MAX_PATH] = {0};
     std::string Folder;
-    if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_DESKTOPDIRECTORY, nullptr, SHGFP_TYPE_CURRENT, Desktop)))
+    // Test switch: save there instead, without opening Explorer
+    const char * TestFolder = getenv("PJ64_NETPLAY_REPORT_DIR");
+    if (TestFolder != nullptr && TestFolder[0] != '\0')
+    {
+        Folder = TestFolder;
+    }
+    else if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_DESKTOPDIRECTORY, nullptr, SHGFP_TYPE_CURRENT, Desktop)))
     {
         Folder = stdstr().FromUTF16(Desktop);
     }
@@ -412,6 +418,10 @@ void CNetplayStartScreen::OnSaveLogs(UINT /*Code*/, int /*Id*/, CWindow /*Contro
         return;
     }
     SetStatus("Saved " + CPath(Zip).GetNameExtension() + " on your Desktop. Send that file with a note on what went wrong.");
+    if (TestFolder != nullptr && TestFolder[0] != '\0')
+    {
+        return;
+    }
     // Show it in Explorer, selected
     std::wstring Args = L"/select,\"" + stdstr(Zip).ToUTF16() + L"\"";
     ShellExecuteW(m_hWnd, L"open", L"explorer.exe", Args.c_str(), nullptr, SW_SHOWNORMAL);

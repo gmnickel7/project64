@@ -18,7 +18,7 @@ The server is a small UDP program (`Source/NetplayServer`). It only introduces p
 3. Networking > Virtual cloud networks > (the new network) > Security > the default security list > Add ingress rule: source CIDR `0.0.0.0/0`, IP protocol UDP, destination port `51065`.
 4. Copy the instance's public IP address into Rollback N64: Settings > Netplay > connect-code server.
 
-To update the server later, run the same `curl ... | sudo sh` line on the server (Oracle's Cloud Shell or SSH), or recreate the instance.
+To update the server later, reboot the instance (Compute > Instances > the instance > Reboot): on each boot it fetches and builds the latest server from the branch before starting it. Servers installed before this was added need the `curl ... | sudo sh` line run once on the server (over SSH), or the instance recreated.
 
 Caveat: Oracle can reclaim Always Free instances that stay nearly idle for 7 days (CPU, network and memory under 20%), which this server will be. Upgrading the account to Pay As You Go is reported to stop that while Always Free resources stay free; check Oracle's current terms.
 

@@ -260,7 +260,7 @@ void CMatchServer::Handle(const NetAddress & From, const uint8_t * Data, size_t 
         if (Relay.FirstUsedUs == 0)
         {
             Relay.FirstUsedUs = Now;
-            Log(Relay.Code, "relay for " + Relay.Code + " in use (the players' routers didn't connect them directly)");
+            Log(Relay.Code, "relay for " + Relay.Code + " in use (direct packets didn't get through, or a player hides their address)");
         }
         (From == Relay.Host ? Relay.ToJoiner : Relay.ToHost) += 1;
         Relay.Bytes += Size;

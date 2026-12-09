@@ -67,6 +67,9 @@ public:
     // HostWithCode/JoinWithCode. (Joining by address can't hide anything.)
     void SetHideAddress(bool Hide);
     std::string ConnectCode();
+    // The code this match was made with (kept after connecting), empty for
+    // a join by address
+    std::string MatchCode();
     std::string ServerProblem();
     // Sends a goodbye (best effort) and closes the socket
     void Close(const std::string & Reason);

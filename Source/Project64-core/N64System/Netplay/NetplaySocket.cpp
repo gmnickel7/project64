@@ -378,7 +378,8 @@ std::string NetplayScrubAddresses(const std::string & Text)
     while (i < Text.size())
     {
         // A dotted quad that doesn't continue a longer number or word
-        bool Start = (Text[i] >= '0' && Text[i] <= '9') && (i == 0 || !(isalnum((unsigned char)Text[i - 1]) || Text[i - 1] == '.'));
+        // (and not a version number like "Dev-4.0.0.133")
+        bool Start = (Text[i] >= '0' && Text[i] <= '9') && (i == 0 || !(isalnum((unsigned char)Text[i - 1]) || Text[i - 1] == '.' || Text[i - 1] == '-'));
         if (Start)
         {
             uint32_t Ip = 0;

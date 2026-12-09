@@ -259,6 +259,12 @@ std::string CNetplayLink::ConnectCode()
     return m_Registered || m_State == State_Connecting ? m_Code : std::string();
 }
 
+std::string CNetplayLink::MatchCode()
+{
+    std::lock_guard<std::recursive_mutex> Guard(m_Lock);
+    return m_UseServer ? m_Code : std::string();
+}
+
 std::string CNetplayLink::ServerProblem()
 {
     std::lock_guard<std::recursive_mutex> Guard(m_Lock);

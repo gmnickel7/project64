@@ -374,6 +374,8 @@ static void TestConnectCode()
     // Diagnostics log: addresses scrubbed, codes found
     CHECK(NetplayScrubAddresses("at 192.168.1.20:51064, 8.8.8.8 and 127.0.0.1") == "at <home network>:51064, <internet> and <this PC>");
     CHECK(NetplayScrubAddresses("version 4.0.0.6789 and 1.2.3.4.5 and v10.0.0.1") == "version 4.0.0.6789 and 1.2.3.4.5 and v10.0.0.1");
+    CHECK(NetplayScrubAddresses("version Dev-4.0.0.133-acf8528") == "version Dev-4.0.0.133-acf8528");
+    CHECK(NetplayScrubAddresses("(10.0.0.5)") == "(<home network>)");
     CHECK(NetplayScrubAddresses("100.70.1.2 0.0.0.1") == "<carrier NAT> <hidden>");
     std::vector<std::string> Found = NetplayMatch::FindCodes("code ABCD-1234, then WXYZ-0000, ABCD-1234 again; not XABCD-12345");
     CHECK(Found.size() == 2 && Found[0] == "WXYZ-0000" && Found[1] == "ABCD-1234");
@@ -546,6 +548,7 @@ static void TestConnectCode()
     }
     remove(LogPath.c_str());
     CHECK(Events.find("link: connect code " + Code) != std::string::npos);
+    CHECK(Joiner.Link().MatchCode() == Code && Host.Link().MatchCode() == Code);
     CHECK(Events.find("link: connected (direct") != std::string::npos);
     CHECK(Events.find("link: connected (through the relay") != std::string::npos);
     CHECK(Events.find("UTC  link: closed while") != std::string::npos);

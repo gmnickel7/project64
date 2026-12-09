@@ -44,7 +44,7 @@ CNetplayDriver::CNetplayDriver(CN64System & System, const std::shared_ptr<CNetpl
         time_t Now = time(nullptr);
         char Stamp[32];
         strftime(Stamp, sizeof(Stamp), "%Y-%m-%d %H:%M:%S", gmtime(&Now));
-        std::string Code = m_Session->Link().ConnectCode();
+        std::string Code = m_Session->Link().MatchCode();
         LogLine(stdstr_f("info,0,,,,%s UTC; version %s; %s; code %s; other player %s; %s", Stamp, VER_FILE_VERSION_STR, m_Session->IsHost() ? "host" : "joiner",
                          Code.empty() ? "none (joined by address)" : Code.c_str(), m_Session->PeerNickname().c_str(), m_Session->Link().Relayed() ? "through the relay" : "direct"));
         NetplayLog("game: starting as %s against %s (code %s, input delay %u, %s, ping %.0f ms)", m_Session->IsHost() ? "host" : "joiner", m_Session->PeerNickname().c_str(),
@@ -409,8 +409,8 @@ void CNetplayDriver::KeepMatchLog()
     time_t Now = time(nullptr);
     char Stamp[32];
     strftime(Stamp, sizeof(Stamp), "%Y%m%d-%H%M%S", gmtime(&Now));
-    std::string Code = m_Session->Link().ConnectCode();
-    CPath Copy(History.GetDriveDirectory(), stdstr_f("%s-%s-%s.csv", Stamp, Code.empty() ? "direct" : Code.c_str(), m_Session->IsHost() ? "host" : "joiner").c_str());
+    std::string Code = m_Session->Link().MatchCode();
+    CPath Copy(History.GetDriveDirectory(), stdstr_f("%s-%s-%s%s.csv", Stamp, Code.empty() ? "address" : Code.c_str(), m_Session->IsHost() ? "host" : "joiner", m_Session->Link().Relayed() ? "-relay" : "").c_str());
     Current.CopyTo(Copy);
 
     std::vector<std::string> Kept;

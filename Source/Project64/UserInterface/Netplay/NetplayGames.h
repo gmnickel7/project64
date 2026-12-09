@@ -41,6 +41,12 @@ NetplayPickResult NetplayPickFile(HWND Parent, const std::string & StartFolder, 
 
 // Nickname from Settings > Netplay. Makes one up (Player1234) the first time.
 std::string NetplayNickname();
+// Saves the nickname; it is also kept in memory, so it holds for this run
+// even when the settings file can't be written
+void NetplaySetNickname(const std::string & Nickname);
+// Empty when Project64 can save settings and logs in its folder; otherwise
+// what the player should do (for example: unzip it first)
+std::string NetplayFolderProblem();
 Netplay::CompatInfo NetplayLocalCompatInfo(const NetplayGameFile & Game);
 // Joiner: puts the host's values into this game's settings for the online
 // session, remembering the joiner's own values (kept on disk until restored).

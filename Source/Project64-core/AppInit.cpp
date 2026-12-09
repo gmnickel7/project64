@@ -13,6 +13,9 @@
 #include <Project64-core/Plugins/Plugin.h>
 #include <Project64-core/Settings/DebugSettings.h>
 #include <Project64-core/Settings/GameSettings.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 static void FixDirectories(void);
 void SetTraceModuleNames(void);
@@ -235,6 +238,19 @@ bool AppInit(CNotification * Notify, const char * BaseDirectory, int argc, char 
         }
 
 #ifdef _WIN32
+        // Started again by a copy whose online match just ended: let that
+        // copy finish exiting first
+        const char * WaitPid = getenv("PJ64_NETPLAY_WAIT_PID");
+        if (WaitPid != nullptr && WaitPid[0] != '\0')
+        {
+            HANDLE Previous = OpenProcess(SYNCHRONIZE, FALSE, (DWORD)strtoul(WaitPid, nullptr, 10));
+            if (Previous != nullptr)
+            {
+                WaitForSingleObject(Previous, 15 * 1000);
+                CloseHandle(Previous);
+            }
+            SetEnvironmentVariableA("PJ64_NETPLAY_WAIT_PID", nullptr);
+        }
         // Netplay test runs (PJ64_NETPLAY_AUTO) start two copies on one PC on purpose
         if (g_Settings->LoadBool(Setting_CheckEmuRunning) && getenv("PJ64_NETPLAY_AUTO") == nullptr &&
             pjutil::TerminatedExistingExe())

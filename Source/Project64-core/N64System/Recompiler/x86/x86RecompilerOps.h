@@ -252,7 +252,6 @@ public:
     void CompileExecuteDelaySlotBP(void);
     static void ChangeDefaultRoundingModel();
     void OverflowDelaySlot(bool TestTimer);
-    void SignExtendGPRsForInterpreter();
     uint32_t ColdEntryOffset(void) const;
     uint32_t WarmEntryOffset(void) const;
 
@@ -290,7 +289,6 @@ private:
 
     static void x86CompilerBreakPoint();
     static void x86TestInterruptPending();
-    static void x86SignExtendGPRs();
     static void x86BreakPointDelaySlot();
     static void x86MemoryBreakPoint();
     static void x86TestReadBreakPoint8();

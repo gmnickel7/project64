@@ -1,0 +1,60 @@
+#!/bin/sh
+# Installs the Rollback N64 connect-code server on a fresh Ubuntu or Debian
+# server and keeps it running (systemd). Run as root, one line:
+#   curl -fsSL https://raw.githubusercontent.com/gmnickel7/project64/rollback-prototype/Source/NetplayServer/install.sh | sudo sh
+# Running it again updates the server to the latest code.
+set -e
+Repo=${NETPLAY_REPO:-https://github.com/gmnickel7/project64.git}
+Branch=${NETPLAY_BRANCH:-rollback-prototype}
+Port=${NETPLAY_PORT:-51065}
+Dir=/opt/rollback-n64
+
+apt-get update -qq
+DEBIAN_FRONTEND=noninteractive apt-get install -y -qq g++ git ca-certificates >/dev/null
+
+# Only the files the server needs, not the whole emulator
+rm -rf "$Dir/src"
+mkdir -p "$Dir"
+git clone -q --depth 1 --branch "$Branch" --filter=blob:none --sparse "$Repo" "$Dir/src"
+cd "$Dir/src"
+git sparse-checkout set Source/NetplayServer Source/Project64-core/N64System/Netplay
+sh Source/NetplayServer/build.sh
+install -m 755 Source/NetplayServer/netplay-server /usr/local/bin/rollback-n64-server
+
+id rollback-n64 >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin rollback-n64
+cat > /etc/systemd/system/rollback-n64-server.service <<UNIT
+[Unit]
+Description=Rollback N64 connect-code server
+After=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/rollback-n64-server $Port
+User=rollback-n64
+Restart=always
+RestartSec=2
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable -q rollback-n64-server
+systemctl restart rollback-n64-server
+
+# Oracle's Ubuntu images block incoming ports with iptables; open ours
+if command -v iptables >/dev/null 2>&1 && ! iptables -C INPUT -p udp --dport "$Port" -j ACCEPT 2>/dev/null; then
+    iptables -I INPUT 1 -p udp --dport "$Port" -j ACCEPT
+    if command -v netfilter-persistent >/dev/null 2>&1; then
+        netfilter-persistent save >/dev/null 2>&1 || true
+    fi
+fi
+
+sleep 1
+systemctl --no-pager --lines=3 status rollback-n64-server | head -n 5
+Ip=$(curl -fsS4 --max-time 5 https://ifconfig.me 2>/dev/null || echo "this server's public IP")
+echo
+echo "Done. In Rollback N64, Settings > Netplay > connect-code server: $Ip"
+echo "Also allow UDP port $Port in your cloud provider's firewall (Oracle: the subnet's security list)."

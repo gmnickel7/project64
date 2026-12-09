@@ -470,14 +470,31 @@ static std::string GlidenRomSection(const std::string & InternalName, bool Encod
 
 std::string GlidenSyncProblem(const std::string & MainIni, const std::string & CustomIni, const std::string & InternalName)
 {
-    // GLideN64's own defaults: per-game settings on, both copies on
-    int EnableCustom = 1, CopyColor = 2, CopyDepth = 2;
+    // Every GLideN64 setting that moves data between the graphics card and
+    // N64 memory, with GLideN64's own defaults. All must be off: copies back
+    // to RDRAM depend on the PC's GPU and timing, and "copy from RDRAM" turns
+    // off the fill writes the game sees, so both players must have the same.
+    struct COPY
+    {
+        const char * Key;
+        const char * Label;
+        int Value;
+    } Copies[] = {
+        {"copyToRDRAM", "Copy color buffer to RDRAM", 2},
+        {"copyDepthToRDRAM", "Copy depth buffer to RDRAM", 2},
+        {"copyAuxToRDRAM", "Copy auxiliary buffers to RDRAM", 0},
+        {"copyFromRDRAM", "Copy color buffer from RDRAM", 0},
+    };
+    const size_t Count = sizeof(Copies) / sizeof(Copies[0]);
+    int EnableCustom = 1;
     IniSections Main = ParseIni(MainIni);
     std::string Profile = "User";
     FindIniValue(Main, "General", "profile", Profile);
     ReadGlidenValue(Main, Profile, "generalEmulation", "enableCustomSettings", EnableCustom);
-    ReadGlidenValue(Main, Profile, "frameBufferEmulation", "copyToRDRAM", CopyColor);
-    ReadGlidenValue(Main, Profile, "frameBufferEmulation", "copyDepthToRDRAM", CopyDepth);
+    for (size_t i = 0; i < Count; i++)
+    {
+        ReadGlidenValue(Main, Profile, "frameBufferEmulation", Copies[i].Key, Copies[i].Value);
+    }
 
     if (EnableCustom != 0)
     {
@@ -487,23 +504,29 @@ std::string GlidenSyncProblem(const std::string & MainIni, const std::string & C
         {
             Section = GlidenRomSection(InternalName, true);
         }
-        ReadGlidenValue(Custom, Section, "frameBufferEmulation", "copyToRDRAM", CopyColor);
-        ReadGlidenValue(Custom, Section, "frameBufferEmulation", "copyDepthToRDRAM", CopyDepth);
+        for (size_t i = 0; i < Count; i++)
+        {
+            ReadGlidenValue(Custom, Section, "frameBufferEmulation", Copies[i].Key, Copies[i].Value);
+        }
     }
-    if (CopyColor == 0 && CopyDepth == 0)
+    std::vector<std::string> On;
+    for (size_t i = 0; i < Count; i++)
+    {
+        if (Copies[i].Value != 0)
+        {
+            On.push_back(std::string("\"") + Copies[i].Label + "\"");
+        }
+    }
+    if (On.empty())
     {
         return "";
     }
-    std::string Which = "\"Copy depth buffer to RDRAM\"";
-    if (CopyColor != 0 && CopyDepth != 0)
+    std::string Which;
+    for (size_t i = 0; i < On.size(); i++)
     {
-        Which = "\"Copy color buffer to RDRAM\" and \"Copy depth buffer to RDRAM\"";
+        Which += (i == 0 ? "" : (i + 1 == On.size() ? " and " : ", ")) + On[i];
     }
-    else if (CopyColor != 0)
-    {
-        Which = "\"Copy color buffer to RDRAM\"";
-    }
-    return "GLideN64's " + Which + " must be off for netplay (they make the two games drift apart). Turn them off in GLideN64's Frame buffer settings, or turn on its per-game settings.";
+    return "GLideN64's " + Which + (On.size() == 1 ? " must" : " must all") + " be off for netplay (they make the two games drift apart). Turn them off in GLideN64's Frame buffer settings, or turn on its per-game settings.";
 }
 
 SyncedSetting GlidenSyncSetting(const std::string & Problem)
@@ -686,7 +709,7 @@ LobbyLayout ComputeLobbyLayout(int ClientWidth, int ClientHeight, const DialogUn
     const int Left = MarginX, Right = W - MarginX;
     LobbyLayout L;
 
-    // Header: Lobby [code][Copy] .......... Ping 38 ms [Leave]
+    // Header: Lobby [code][Copy] Encrypted, code 1B99-... Ping 38 ms [Leave]
     int y = MarginY;
     L.Title = MakeRect(Left, y + TextOffset, u.X(28), TextH);
     // Wide enough for the host's address, e.g. "192.168.100.200:51064"
@@ -694,6 +717,8 @@ LobbyLayout ComputeLobbyLayout(int ClientWidth, int ClientHeight, const DialogUn
     L.Copy = MakeRect(L.Code.Right + GapX, y, u.X(40), ButtonH);
     L.Leave = MakeRect(Right - u.X(50), y, u.X(50), ButtonH);
     L.Ping = MakeRect(L.Leave.Left - GapX - u.X(80), y + TextOffset, u.X(80), TextH);
+    // The security code both players see (the link is encrypted)
+    L.Secure = MakeRect(L.Copy.Right + GapX, y + TextOffset, L.Ping.Left - GapX - (L.Copy.Right + GapX), TextH);
     y += ButtonH + GapY;
 
     // Banner row (errors, "you need file X"). Reserved even when empty so
@@ -745,6 +770,7 @@ std::vector<NamedRect> LobbyLeafControls(const LobbyLayout & L)
         {"Title", L.Title, -1},
         {"Code", L.Code, -1},
         {"Copy", L.Copy, -1},
+        {"Secure", L.Secure, -1},
         {"Ping", L.Ping, -1},
         {"Leave", L.Leave, -1},
         {"Banner", L.Banner, -1},

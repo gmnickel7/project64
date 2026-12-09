@@ -169,8 +169,9 @@ struct CompatResult
 CompatResult CheckCompatibility(const CompatInfo & Host, const CompatInfo & Joiner);
 
 // GLideN64 can copy what it drew back into N64 memory (copyToRDRAM,
-// copyDepthToRDRAM). That depends on the PC's graphics card and timing, so it
-// makes the two games drift apart. Netplay needs both off for the game. Each
+// copyDepthToRDRAM, copyAuxToRDRAM). That depends on the PC's graphics card
+// and timing, so it makes the two games drift apart; copyFromRDRAM changes
+// which fills reach N64 memory. Netplay needs all four off for the game. Each
 // player checks their own GLideN64.ini / GLideN64.custom.ini (the text of the
 // files; empty if missing) and sends the answer as the synced setting below,
 // so the other side can show it too.
@@ -278,7 +279,7 @@ enum
 struct LobbyLayout
 {
     // Header
-    LayoutRect Title, Code, Copy, Ping, Leave;
+    LayoutRect Title, Code, Copy, Secure, Ping, Leave;
     // Message banner, its own row under the header
     LayoutRect Banner;
     // Player cards, index 0 = port 1 (host, always left), 1 = port 2

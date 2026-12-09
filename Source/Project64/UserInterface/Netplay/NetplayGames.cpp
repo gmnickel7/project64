@@ -309,6 +309,12 @@ static std::string ReadTextFile(const std::string & Path)
 // GLideN64 (zilmar-spec build) keeps both ini files next to its DLL
 static std::string LocalGlidenSyncProblem(const NetplayGameFile & Game)
 {
+    // Testing frame buffer copies on purpose (with PJ64_NETPLAY_HASH_SKIP)
+    const char * Allow = getenv("PJ64_NETPLAY_ALLOW_GFX_COPY");
+    if (Allow != nullptr && Allow[0] == '1')
+    {
+        return "";
+    }
     CPath PluginDir(CPath(g_Settings->LoadStringVal(Directory_Plugin)).NormalizePath(CPath(CPath::MODULE_DIRECTORY)));
     CPath Dll((const char *)PluginDir, Netplay::LockedGfxPlugin);
     std::string Folder = Dll.GetDriveDirectory();

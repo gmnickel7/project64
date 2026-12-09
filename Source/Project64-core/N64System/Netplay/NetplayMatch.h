@@ -1,0 +1,114 @@
+#pragma once
+// The connect-code server ("matchmaking"), Slippi-style: the host asks it
+// for a code like PKMN-4821, the joiner types the code, and the server tells
+// each player the other's address and certificate fingerprint. Then both
+// send packets straight at each other (UDP hole punching), and the netplay
+// link checks that the DTLS certificate it got is the one the server named.
+//
+// The server never sees game traffic, only these small packets. It keeps
+// nothing on disk: a host is forgotten 30 seconds after its last keepalive.
+//
+// When the two routers won't pass packets directly, the joiner falls back
+// to the relay: link packets wrapped in Pkt_Relay go through the server,
+// which passes them on unchanged (still DTLS-encrypted end to end).
+//
+// All packets start with a type byte (0x30-0x3F, apart from the link's own
+// 1-10 and DTLS's 20-25) and MatchVersion.
+#include "NetplaySocket.h"
+#include <map>
+#include <random>
+#include <stdint.h>
+#include <string>
+#include <vector>
+
+namespace NetplayMatch
+{
+enum
+{
+    Version = 1,
+    DefaultPort = 51065,
+    // Host keepalive; also keeps the host's router mapping open
+    KeepaliveMs = 5000,
+    ForgetHostMs = 30000,
+    // Code guesses allowed per IP address per minute
+    LookupsPerMinute = 30,
+    // Relays: forgotten after this long without traffic; at most this many
+    RelayIdleMs = 60000,
+    MaxRelays = 256,
+    // A joiner that hears nothing from the host directly for this long also
+    // tries through the relay
+    RelayAfterMs = 2500,
+};
+
+enum PacketType
+{
+    Pkt_Register = 0x30,   // host: Str Code (empty: new), Str Fingerprint, Str LocalAddress
+    Pkt_Registered = 0x31, // server: Str Code
+    Pkt_Lookup = 0x32,     // joiner: Str Code, Str Fingerprint, Str LocalAddress
+    Pkt_Found = 0x33,      // server to joiner: Str Code, Str HostPublic, Str HostLocal, Str HostFingerprint, U32 RelayToken
+    Pkt_NotFound = 0x34,   // server to joiner: Str Code, Str Reason
+    Pkt_Incoming = 0x35,   // server to host: Str JoinerPublic, Str JoinerLocal, Str JoinerFingerprint, U32 RelayToken
+    Pkt_Refused = 0x36,    // server: Str Reason (wrong version, too many guesses)
+    Pkt_Unregister = 0x37, // host: Str Code (the lobby is full or closed)
+    Pkt_Relay = 0x38,      // either player: U32 RelayToken, then a link packet; passed on to the other
+};
+
+inline bool IsMatchPacket(const uint8_t * Data, size_t Size)
+{
+    return Size >= 3 && Data[0] >= 0x30 && Data[0] <= 0x3F;
+}
+} // namespace NetplayMatch
+
+class CMatchServer
+{
+public:
+    CMatchServer();
+
+    bool Open(uint16_t Port);
+    uint16_t LocalPort() const;
+    const std::string & LastError() const;
+    // Handles waiting packets and forgets silent hosts; waits up to WaitMs
+    // for the first packet
+    void Poll(int WaitMs);
+
+    size_t HostCount() const;
+    size_t RelayCount() const;
+    // Log lines ("registered ABCD-1234 ..."), for the server's console;
+    // addresses are not logged
+    std::vector<std::string> TakeLog();
+
+private:
+    CMatchServer(const CMatchServer &);
+    CMatchServer & operator=(const CMatchServer &);
+
+    struct HOST
+    {
+        NetAddress Public;
+        std::string Local;
+        std::string Fingerprint;
+        double LastUs;
+    };
+    struct RELAY
+    {
+        NetAddress Host, Joiner;
+        double LastUs;
+    };
+    struct GUESSES
+    {
+        double WindowStartUs;
+        uint32_t Count;
+    };
+
+    void Handle(const NetAddress & From, const uint8_t * Data, size_t Size, double Now);
+    void Send(const NetAddress & To, const std::vector<uint8_t> & Packet);
+    void Refuse(const NetAddress & To, const std::string & Reason);
+    std::string NewCode();
+
+    CUdpSocket m_Socket;
+    std::map<std::string, HOST> m_Hosts;
+    std::map<uint32_t, GUESSES> m_Guesses;
+    std::map<uint32_t, RELAY> m_Relays;
+    std::mt19937 m_Random;
+    std::vector<std::string> m_Log;
+    double m_LastSweepUs;
+};

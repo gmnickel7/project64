@@ -417,7 +417,8 @@ void CNetplayStartScreen::OnSaveLogs(UINT /*Code*/, int /*Id*/, CWindow /*Contro
         SetStatus("Could not save the logs: " + Error);
         return;
     }
-    SetStatus("Saved " + CPath(Zip).GetNameExtension() + " on your Desktop. Send that file with a note on what went wrong.");
+    bool OnDesktop = TestFolder == nullptr || TestFolder[0] == '\0';
+    SetStatus("Saved " + CPath(Zip).GetNameExtension() + (OnDesktop ? " on your Desktop" : " in " + Folder) + ". Send that file with a note on what went wrong.");
     if (TestFolder != nullptr && TestFolder[0] != '\0')
     {
         return;

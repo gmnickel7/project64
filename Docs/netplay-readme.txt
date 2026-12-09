@@ -21,6 +21,10 @@ Playing
   both of you see the same code.
 
 Good to know
+- The first time you Host or Join, Windows may ask whether Project64 may
+  use the network. Click "Allow access".
+- Both players need the same version of the game (for example both the US
+  release). The lobby says so if they differ.
 - The host is Player 1 and the joiner is Player 2. The host's save file is
   used for the match and is never changed by playing online.
 - Settings > Netplay has "Hide my IP address from the other player". With it

@@ -875,7 +875,7 @@ void CNetplayLink::PollLocked(double Now)
     }
     if ((m_State == State_Connected || m_State == State_Connecting) && (Now - m_LastHeardUs) / 1000.0 > m_TimeoutMs)
     {
-        CloseLocked(m_State == State_Connecting ? (m_Candidates.empty() ? "No answer from the connect-code server. Check your internet, or join with the host's address." : (m_UseServer ? "Could not reach the host. One of your routers may block direct connections; try joining with the host's address." : "No answer from the host. Check the address and that the host is in the lobby.")) : "Connection lost: nothing heard from the other player for a while.", false);
+        CloseLocked(m_State == State_Connecting ? (m_Candidates.empty() ? "No answer from the connect-code server. Check your internet, or join with the host's address." : (m_UseServer ? (m_RelayToken != 0 ? "Could not reach the host, directly or through the connect-code server. Check that the host is still in the lobby, then join again with a new code." : "Could not reach the host. One of your routers may block direct connections; try joining with the host's address.") : "No answer from the host. Check the address, that the host is in the lobby, and that UDP port 51064 is forwarded to the host's PC.")) : "Connection lost: nothing heard from the other player for a while.", false);
     }
 }
 

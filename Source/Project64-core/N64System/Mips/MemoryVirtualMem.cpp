@@ -149,7 +149,9 @@ bool CMipsMemoryVM::Initialize(void)
     {
         return true;
     }
-    m_RDRAM = (uint8_t *)AllocateAddressSpace(0x02000000, (void *)g_Settings->LoadDword(Setting_FixedRdramAddress));
+    // Write watch: rollback snapshots copy only the pages written since
+    // the snapshot they overwrite (CN64System::SaveStateToBuffer)
+    m_RDRAM = (uint8_t *)AllocateAddressSpace(0x02000000, (void *)g_Settings->LoadDword(Setting_FixedRdramAddress), true);
     if (m_RDRAM == nullptr)
     {
         WriteTrace(TraceN64System, TraceError, "Failed to reserve RDRAM (Size: 0x%X)", 0x02000000);

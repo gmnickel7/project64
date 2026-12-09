@@ -7,6 +7,20 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+bool NetplayTestOffscreen()
+{
+    const char * Value = getenv("PJ64_NETPLAY_OFFSCREEN");
+    return Value != nullptr && Value[0] == '1';
+}
+
+void NetplayMoveOffscreen(HWND Window)
+{
+    if (NetplayTestOffscreen() && Window != nullptr)
+    {
+        SetWindowPos(Window, HWND_BOTTOM, -32000, -32000, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+}
+
 bool NetplayReadGameFile(const std::string & Path, NetplayGameFile & Game)
 {
     // Only plain ROM files for now; zipped games are not looked inside (guess:
@@ -164,15 +178,64 @@ NetplayPickResult NetplayPickFile(HWND Parent, const std::string & StartFolder, 
     return RunPicker(Parent, StartFolder, false, Chosen);
 }
 
+static std::string g_NicknameThisRun;
+
 std::string NetplayNickname()
 {
+    if (Netplay::IsValidNickname(g_NicknameThisRun))
+    {
+        return g_NicknameThisRun;
+    }
     std::string Nickname = Netplay::FilterNickname(UISettingsLoadStringVal(Netplay_Nickname));
     if (!Netplay::IsValidNickname(Nickname))
     {
         Nickname = stdstr_f("Player%04u", (unsigned)(GetTickCount() % 10000));
         UISettingsSaveString(Netplay_Nickname, Nickname);
     }
+    // Kept for this run: if the settings file can't be written, a made-up
+    // name would otherwise change on every call
+    g_NicknameThisRun = Nickname;
     return Nickname;
+}
+
+void NetplaySetNickname(const std::string & Nickname)
+{
+    g_NicknameThisRun = Nickname;
+    UISettingsSaveString(Netplay_Nickname, Nickname);
+}
+
+std::string NetplayFolderProblem()
+{
+    CPath Here(CPath::MODULE_DIRECTORY);
+    std::string Folder = Here;
+    std::string Lower = Folder;
+    for (size_t i = 0; i < Lower.size(); i++)
+    {
+        Lower[i] = (char)tolower((unsigned char)Lower[i]);
+    }
+    // Started from inside the zip: Windows runs it from a temporary copy
+    bool InsideZip = Lower.find("\\temp\\") != std::string::npos && (Lower.find(".zip") != std::string::npos || Lower.find("\\temp1_") != std::string::npos);
+    CPath Config(g_Settings->LoadStringVal(SupportFile_SettingsDirectory).c_str(), "netplay-write-test.tmp");
+    if (!Config.DirectoryExists())
+    {
+        Config.DirectoryCreate();
+    }
+    FILE * Test = fopen(Config, "w");
+    bool Writable = Test != nullptr && fputs("test", Test) >= 0;
+    if (Test != nullptr)
+    {
+        Writable = fclose(Test) == 0 && Writable;
+        Config.Delete();
+    }
+    if (InsideZip)
+    {
+        return "Project64 is running from inside the zip file, so it can't save your nickname, controller or logs. Close it, right-click Project64-Netplay.zip, choose Extract All, and start Project64.exe from the extracted folder.";
+    }
+    if (!Writable)
+    {
+        return "Project64 can't save files in its folder (" + Folder + "), so your nickname, controller and logs won't be kept. Move the Project64-Netplay folder to Documents and start it from there.";
+    }
+    return std::string();
 }
 
 static std::string CpuTypeName(uint32_t Type)

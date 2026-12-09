@@ -34,6 +34,17 @@ int WINAPI WinMain(HINSTANCE /*hInstance*/, HINSTANCE /*hPrevInstance*/, LPSTR /
     {
         CoInitialize(nullptr);
         AppInit(&Notify(), CPath(CPath::MODULE_DIRECTORY), __argc, __argv);
+        // Rollback N64: a folder it can't write to (often: started from
+        // inside the zip) loses settings, nickname and logs. Say so before
+        // anything else, then stop.
+        std::string FolderProblem = NetplayFolderProblem();
+        if (!FolderProblem.empty() && NetplayAutoMode().empty())
+        {
+            MessageBoxW(nullptr, stdstr(FolderProblem).ToUTF16().c_str(), L"Rollback N64", MB_OK | MB_ICONWARNING);
+            AppCleanup();
+            CoUninitialize();
+            return 0;
+        }
         if (!g_Lang->IsLanguageLoaded())
         {
             WelcomeScreen().DoModal();

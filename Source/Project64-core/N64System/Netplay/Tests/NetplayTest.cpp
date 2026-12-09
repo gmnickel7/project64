@@ -161,8 +161,10 @@ static void TestDtls()
     QUEUE ToServer, ToClient;
     CNetplayDtls Server, Client;
     std::string Error;
-    CHECK(Server.Start(CNetplayDtls::Role_Server, [&](const uint8_t * Data, size_t Size) { ToClient.push_back(std::vector<uint8_t>(Data, Data + Size)); }, Error));
-    CHECK(Client.Start(CNetplayDtls::Role_Client, [&](const uint8_t * Data, size_t Size) { ToServer.push_back(std::vector<uint8_t>(Data, Data + Size)); }, Error));
+    CNetplayDtls::SENDER ServerSend = [&](const uint8_t * Data, size_t Size) { ToClient.push_back(std::vector<uint8_t>(Data, Data + Size)); };
+    CHECK(Server.Start(CNetplayDtls::Role_Server, ServerSend, Error));
+    CNetplayDtls::SENDER ClientSend = [&](const uint8_t * Data, size_t Size) { ToServer.push_back(std::vector<uint8_t>(Data, Data + Size)); };
+    CHECK(Client.Start(CNetplayDtls::Role_Client, ClientSend, Error));
     std::vector<std::vector<uint8_t>> Plain;
     int Sent = 0;
     double End = CNetplayLink::NowUs() + 5000000;
@@ -218,7 +220,8 @@ static void TestDtls()
     // A third party with its own handshake cannot talk to the server
     CNetplayDtls Stranger;
     QUEUE FromStranger;
-    CHECK(Stranger.Start(CNetplayDtls::Role_Client, [&](const uint8_t * Data, size_t Size) { FromStranger.push_back(std::vector<uint8_t>(Data, Data + Size)); }, Error));
+    CNetplayDtls::SENDER StrangerSend = [&](const uint8_t * Data, size_t Size) { FromStranger.push_back(std::vector<uint8_t>(Data, Data + Size)); };
+    CHECK(Stranger.Start(CNetplayDtls::Role_Client, StrangerSend, Error));
     Plain.clear();
     while (!FromStranger.empty())
     {

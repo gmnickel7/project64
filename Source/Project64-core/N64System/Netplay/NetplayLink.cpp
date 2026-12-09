@@ -720,7 +720,8 @@ void CNetplayLink::StartSecuring(const NetAddress & Peer, CNetplayDtls::Role Rol
         m_Dtls.reset(new CNetplayDtls);
     }
     std::string Error;
-    if (!m_Dtls->Start(Role, [this](const uint8_t * Data, size_t Size) { SendDatagram(Data, Size); }, Error))
+    CNetplayDtls::SENDER Send = [this](const uint8_t * Data, size_t Size) { SendDatagram(Data, Size); };
+    if (!m_Dtls->Start(Role, Send, Error))
     {
         CloseLocked("Could not start a secure connection: " + Error, false);
     }

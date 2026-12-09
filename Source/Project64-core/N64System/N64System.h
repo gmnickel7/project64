@@ -109,6 +109,7 @@ public:
     bool SaveStateToBuffer(std::vector<uint8_t> & Buffer, ROLLBACK_SECTIONS * Sections = nullptr);
     // DirtyPages: RDRAM pages restored; CodePages: those of them that held compiled code
     bool LoadStateFromBuffer(const std::vector<uint8_t> & Buffer, uint32_t * DirtyPages = nullptr, uint32_t * CodePages = nullptr);
+    bool NoteRdramWrites(uint64_t Generation);
     void RollbackFrameEvent();
     // True while replaying frames behind the current one after a rollback: nothing is
     // drawn, no audio is sent to the plugin, and the speed limiter does not wait
@@ -236,6 +237,16 @@ private:
     bool m_SyncSystem;
     CRandom m_Random;
     CRollbackDriver * m_RollbackTest; // sync test or netplay, nullptr when rollback is off
+    // Rollback snapshots (N64SystemRollback.cpp): everything but RDRAM is
+    // written here first; RDRAM pages are copied only where they changed
+    // since the image already in the buffer (write-watch generations)
+    std::vector<uint8_t> m_RollbackHeader;
+    uint64_t m_RdramGeneration;
+    std::vector<std::vector<uint64_t>> m_RdramWritten; // per generation, a bit per 4 KB page
+    std::vector<void *> m_WrittenPages;
+    int m_RdramWatch;            // 1 working, -1 not available, 0 not tried yet
+    uint64_t m_RdramTrackedFrom; // first generation whose written pages are all known
+    std::vector<uint64_t> m_RdramUnion;
 
     // When syncing cores this is the PC where it last synced correctly
     uint64_t m_LastSuccessSyncPC[10];

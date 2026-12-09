@@ -48,11 +48,18 @@ static bool TranslateToMemProtect(int OsMemProtection, MEM_PROTECTION & memProte
 }
 #endif
 
-void * AllocateAddressSpace(size_t size, void * base_address)
+void * AllocateAddressSpace(size_t size, void * base_address, bool WriteWatch)
 {
 #ifdef _WIN32
-    return VirtualAlloc(base_address, size, MEM_RESERVE | MEM_TOP_DOWN, PAGE_NOACCESS);
+    DWORD Flags = MEM_RESERVE | MEM_TOP_DOWN | (WriteWatch ? MEM_WRITE_WATCH : 0);
+    void * Address = VirtualAlloc(base_address, size, Flags, PAGE_NOACCESS);
+    if (Address == nullptr && WriteWatch)
+    {
+        Address = VirtualAlloc(base_address, size, MEM_RESERVE | MEM_TOP_DOWN, PAGE_NOACCESS);
+    }
+    return Address;
 #else
+    (void)WriteWatch;
     void * ptr = mmap((void *)0, size, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0);
     if (ptr == MAP_FAILED)
     {
@@ -60,6 +67,29 @@ void * AllocateAddressSpace(size_t size, void * base_address)
     }
     msync(ptr, size, MS_SYNC | MS_INVALIDATE);
     return ptr;
+#endif
+}
+
+bool TakeWrittenPages(void * addr, size_t size, void ** Pages, size_t & Count, size_t & PageSize)
+{
+#ifdef _WIN32
+    ULONG_PTR Found = Count;
+    DWORD Granularity = 0;
+    if (GetWriteWatch(WRITE_WATCH_FLAG_RESET, addr, size, Pages, &Found, &Granularity) != 0)
+    {
+        Count = 0;
+        return false;
+    }
+    Count = (size_t)Found;
+    PageSize = Granularity;
+    return true;
+#else
+    (void)addr;
+    (void)size;
+    (void)Pages;
+    (void)PageSize;
+    Count = 0;
+    return false;
 #endif
 }
 

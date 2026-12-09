@@ -36,5 +36,9 @@ Good to know
 - Both players use the GLideN64 graphics plugin; it is set up already.
 
 Problems
-Report them at https://github.com/gmnickel7/project64/issues and attach the
-files in the Logs folder next to Project64.exe if there are any.
+If something goes wrong, close the game window, then click "Save logs for
+a bug report" on the start screen. It puts a zip file on your Desktop with
+what happened on your side and on the connect-code server (no IP
+addresses). Both players should do this, then send the zip files with a
+short note to the host, or attach them to an issue at
+https://github.com/gmnickel7/project64/issues

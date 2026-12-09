@@ -25,9 +25,13 @@ typedef int socklen_t;
 #endif
 
 #include "NetplaySocket.h"
+#include <ctype.h>
+#include <mutex>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 namespace
 {
@@ -343,4 +347,166 @@ bool CUdpSocket::Wait(int TimeoutMs)
     p.revents = 0;
     return poll(&p, 1, TimeoutMs) > 0;
 #endif
+}
+
+const char * NetAddressKind(const NetAddress & Address)
+{
+    uint32_t Ip = Address.Ip;
+    if (Ip == 0x00000001)
+    {
+        return "hidden";
+    }
+    if ((Ip >> 24) == 127)
+    {
+        return "this PC";
+    }
+    if (IsPrivateLan(Ip) || (Ip >> 16) == ((169 << 8) | 254))
+    {
+        return "home network";
+    }
+    if ((Ip >> 22) == ((100 << 2) | 1))
+    {
+        return "carrier NAT";
+    }
+    return "internet";
+}
+
+std::string NetplayScrubAddresses(const std::string & Text)
+{
+    std::string Out;
+    size_t i = 0;
+    while (i < Text.size())
+    {
+        // A dotted quad that doesn't continue a longer number or word
+        bool Start = (Text[i] >= '0' && Text[i] <= '9') && (i == 0 || !(isalnum((unsigned char)Text[i - 1]) || Text[i - 1] == '.'));
+        if (Start)
+        {
+            uint32_t Ip = 0;
+            size_t j = i;
+            int Parts = 0;
+            bool Ok = true;
+            while (Parts < 4)
+            {
+                size_t Digits = 0;
+                uint32_t Part = 0;
+                while (j < Text.size() && Text[j] >= '0' && Text[j] <= '9' && Digits < 4)
+                {
+                    Part = Part * 10 + (Text[j] - '0');
+                    j++;
+                    Digits++;
+                }
+                if (Digits == 0 || Digits > 3 || Part > 255)
+                {
+                    Ok = false;
+                    break;
+                }
+                Ip = (Ip << 8) | Part;
+                Parts++;
+                if (Parts < 4)
+                {
+                    if (j >= Text.size() || Text[j] != '.')
+                    {
+                        Ok = false;
+                        break;
+                    }
+                    j++;
+                }
+            }
+            if (Ok && (j == Text.size() || !(isalnum((unsigned char)Text[j]) || (Text[j] == '.' && j + 1 < Text.size() && isdigit((unsigned char)Text[j + 1])))))
+            {
+                NetAddress Address;
+                Address.Ip = Ip;
+                Out += std::string("<") + NetAddressKind(Address) + ">";
+                i = j;
+                continue;
+            }
+        }
+        Out += Text[i];
+        i++;
+    }
+    return Out;
+}
+
+namespace
+{
+std::mutex g_LogLock;
+FILE * g_LogFile = nullptr;
+} // namespace
+
+void NetplayLogOpen(const std::string & Path)
+{
+    std::lock_guard<std::mutex> Guard(g_LogLock);
+    if (g_LogFile != nullptr)
+    {
+        fclose(g_LogFile);
+        g_LogFile = nullptr;
+    }
+    if (Path.empty())
+    {
+        return;
+    }
+    // Kept small: past 1 MB, only the newest half stays
+    FILE * Old = fopen(Path.c_str(), "rb");
+    if (Old != nullptr)
+    {
+        fseek(Old, 0, SEEK_END);
+        long Size = ftell(Old);
+        if (Size > 1024 * 1024)
+        {
+            std::string Keep((size_t)(512 * 1024), '\0');
+            fseek(Old, Size - (long)Keep.size(), SEEK_SET);
+            Keep.resize(fread(&Keep[0], 1, Keep.size(), Old));
+            fclose(Old);
+            Old = nullptr;
+            size_t LineStart = Keep.find('\n');
+            FILE * Trimmed = fopen(Path.c_str(), "wb");
+            if (Trimmed != nullptr)
+            {
+                if (LineStart != std::string::npos)
+                {
+                    fwrite(Keep.data() + LineStart + 1, 1, Keep.size() - LineStart - 1, Trimmed);
+                }
+                fclose(Trimmed);
+            }
+        }
+        if (Old != nullptr)
+        {
+            fclose(Old);
+        }
+    }
+    g_LogFile = fopen(Path.c_str(), "ab");
+}
+
+void NetplayLog(const char * Format, ...)
+{
+    std::lock_guard<std::mutex> Guard(g_LogLock);
+    if (g_LogFile == nullptr)
+    {
+        return;
+    }
+    char Text[2048];
+    va_list Args;
+    va_start(Args, Format);
+    vsnprintf(Text, sizeof(Text), Format, Args);
+    va_end(Args);
+
+    time_t Now = time(nullptr);
+    struct tm Utc;
+#ifdef _WIN32
+    gmtime_s(&Utc, &Now);
+#else
+    gmtime_r(&Now, &Utc);
+#endif
+    char Stamp[32];
+    strftime(Stamp, sizeof(Stamp), "%Y-%m-%d %H:%M:%S", &Utc);
+    std::string Line = NetplayScrubAddresses(Text);
+    for (size_t i = 0; i < Line.size(); i++)
+    {
+        if (Line[i] == '\r' || Line[i] == '\n')
+        {
+            Line[i] = ' ';
+        }
+    }
+    fprintf(g_LogFile, "%s UTC  %s\r\n", Stamp, Line.c_str());
+    fflush(g_LogFile);
 }

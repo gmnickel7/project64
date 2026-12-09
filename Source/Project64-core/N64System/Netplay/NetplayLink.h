@@ -200,6 +200,11 @@ private:
     bool m_HideAddress; // "Hide my IP" (this player's choice)
     bool m_RelayOnly;   // joiner: no direct packets to the host at all
     double m_FoundUs;   // joiner: when the server named the host
+    bool m_TriedRelay;  // joiner: logged the first hello through the relay
+    // Link health for the diagnostics log
+    double m_LastHealthUs;
+    double m_LongestSilenceUs;
+    uint32_t m_Resends;
     double m_LastPunchUs;
     double m_LastHeardUs;
     double m_LastHelloUs;

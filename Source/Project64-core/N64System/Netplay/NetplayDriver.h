@@ -60,6 +60,11 @@ private:
     ROLLBACK_SECTIONS m_Sections;
     FILE * m_Log;
     FILE * m_InputFile; // PJ64_NETPLAY_INPUT: play a recording as this player's pad
+    // PJ64_NETPLAY_RECORD: every tick's final inputs (both players), written
+    // as a PJRI recording when the session ends, for offline replays
+    std::string m_RecordPath;
+    std::vector<uint32_t> m_Played; // 4 words per tick, tick 1 first
+    void RecordPlayed(uint64_t Tick, const uint32_t Buttons[4]);
     std::string m_FailMessage;
     bool m_SaveReceived; // joiner: the host's save is in (or failed)
     // RDRAM byte ranges [first, end) left out of the desync hash

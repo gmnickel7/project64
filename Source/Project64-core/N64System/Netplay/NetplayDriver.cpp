@@ -328,7 +328,8 @@ void CNetplayDriver::ShowStatus(const std::string & Text)
 
 void CNetplayDriver::SessionEnded(const std::string & Text)
 {
-    std::string Message = Text + " Close this window to go back to the start screen.";
+    // The status bar cuts long text, so the instruction comes first
+    std::string Message = "Close this window to play again. " + Text;
     g_Notify->DisplayMessage(0, Message.c_str());
     // An online game can't go on alone: pause it, and the player closes it.
     // The pause shows this message instead of "CPU paused".

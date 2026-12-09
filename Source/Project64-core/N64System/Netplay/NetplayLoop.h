@@ -198,7 +198,7 @@ private:
     // Pacing and time sync
     double m_PeriodUs;
     double m_NextDeadlineUs;
-    double m_SlowdownUs; // added to each tick's period while ahead
+    double m_SlowdownUs; // added to each tick's period (+1% while ahead, -1% while behind)
     uint32_t m_SyncStallTicks;
     uint64_t m_StartedTick; // newest live tick that got past pacing and stalls
     double m_StartedTickUs;

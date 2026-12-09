@@ -24,6 +24,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <thread>
+#include <unistd.h>
 
 static int g_Failures = 0;
 
@@ -370,6 +371,18 @@ static std::string LoopbackAddress(uint16_t Port)
 static void TestConnectCode()
 {
     printf("Connect code: host gets a code, joiner joins with it (directly, through the relay, with a hidden address), wrong codes and keys are refused\n");
+    // Diagnostics log: addresses scrubbed, codes found
+    CHECK(NetplayScrubAddresses("at 192.168.1.20:51064, 8.8.8.8 and 127.0.0.1") == "at <home network>:51064, <internet> and <this PC>");
+    CHECK(NetplayScrubAddresses("version 4.0.0.6789 and 1.2.3.4.5 and v10.0.0.1") == "version 4.0.0.6789 and 1.2.3.4.5 and v10.0.0.1");
+    CHECK(NetplayScrubAddresses("version Dev-4.0.0.133-acf8528") == "version Dev-4.0.0.133-acf8528");
+    CHECK(NetplayScrubAddresses("(10.0.0.5)") == "(<home network>)");
+    CHECK(NetplayScrubAddresses("100.70.1.2 0.0.0.1") == "<carrier NAT> <hidden>");
+    std::vector<std::string> Found = NetplayMatch::FindCodes("code ABCD-1234, then WXYZ-0000, ABCD-1234 again; not XABCD-12345");
+    CHECK(Found.size() == 2 && Found[0] == "WXYZ-0000" && Found[1] == "ABCD-1234");
+    std::string LogPath = "/tmp/netplay-test-events-" + std::to_string((long)getpid()) + ".log";
+    remove(LogPath.c_str());
+    NetplayLogOpen(LogPath);
+
     CMatchServer Server;
     CHECK(Server.Open(0));
     std::atomic<bool> Stop(false);
@@ -504,6 +517,46 @@ static void TestConnectCode()
     CHECK(Answered);
     CHECK(WaitEvent(Fooled, CNetplaySession::Ev_Closed, e));
     CHECK(e.Text.find("Security check failed") != std::string::npos);
+
+    // The server hands out what it logged about each code
+    std::vector<std::string> Codes;
+    Codes.push_back(Code);
+    Codes.push_back(RelayCode);
+    Codes.push_back("QQQQ-9999");
+    std::string ServerLog = NetplayMatch::FetchServerLog(ServerAddress, Codes, 2000);
+    CHECK(ServerLog.find("registered " + Code) != std::string::npos);
+    CHECK(ServerLog.find("introduced a player to " + Code) != std::string::npos);
+    CHECK(ServerLog.find("relay for " + RelayCode + " in use") != std::string::npos);
+    CHECK(ServerLog.find("== QQQQ-9999 ==\n(nothing logged") != std::string::npos);
+    CHECK(ServerLog.find("127.0.0.1") == std::string::npos);
+    NetAddress Nobody;
+    NetParseAddress("127.0.0.1", Fake.LocalPort(), Nobody);
+    CHECK(NetplayMatch::FetchServerLog(Nobody, Codes, 300).find("(no answer") != std::string::npos);
+
+    NetplayLogOpen("");
+    FILE * LogFile = fopen(LogPath.c_str(), "rb");
+    std::string Events;
+    if (LogFile != nullptr)
+    {
+        char Buffer[4096];
+        size_t Got;
+        while ((Got = fread(Buffer, 1, sizeof(Buffer), LogFile)) > 0)
+        {
+            Events.append(Buffer, Got);
+        }
+        fclose(LogFile);
+    }
+    remove(LogPath.c_str());
+    CHECK(Events.find("link: connect code " + Code) != std::string::npos);
+    CHECK(Joiner.Link().MatchCode() == Code && Host.Link().MatchCode() == Code);
+    CHECK(Events.find("link: connected (direct") != std::string::npos);
+    CHECK(Events.find("link: connected (through the relay") != std::string::npos);
+    CHECK(Events.find("UTC  link: closed while") != std::string::npos);
+    CHECK(Events.find("127.0.0.1") == std::string::npos);
+    if (g_Failures != 0 || getenv("NETPLAY_TEST_SHOW_LOGS") != nullptr)
+    {
+        printf("%s\n---\n%s\n", ServerLog.c_str(), Events.c_str());
+    }
 
     Stop = true;
     ServerThread.join();

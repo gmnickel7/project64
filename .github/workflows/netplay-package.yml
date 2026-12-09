@@ -5,6 +5,8 @@ name: Netplay package
 on:
   push:
     branches: [rollback-prototype]
+  pull_request:
+    branches: [rollback-prototype]
   workflow_dispatch:
 
 jobs:

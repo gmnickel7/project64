@@ -5,8 +5,31 @@
 #include "UserInterface/WelcomeScreen.h"
 #include <Project64-core/AppInit.h>
 
+// Starts this program again with no game, so it opens the netplay start
+// screen. The new copy waits for this one to exit first (AppInit), so it
+// doesn't ask to close it.
+static void RelaunchToStartScreen()
+{
+    wchar_t Path[MAX_PATH];
+    if (GetModuleFileNameW(nullptr, Path, MAX_PATH) == 0)
+    {
+        return;
+    }
+    SetEnvironmentVariableW(L"PJ64_NETPLAY_WAIT_PID", stdstr_f("%u", GetCurrentProcessId()).ToUTF16().c_str());
+    std::wstring CommandLine = std::wstring(L"\"") + Path + L"\"";
+    STARTUPINFOW Startup = {sizeof(Startup)};
+    PROCESS_INFORMATION Process = {};
+    if (CreateProcessW(Path, &CommandLine[0], nullptr, nullptr, FALSE, 0, nullptr, nullptr, &Startup, &Process))
+    {
+        CloseHandle(Process.hThread);
+        CloseHandle(Process.hProcess);
+    }
+}
+
 int WINAPI WinMain(HINSTANCE /*hInstance*/, HINSTANCE /*hPrevInstance*/, LPSTR /*lpszArgs*/, int /*nWinMode*/)
 {
+    // An online match ended (its window closed): back to the start screen
+    bool BackToStartScreen = false;
     try
     {
         CoInitialize(nullptr);
@@ -84,6 +107,8 @@ int WINAPI WinMain(HINSTANCE /*hInstance*/, HINSTANCE /*hPrevInstance*/, LPSTR /
             NetplayLaunch Launch = StartScreen.Run();
             if (Launch.Play)
             {
+                // Unattended test runs (PJ64_NETPLAY_AUTO) just exit
+                BackToStartScreen = getenv("PJ64_NETPLAY_AUTO") == nullptr;
                 // Netplay plays without Project64's menu bar; its keyboard
                 // shortcuts still work.
                 MainWindow.HideMenuBar();
@@ -120,5 +145,9 @@ int WINAPI WinMain(HINSTANCE /*hInstance*/, HINSTANCE /*hPrevInstance*/, LPSTR /
     }
     AppCleanup();
     CoUninitialize();
+    if (BackToStartScreen)
+    {
+        RelaunchToStartScreen();
+    }
     return true;
 }

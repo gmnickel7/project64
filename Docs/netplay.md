@@ -50,12 +50,13 @@ Code: `Source/Project64-core/N64System/Netplay/`. Spec: the "Rollback Netplay fo
 - Speed (test PC, Stadium 2): a replayed VI costs about 3.6 ms on the x64 interpreter and about 2.4 ms on the 32-bit x86 recompiler with GLideN64 (CPU 1.19 ms instead of 2.62). A 10-minute two-copy run on the 32-bit build (30 ms lag): 0 desyncs, resim avg 4.4-5.0 ms, max 11 ms.
 - `PJ64_PROFILE_BLOCKS=file`: opt-in profiler of the recompiler's lookup dispatcher (not hit when Stadium 2 runs on the interpreter or the validating dispatcher).
 
+## Packaging
+`Source\Script\package_netplay.cmd` (double-click, or run from a Developer prompt) builds the 32-bit Release app and GLideN64, then writes `Package\Project64-Netplay.zip`: Project64.exe, Config and Lang files, GLideN64 with its per-game ini, Project64-Audio, Project64-RSP and Project64-Input (N-Rage if Project64-Input did not build). A first-run `Config\Project64.cfg` picks GLideN64 and that input plugin. Players unzip it anywhere and start Project64.exe, which opens the netplay start screen.
+
 ## Tests without Windows
 `sh Source/Project64-core/N64System/Netplay/Tests/run_tests.sh` builds the netplay files with g++ and runs: input bookkeeping, wire format, the UDP link with loss, and whole sessions between two deterministic fake machines over localhost with simulated lag, jitter and loss (unpaced and real time). It checks both machines end with identical history and that a diverging machine is caught as a desync.
 
 ## Guesses and gaps
 - Transport is a small built-in reliable/unreliable layer over UDP, not ENet (keeps the build free of a new library; swappable).
 - The player behind does not speed up; only the player ahead slows (Slippi does both).
-- Rollbacks are not skipped when the game didn't read the pad on the mispredicted ticks (design doc idea, later).
-- Joiner-side "Match host settings" values are still not pushed into the emulator; on one PC both copies share settings anyway.
-- No NAT traversal or connect-code server yet; internet play needs the host's UDP port forwarded. DTLS is a later milestone.
+- Not yet tested between two homes on different networks (all runs so far: two copies on the test PC, direct or through the cloud relay).

@@ -22,7 +22,7 @@ Code: `Source/Project64-core/N64System/Netplay/`. Spec: the "Rollback Netplay fo
 
 ## Connect codes
 
-- Settings > Netplay > connect-code server (host name or IP, port 51065 by default). Empty means play by address only, as before.
+- Settings > Netplay > connect-code server (host name or IP, port 51065 by default). The default is the project's server on Oracle Cloud (146.235.193.237). Empty means play by address only.
 - With a server set, the host's lobby shows a code like `PKMN-4821` once the server answers (the address still works too). The joiner types the code; the server tells each player the other's public and local address and certificate fingerprint, both send packets at each other (UDP hole punching), and after the DTLS handshake each side checks that the other's certificate is the one the server named.
 - The code stops working when Player 2 connects or 30 s after the host's last keepalive (sent every 5 s). 30 code lookups per IP per minute.
 - Server program: `Source/NetplayServer` (`sh build.sh`, then `./netplay-server [port]`). Linux or macOS, no disk or database; logs codes, never addresses. Protocol in `NetplayMatch.h`.

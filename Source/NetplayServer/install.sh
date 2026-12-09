@@ -10,8 +10,12 @@ Branch=${NETPLAY_BRANCH:-rollback-prototype}
 Port=${NETPLAY_PORT:-51065}
 Dir=/opt/rollback-n64
 
-apt-get update -qq
-DEBIAN_FRONTEND=noninteractive apt-get install -y -qq g++ git ca-certificates >/dev/null
+# Build tools, only when missing (a rerun doesn't touch apt). Waits up to
+# 15 minutes for Ubuntu's automatic updates, which hold apt's lock after boot.
+if ! command -v g++ >/dev/null 2>&1 || ! command -v git >/dev/null 2>&1; then
+    apt-get -o DPkg::Lock::Timeout=900 update -qq
+    DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=900 install -y -qq g++ git ca-certificates >/dev/null
+fi
 
 # Only the files the server needs, not the whole emulator
 rm -rf "$Dir/src"

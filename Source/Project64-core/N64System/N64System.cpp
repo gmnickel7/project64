@@ -644,6 +644,13 @@ void CN64System::RunLoadedImage(void)
     if (getenv("PJ64_ROLLBACK_INPUT_RECORD") != nullptr || getenv("PJ64_ROLLBACK_INPUT_PLAY") != nullptr)
     {
         Seed = 0x5EED1234;
+        // PJ64_ROLLBACK_SEED: replay a netplay recording (PJ64_NETPLAY_RECORD)
+        // with the seed that session used
+        const char * FixedSeed = getenv("PJ64_ROLLBACK_SEED");
+        if (FixedSeed != nullptr && FixedSeed[0] != '\0')
+        {
+            Seed = (uint32_t)strtoul(FixedSeed, nullptr, 0);
+        }
     }
     // Both netplay machines must power on identically, so the host picks the seed
     std::shared_ptr<CNetplaySession> Netplay = CNetplaySession::Active();

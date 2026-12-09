@@ -12,6 +12,16 @@
 #include <Project64-core/N64System/Rollback/RollbackDriver.h>
 #include <stdio.h>
 
+// Diagnostics for bug reports from real matches (no IP addresses kept):
+// Logs/netplay-events.log (what happened, with UTC times) and the last
+// matches' detailed logs in Logs/netplay-history.
+// Opens the events log; call once when the app starts.
+void NetplayOpenEventLog(const std::string & AppInfo);
+// Zips the netplay logs, what the connect-code server logged about the
+// recent codes (Server may be empty) and Info into Folder. Returns the
+// zip's path, or empty with Error.
+std::string NetplaySaveBugReport(const std::string & Folder, const std::string & Server, const std::string & Info, std::string & Error);
+
 class CNetplayDriver :
     public CRollbackDriver,
     private INetplayMachine
@@ -70,4 +80,7 @@ private:
     // RDRAM byte ranges [first, end) left out of the desync hash
     // (PJ64_NETPLAY_HASH_SKIP, for testing frame buffer copies)
     std::vector<std::pair<uint32_t, uint32_t>> m_HashSkip;
+    // A once-a-minute summary in the events log
+    uint64_t m_SummaryTick, m_SummaryRollbacks, m_SummaryStalls, m_SummaryRollbackTicks;
+    void KeepMatchLog();
 };

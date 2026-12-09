@@ -35,6 +35,7 @@ BOOL CNetplayLobbyDlg::OnInitDialog(CWindow /*Focus*/, LPARAM /*InitParam*/)
     HICON Icon = LoadIcon(GetModuleHandle(nullptr), MAKEINTRESOURCE(IDI_PJ64_Icon));
     SetIcon(Icon, TRUE);
     SetIcon(Icon, FALSE);
+    NetplayLog("lobby: opened as %s, nickname %s, game %s", m_IsHost ? "host" : "joiner", NetplayNickname().c_str(), m_IsHost ? m_Game.DisplayName.c_str() : "(the host's)");
 
     LOGFONT LogFont = {0};
     CFontHandle(GetFont()).GetLogFont(&LogFont);
@@ -204,6 +205,11 @@ void CNetplayLobbyDlg::SetButtonText(int Id, const std::string & Text)
 
 void CNetplayLobbyDlg::SetBanner(const std::string & Text)
 {
+    std::map<int, std::string>::iterator Known = m_Texts.find(IDC_NP_LOBBY_BANNER);
+    if (Known == m_Texts.end() || Known->second != Text)
+    {
+        NetplayLog("lobby says: %s", Text.c_str());
+    }
     SetText(IDC_NP_LOBBY_BANNER, Text);
 }
 
@@ -433,6 +439,15 @@ void CNetplayLobbyDlg::PeerConnected()
 void CNetplayLobbyDlg::PeerInfoArrived(const NetplayPeerInfo & Info)
 {
     m_Peer = FromPeerInfo(Info);
+    {
+        std::string Settings;
+        for (size_t i = 0; i < m_Peer.Settings.size(); i++)
+        {
+            Settings += (i == 0 ? "" : ", ") + m_Peer.Settings[i].Key + "=" + m_Peer.Settings[i].Value;
+        }
+        NetplayLog("lobby: other player %s, version %s, graphics %s, game %s (%08X-%08X), settings: %s", m_Peer.Nickname.c_str(), m_Peer.EmulatorVersion.c_str(),
+                   m_Peer.GfxPlugin.c_str(), m_Peer.RomName.c_str(), m_Peer.RomCrc1, m_Peer.RomCrc2, Settings.c_str());
+    }
     if (m_IsHost)
     {
         RunCompatibilityCheck();
@@ -635,6 +650,7 @@ void CNetplayLobbyDlg::RunCompatibilityCheck()
     CNetplayMatchHostDlg Popup(Host.Nickname, Result.Changes);
     INT_PTR Answer = Popup.DoModal(m_hWnd);
     m_PopupOpen = false;
+    NetplayLog("lobby: %s the host's settings (%u changes)", Answer == IDOK ? "accepted" : "declined", (unsigned)Result.Changes.size());
     if (Answer != IDOK)
     {
         OnLeave(0, IDC_NP_LOBBY_LEAVE, nullptr);
@@ -665,6 +681,7 @@ void CNetplayLobbyDlg::Launch()
     // Both lobbies close and both players load the game. The emulator picks
     // the session up from here (CNetplaySession::Active) when the game boots.
     m_State.Starting = true;
+    NetplayLog("lobby: starting the game (input delay %d)", m_InputDelay);
     FillSaveList(m_IsHost ? "sending when the game boots" : "receiving when the game boots");
     Refresh();
     KillTimer(NetTimerId);
@@ -698,6 +715,7 @@ void CNetplayLobbyDlg::OnCopy(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)
 
 void CNetplayLobbyDlg::OnLeave(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)
 {
+    NetplayLog("lobby: left");
     m_Result = NetplayLaunch();
     EndDialog(IDCANCEL);
 }

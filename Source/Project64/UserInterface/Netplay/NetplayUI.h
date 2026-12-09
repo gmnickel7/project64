@@ -65,6 +65,7 @@ public:
         COMMAND_ID_HANDLER_EX(IDC_NP_HOST, OnHost);
         COMMAND_ID_HANDLER_EX(IDC_NP_JOIN, OnJoin);
         COMMAND_ID_HANDLER_EX(IDC_NP_SETTINGS, OnSettings);
+        COMMAND_ID_HANDLER_EX(IDC_NP_SAVE_LOGS, OnSaveLogs);
         COMMAND_HANDLER_EX(IDC_NP_START_NICK, EN_CHANGE, OnNicknameChange);
         COMMAND_ID_HANDLER_EX(IDCANCEL, OnQuit);
         NOTIFY_HANDLER_EX(IDC_NP_START_STATUS, NM_CLICK, OnLinkClick);
@@ -82,6 +83,7 @@ private:
     void OnHost(UINT Code, int Id, CWindow Control);
     void OnJoin(UINT Code, int Id, CWindow Control);
     void OnSettings(UINT Code, int Id, CWindow Control);
+    void OnSaveLogs(UINT Code, int Id, CWindow Control);
     void OnNicknameChange(UINT Code, int Id, CWindow Control);
     bool SaveNickname();
     void OnQuit(UINT Code, int Id, CWindow Control);

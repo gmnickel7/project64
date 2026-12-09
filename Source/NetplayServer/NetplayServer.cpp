@@ -40,10 +40,7 @@ int main(int argc, char ** argv)
         std::vector<std::string> Log = Server.TakeLog();
         for (size_t i = 0; i < Log.size(); i++)
         {
-            char Stamp[32];
-            time_t Now = time(nullptr);
-            strftime(Stamp, sizeof(Stamp), "%Y-%m-%d %H:%M:%S", gmtime(&Now));
-            printf("%s UTC  %s  (%u open lobbies)\n", Stamp, Log[i].c_str(), (unsigned)Server.HostCount());
+            printf("%s  (%u open lobbies, %u relays)\n", Log[i].c_str(), (unsigned)Server.HostCount(), (unsigned)Server.RelayCount());
         }
         if (!Log.empty())
         {

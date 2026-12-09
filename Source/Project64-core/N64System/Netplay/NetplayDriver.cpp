@@ -36,6 +36,12 @@ CNetplayDriver::CNetplayDriver(CN64System & System, const std::shared_ptr<CNetpl
 
     // Unattended tests: this player's pad comes from an input recording
     // (the sync test's .pjri format: "PJRI", then 4 x uint32 per tick)
+    const char * RecordPath = getenv("PJ64_NETPLAY_RECORD");
+    if (RecordPath != nullptr && RecordPath[0] != '\0')
+    {
+        m_RecordPath = RecordPath;
+        LogLine("record,0,,,," + m_RecordPath + " (written when the session ends; seed " + std::to_string(m_Session->Seed()) + ")");
+    }
     const char * InputPath = getenv("PJ64_NETPLAY_INPUT");
     if (InputPath != nullptr && InputPath[0] != '\0')
     {
@@ -101,6 +107,19 @@ CNetplayDriver::~CNetplayDriver()
     {
         fclose(m_InputFile);
     }
+    if (!m_RecordPath.empty())
+    {
+        FILE * Record = fopen(m_RecordPath.c_str(), "wb");
+        if (Record != nullptr)
+        {
+            fwrite("PJRI", 1, 4, Record);
+            if (!m_Played.empty())
+            {
+                fwrite(m_Played.data(), sizeof(uint32_t), m_Played.size(), Record);
+            }
+            fclose(Record);
+        }
+    }
 }
 
 void CNetplayDriver::SyncSave()
@@ -164,6 +183,7 @@ void CNetplayDriver::OnViRefresh(uint32_t Buttons[4])
         m_Loop->EndSession(m_FailMessage); // the host's save never arrived
     }
     m_Loop->OnTickStart(Buttons);
+    RecordPlayed(m_Loop->Tick(), Buttons);
 }
 
 void CNetplayDriver::OnSafePoint()
@@ -239,6 +259,25 @@ uint64_t CNetplayDriver::HashState(const std::vector<uint8_t> & Data)
 void CNetplayDriver::SetTickInputs(const uint32_t Buttons[4])
 {
     memcpy(m_System.m_Buttons, Buttons, sizeof(m_System.m_Buttons));
+    if (m_Loop)
+    {
+        RecordPlayed(m_Loop->Tick(), Buttons);
+    }
+}
+
+void CNetplayDriver::RecordPlayed(uint64_t Tick, const uint32_t Buttons[4])
+{
+    if (m_RecordPath.empty() || Tick == 0 || Tick > 10000000)
+    {
+        return;
+    }
+    // A replay after a rollback overwrites what the tick had before
+    size_t At = (size_t)(Tick - 1) * 4;
+    if (m_Played.size() < At + 4)
+    {
+        m_Played.resize(At + 4, 0);
+    }
+    memcpy(&m_Played[At], Buttons, sizeof(uint32_t) * 4);
 }
 
 int CNetplayDriver::TakePadRead()

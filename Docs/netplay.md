@@ -58,5 +58,5 @@ Code: `Source/Project64-core/N64System/Netplay/`. Spec: the "Rollback Netplay fo
 
 ## Guesses and gaps
 - Transport is a small built-in reliable/unreliable layer over UDP, not ENet (keeps the build free of a new library; swappable).
-- The player behind does not speed up; only the player ahead slows (Slippi does both).
+- Time sync: the player ahead runs 1% slow and the player behind 1% fast (as Slippi). With lag into one side only, the fast side used to settle about 1.3 ticks ahead; with both adjusting it settles near even (Linux test).
 - Not yet tested between two homes on different networks (all runs so far: two copies on the test PC, direct or through the cloud relay).

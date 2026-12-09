@@ -318,12 +318,16 @@ void CNetplayLoop::TimeSyncUpdate()
     }
     else if (AheadUs > 8000)
     {
-        // Ahead: run 1% slow until the next check. Guess: the player behind
-        // doesn't speed up (Slippi does, by up to 1%); the one ahead slowing
-        // down closes the gap the same way.
+        // Ahead: run 1% slow until the next check
         m_SlowdownUs = m_PeriodUs * 0.01;
     }
-    if (m_SyncStallTicks > 0 || m_SlowdownUs > 0)
+    else if (AheadUs < -8000)
+    {
+        // Behind: run 1% fast until the next check, as Slippi does, so both
+        // sides close the gap and the one ahead stalls less often
+        m_SlowdownUs = -m_PeriodUs * 0.01;
+    }
+    if (m_SyncStallTicks > 0 || m_SlowdownUs != 0)
     {
         Log("timesync,%llu,%.2f,%u,%.0f,ticks ahead / stall ticks / slowdown us", (unsigned long long)m_LiveTick, AheadTicks, m_SyncStallTicks, m_SlowdownUs);
     }

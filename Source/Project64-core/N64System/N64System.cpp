@@ -56,7 +56,10 @@ CN64System::CN64System(CPlugins * Plugins, uint32_t randomizer_seed, bool SavesR
     m_hPauseEvent(true),
     m_SyncSystem(SyncSystem),
     m_Random(randomizer_seed),
-    m_RollbackTest(nullptr)
+    m_RollbackTest(nullptr),
+    m_RdramGeneration(0),
+    m_RdramWatch(0),
+    m_RdramTrackedFrom(0)
 {
     WriteTrace(TraceN64System, TraceDebug, "Start");
     if (!SyncSystem)

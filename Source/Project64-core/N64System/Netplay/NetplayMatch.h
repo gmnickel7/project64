@@ -42,9 +42,9 @@ enum
 
 enum PacketType
 {
-    Pkt_Register = 0x30,   // host: Str Code (empty: new), Str Fingerprint, Str LocalAddress
+    Pkt_Register = 0x30,   // host: Str Code (empty: new), Str Fingerprint, Str LocalAddress, [U8 Flags]
     Pkt_Registered = 0x31, // server: Str Code
-    Pkt_Lookup = 0x32,     // joiner: Str Code, Str Fingerprint, Str LocalAddress
+    Pkt_Lookup = 0x32,     // joiner: Str Code, Str Fingerprint, Str LocalAddress, [U8 Flags]
     Pkt_Found = 0x33,      // server to joiner: Str Code, Str HostPublic, Str HostLocal, Str HostFingerprint, U32 RelayToken
     Pkt_NotFound = 0x34,   // server to joiner: Str Code, Str Reason
     Pkt_Incoming = 0x35,   // server to host: Str JoinerPublic, Str JoinerLocal, Str JoinerFingerprint, U32 RelayToken
@@ -52,6 +52,29 @@ enum PacketType
     Pkt_Unregister = 0x37, // host: Str Code (the lobby is full or closed)
     Pkt_Relay = 0x38,      // either player: U32 RelayToken, then a link packet; passed on to the other
 };
+
+// Register/Lookup flags (a trailing byte; older clients send none)
+enum
+{
+    // "Hide my IP": the server shares no addresses for this match (either
+    // player asking is enough), so the two only talk through the relay
+    Flag_HideAddress = 0x01,
+};
+
+// A stand-in peer address for a player whose address is hidden: never sent
+// to directly (all traffic goes through the relay). One per relay token, so
+// two hidden joiners don't look alike.
+inline NetAddress HiddenPeerAddress(uint32_t RelayToken)
+{
+    NetAddress Address;
+    Address.Ip = 0x00000001; // 0.0.0.1, not routable
+    Address.Port = (uint16_t)(1 + RelayToken % 65535);
+    return Address;
+}
+inline bool IsHiddenPeerAddress(const NetAddress & Address)
+{
+    return Address.Ip == 0x00000001;
+}
 
 inline bool IsMatchPacket(const uint8_t * Data, size_t Size)
 {
@@ -86,6 +109,7 @@ private:
         NetAddress Public;
         std::string Local;
         std::string Fingerprint;
+        bool Hide;
         double LastUs;
     };
     struct RELAY

@@ -343,9 +343,13 @@ void CNetplayLobbyDlg::StartNetwork()
     uint16_t Port = DirectPort();
     NetAddress Server;
     bool HaveServer = ServerAddress(Server);
+    // "Hide my IP" (test switch PJ64_NETPLAY_HIDE=1 turns it on too)
+    const char * HideOverride = getenv("PJ64_NETPLAY_HIDE");
+    bool Hide = UISettingsLoadBool(Netplay_HideAddress) || (HideOverride != nullptr && HideOverride[0] == '1');
     if (m_IsHost)
     {
         m_Session.reset(new CNetplaySession(CNetplaySession::Role_Host));
+        m_Session->Link().SetHideAddress(Hide);
         m_ServerNote.clear();
         if (!(HaveServer ? m_Session->Link().HostWithCode(Port, Server) : m_Session->Host(Port)))
         {
@@ -368,6 +372,7 @@ void CNetplayLobbyDlg::StartNetwork()
 
     Netplay::JoinTarget Target = Netplay::ParseJoinText(m_Code);
     m_Session.reset(new CNetplaySession(CNetplaySession::Role_Joiner));
+    m_Session->Link().SetHideAddress(Hide);
     if (Target.What == Netplay::JoinTarget::ConnectCode)
     {
         if (!HaveServer)

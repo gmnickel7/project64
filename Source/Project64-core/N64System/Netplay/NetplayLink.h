@@ -62,6 +62,10 @@ public:
     // answers, and ServerProblem() says why when it can't.
     bool HostWithCode(uint16_t Port, const NetAddress & Server);
     bool JoinWithCode(const NetAddress & Server, const std::string & Code);
+    // "Hide my IP": with a connect code, neither player learns the other's
+    // address; everything goes through the server's relay. Set before
+    // HostWithCode/JoinWithCode. (Joining by address can't hide anything.)
+    void SetHideAddress(bool Hide);
     std::string ConnectCode();
     std::string ServerProblem();
     // Sends a goodbye (best effort) and closes the socket
@@ -158,6 +162,7 @@ private:
         double SinceUs;
     };
     void SendRaw(const std::vector<uint8_t> & Packet);
+    void ReplyTo(const NetAddress & From, const std::vector<uint8_t> & Packet);
     void SendControl(uint8_t Type, uint32_t Value = 0);
     void Connected(const NetAddress & Peer);
     void CloseLocked(const std::string & Reason, bool SayBye);
@@ -189,10 +194,12 @@ private:
     // Relay through the server (NetplayMatch.h), when direct packets don't
     // get through
     uint32_t m_RelayToken;
-    bool m_Relay;      // this connection goes through the relay
-    bool m_InRelay;    // the packet being handled came through the relay
-    bool m_ForceRelay; // test switch PJ64_NETPLAY_FORCE_RELAY=1
-    double m_FoundUs;  // joiner: when the server named the host
+    bool m_Relay;       // this connection goes through the relay
+    bool m_InRelay;     // the packet being handled came through the relay
+    bool m_ForceRelay;  // test switch PJ64_NETPLAY_FORCE_RELAY=1
+    bool m_HideAddress; // "Hide my IP" (this player's choice)
+    bool m_RelayOnly;   // joiner: no direct packets to the host at all
+    double m_FoundUs;   // joiner: when the server named the host
     double m_LastPunchUs;
     double m_LastHeardUs;
     double m_LastHelloUs;

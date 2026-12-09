@@ -172,6 +172,7 @@ void CMatchServer::Handle(const NetAddress & From, const uint8_t * Data, size_t 
         std::string Code = r.Str();
         std::string Fingerprint = r.Str();
         std::string Local = r.Str();
+        uint8_t Flags = r.Remaining() > 0 ? r.U8() : 0;
         if (r.Bad() || Fingerprint.size() != 64)
         {
             return;
@@ -194,6 +195,7 @@ void CMatchServer::Handle(const NetAddress & From, const uint8_t * Data, size_t 
         Host.Public = From;
         Host.Local = Local;
         Host.Fingerprint = Fingerprint;
+        Host.Hide = (Flags & Flag_HideAddress) != 0;
         Host.LastUs = Now;
 
         std::vector<uint8_t> Packet;
@@ -222,6 +224,7 @@ void CMatchServer::Handle(const NetAddress & From, const uint8_t * Data, size_t 
         std::string Code = r.Str();
         std::string Fingerprint = r.Str();
         std::string Local = r.Str();
+        uint8_t Flags = r.Remaining() > 0 ? r.U8() : 0;
         if (r.Bad() || Fingerprint.size() != 64)
         {
             return;
@@ -266,11 +269,13 @@ void CMatchServer::Handle(const NetAddress & From, const uint8_t * Data, size_t 
         Relay.Joiner = From;
         Relay.LastUs = Now;
 
+        // "Hide my IP" on either side: no addresses, relay only
+        bool Hide = Host.Hide || (Flags & Flag_HideAddress) != 0;
         w.U8(Pkt_Found);
         w.U16(Version);
         w.Str(Code);
-        w.Str(Host.Public.ToString());
-        w.Str(Host.Local);
+        w.Str(Hide ? std::string() : Host.Public.ToString());
+        w.Str(Hide ? std::string() : Host.Local);
         w.Str(Host.Fingerprint);
         w.U32(Token);
         Send(From, Packet);
@@ -279,11 +284,11 @@ void CMatchServer::Handle(const NetAddress & From, const uint8_t * Data, size_t 
         CNetWriter h(ToHost);
         h.U8(Pkt_Incoming);
         h.U16(Version);
-        h.Str(From.ToString());
-        h.Str(Local);
+        h.Str(Hide ? std::string() : From.ToString());
+        h.Str(Hide ? std::string() : Local);
         h.Str(Fingerprint);
         h.U32(Token);
         Send(Host.Public, ToHost);
-        m_Log.push_back("introduced a player to " + Code);
+        m_Log.push_back("introduced a player to " + Code + (Hide ? " (addresses hidden)" : ""));
     }
 }

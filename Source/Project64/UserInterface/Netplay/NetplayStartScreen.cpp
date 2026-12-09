@@ -91,15 +91,6 @@ BOOL CNetplayStartScreen::OnInitDialog(CWindow /*Focus*/, LPARAM /*InitParam*/)
     {
         LogOpened = true;
         NetplayOpenEventLog(stdstr_f("version %s, %s, %s", VER_FILE_VERSION_STR, sizeof(void *) == 8 ? "64-bit" : "32-bit", WindowsVersion().c_str()));
-        std::string Problem = NetplayFolderProblem();
-        if (!Problem.empty())
-        {
-            NetplayLog("start: %s", Problem.c_str());
-            if (NetplayAutoMode().empty())
-            {
-                MessageBox(stdstr(Problem).ToUTF16().c_str(), L"Rollback N64", MB_OK | MB_ICONWARNING);
-            }
-        }
     }
     RefreshPlayingAs();
     RescanFolder();

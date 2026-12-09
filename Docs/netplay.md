@@ -27,7 +27,8 @@ Code: `Source/Project64-core/N64System/Netplay/`. Spec: the "Rollback Netplay fo
 - The code stops working when Player 2 connects or 30 s after the host's last keepalive (sent every 5 s). 30 code lookups per IP per minute.
 - Server program: `Source/NetplayServer` (`sh build.sh`, then `./netplay-server [port]`). Linux or macOS, no disk or database; logs codes, never addresses. Protocol in `NetplayMatch.h`.
 - Relay: if the joiner hears nothing directly from the host 2.5 s after the server named it, it also says hello through the server, which passes packets on unchanged (still DTLS end to end). Whichever path answers first is used for the whole session; the lobby log/CSV can tell via `CNetplayLink::Relayed()`. Relays are forgotten after 60 s without traffic, at most 256 at once. `PJ64_NETPLAY_FORCE_RELAY=1` on the joiner skips direct packets (tests).
-- Not yet: hiding each player's IP from the other ("Hide my IP"; the server still shares addresses for the direct attempt), and encryption between players and the server (the fingerprints it hands out are only as safe as the path to the server).
+- Hide my IP (Settings > Netplay, or `PJ64_NETPLAY_HIDE=1`): with a connect code, the player sends a flag with Register/Lookup and leaves out its local address. If either player asks, the server sends both players empty addresses, and both talk only through the relay (a stand-in peer address `0.0.0.1` stands for the other player inside the link). A hiding host also ignores direct hellos. Joining by address can't hide anything. Needs the updated server (rerun the install line); an older server still shares addresses, though a hiding player then sends nothing directly itself.
+- Not yet: encryption between players and the server (the fingerprints it hands out are only as safe as the path to the server).
 
 ## Logs and test switches
 - `Logs/netplay-host.csv` / `netplay-joiner.csv`: rollbacks, stalls, time sync, hash checks. A desync writes `netplay-desync-<side>-<tick>.bin` (the local snapshot).
@@ -35,7 +36,7 @@ Code: `Source/Project64-core/N64System/Netplay/`. Spec: the "Rollback Netplay fo
 - `PJ64_NETPLAY_RECORD=<file.pjri>`: writes every tick's final inputs (both players) when the session ends; the CSV `record` line gives the seed. Replay it offline with `PJ64_ROLLBACK_INPUT_PLAY=<file>` and `PJ64_ROLLBACK_SEED=<seed>`.
 - `PJ64_NETPLAY_SEED=<number>` (host): fixed power-on seed, so a recorded run takes the same path every time.
 - GLideN64 frame buffer findings (Stadium 2, Eager Eevee minigame): the noisy background stays noisy with every copy setting, and is identical on both players, so it is not a copy problem. Color copies to RDRAM only touch the two 640x480 frame buffers (0x6D3F80, 0x76A000) and do not change game logic, but they roughly double replay cost; aux and depth copies do change the game's path; blue-noise dithering makes copies differ between players. So netplay requires copyToRDRAM, copyDepthToRDRAM, copyAuxToRDRAM and copyFromRDRAM all 0 (lobby check `GfxSync`).
-- Root cause of that noise: the x86 recompiler's 32-bit mode (rdb `32bit=1`) wrote back only the low word of each register. A block ending on the last word of a 4 KB page runs its delay slot on the interpreter, whose `SRA` reads the full 64-bit register, so stale high words corrupted the game's JPEG decode. The recompiler now writes sign or zero high words on write-back in 32-bit mode too. With that fix, `32bit=1` gives the same game path and results as `32bit=0` on the test PC (10.6-min run, 0 desyncs, clean background) and replays frames about 7-10% faster. Stadium 2 still ships with `32bit=0` in the rdb until it gets more testing.
+- Root cause of that noise: the x86 recompiler's 32-bit mode (rdb `32bit=1`) wrote back only the low word of each register. A block ending on the last word of a 4 KB page runs its delay slot on the interpreter, whose `SRA` reads the full 64-bit register, so stale high words corrupted the game's JPEG decode. The recompiler now writes sign or zero high words on write-back in 32-bit mode too. With that fix, `32bit=1` gives the same game path and results as `32bit=0` on the test PC (10.6-min run, 0 desyncs, clean background) and replays frames about 7-10% faster. Stadium 2 now uses `32bit=1` again.
 - `PJ64_NETPLAY_SIM=lag,jitter,loss` (ms, ms, %): simulate a bad connection on received packets, e.g. `40,8,2` on one PC.
 - `PJ64_NETPLAY_AUTO=host` or `join:127.0.0.1:51064`: unattended runs; both press Ready and the host Starts by itself.
 - `PJ64_NETPLAY_INPUT=file.pjri`: play a sync-test recording as this player's pad.
@@ -50,12 +51,13 @@ Code: `Source/Project64-core/N64System/Netplay/`. Spec: the "Rollback Netplay fo
 - Speed (test PC, Stadium 2): a replayed VI costs about 3.6 ms on the x64 interpreter and about 2.4 ms on the 32-bit x86 recompiler with GLideN64 (CPU 1.19 ms instead of 2.62). A 10-minute two-copy run on the 32-bit build (30 ms lag): 0 desyncs, resim avg 4.4-5.0 ms, max 11 ms.
 - `PJ64_PROFILE_BLOCKS=file`: opt-in profiler of the recompiler's lookup dispatcher (not hit when Stadium 2 runs on the interpreter or the validating dispatcher).
 
+## Packaging
+`Source\Script\package_netplay.cmd` (double-click, or run from a Developer prompt) builds the 32-bit Release app and GLideN64, then writes `Package\Project64-Netplay.zip`: Project64.exe, a player guide ("Read me.txt", from `Docs\netplay-readme.txt`), Config and Lang files, GLideN64 with its per-game ini, Project64-Audio, Project64-RSP and Project64-Input (N-Rage if Project64-Input did not build). A first-run `Config\Project64.cfg` picks English (so the stock welcome screen is skipped), GLideN64 and that input plugin. Players unzip it anywhere and start Project64.exe, which opens the netplay start screen.
+
 ## Tests without Windows
 `sh Source/Project64-core/N64System/Netplay/Tests/run_tests.sh` builds the netplay files with g++ and runs: input bookkeeping, wire format, the UDP link with loss, and whole sessions between two deterministic fake machines over localhost with simulated lag, jitter and loss (unpaced and real time). It checks both machines end with identical history and that a diverging machine is caught as a desync.
 
 ## Guesses and gaps
 - Transport is a small built-in reliable/unreliable layer over UDP, not ENet (keeps the build free of a new library; swappable).
-- The player behind does not speed up; only the player ahead slows (Slippi does both).
-- Rollbacks are not skipped when the game didn't read the pad on the mispredicted ticks (design doc idea, later).
-- Joiner-side "Match host settings" values are still not pushed into the emulator; on one PC both copies share settings anyway.
-- No NAT traversal or connect-code server yet; internet play needs the host's UDP port forwarded. DTLS is a later milestone.
+- Time sync: the player ahead runs 1% slow and the player behind 1% fast (as Slippi). In the Linux real-time test with lag into one side only, both sides now settle near even (the fast side used to sit about 1.3 ticks ahead). On the test PC (100 ms one way) the gap stayed about 1.4 ticks either way, because the one-way lag skews the estimate, with total rollback work about the same; the gain is for real clock drift.
+- Not yet tested between two homes on different networks (all runs so far: two copies on the test PC, direct or through the cloud relay).

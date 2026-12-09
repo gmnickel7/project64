@@ -84,6 +84,7 @@ BOOL CNetplayStartScreen::OnInitDialog(CWindow /*Focus*/, LPARAM /*InitParam*/)
     SetIcon(Icon, TRUE);
     SetIcon(Icon, FALSE);
 
+    NetplayMoveOffscreen(m_hWnd);
     NetplayApplyLockedGfxPlugin();
     static bool LogOpened = false;
     if (!LogOpened)
@@ -330,6 +331,11 @@ void CNetplayStartScreen::RunLobby(bool IsHost, const std::string & Code)
     {
         m_Launch = Result;
         EndDialog(IDOK);
+        return;
+    }
+    if (NetplayTestOffscreen())
+    {
+        ShowWindow(SW_SHOWNOACTIVATE);
         return;
     }
     ShowWindow(SW_SHOW);

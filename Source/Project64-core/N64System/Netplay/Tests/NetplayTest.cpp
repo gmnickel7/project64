@@ -369,7 +369,7 @@ static std::string LoopbackAddress(uint16_t Port)
 
 static void TestConnectCode()
 {
-    printf("Connect code: host gets a code, joiner joins with it (directly and through the relay), wrong codes and keys are refused\n");
+    printf("Connect code: host gets a code, joiner joins with it (directly, through the relay, with a hidden address), wrong codes and keys are refused\n");
     CMatchServer Server;
     CHECK(Server.Open(0));
     std::atomic<bool> Stop(false);
@@ -439,6 +439,35 @@ static void TestConnectCode()
     CHECK(Server.RelayCount() >= 1);
     RelayJoiner.Leave("test over");
     CHECK(WaitEvent(RelayHost, CNetplaySession::Ev_Closed, e));
+
+    // "Hide my IP" on one side: the server shares no addresses, both go
+    // through the relay, and neither link holds the other's real address
+    for (int HideSide = 0; HideSide < 2; HideSide++)
+    {
+        CNetplaySession HideHost(CNetplaySession::Role_Host);
+        HideHost.Link().SetHideAddress(HideSide == 0);
+        CHECK(HideHost.Link().HostWithCode(0, ServerAddress));
+        std::string HideCode;
+        for (int i = 0; i < 500 && HideCode.empty(); i++)
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            HideCode = HideHost.Link().ConnectCode();
+        }
+        CNetplaySession HideJoiner(CNetplaySession::Role_Joiner);
+        HideJoiner.Link().SetHideAddress(HideSide == 1);
+        CHECK(HideJoiner.Link().JoinWithCode(ServerAddress, HideCode));
+        CHECK(WaitEvent(HideJoiner, CNetplaySession::Ev_Connected, e));
+        CHECK(WaitEvent(HideHost, CNetplaySession::Ev_Connected, e));
+        CHECK(HideJoiner.Link().Relayed() && HideHost.Link().Relayed());
+        CHECK(NetplayMatch::IsHiddenPeerAddress(HideHost.Link().PeerAddress()));
+        CHECK(NetplayMatch::IsHiddenPeerAddress(HideJoiner.Link().PeerAddress()));
+        CHECK(!HideHost.Link().SecurityCode().empty() && HideHost.Link().SecurityCode() == HideJoiner.Link().SecurityCode());
+        Info.Nickname = "Hidden";
+        HideJoiner.SendInfo(Info);
+        CHECK(WaitEvent(HideHost, CNetplaySession::Ev_PeerInfo, e) && e.Info.Nickname == "Hidden");
+        HideJoiner.Leave("test over");
+        CHECK(WaitEvent(HideHost, CNetplaySession::Ev_Closed, e));
+    }
 
     // A server (or someone in between) that hands out the wrong key: the
     // joiner reaches the host but refuses it

@@ -39,6 +39,8 @@ CNetplayLink::CNetplayLink() :
     m_Relay(false),
     m_InRelay(false),
     m_ForceRelay(false),
+    m_HideAddress(false),
+    m_RelayOnly(false),
     m_FoundUs(0),
     m_LastHeardUs(0),
     m_LastHelloUs(0),
@@ -144,6 +146,7 @@ bool CNetplayLink::Host(uint16_t Port)
     m_Candidates.clear();
     m_RelayToken = 0;
     m_Relay = false;
+    m_RelayOnly = false;
     m_State = State_Listening;
     m_LastHeardUs = NowUs();
     Start();
@@ -171,6 +174,7 @@ bool CNetplayLink::Join(const NetAddress & HostAddress)
     m_Candidates.clear();
     m_RelayToken = 0;
     m_Relay = false;
+    m_RelayOnly = false;
     if (HostAddress.Valid())
     {
         m_Candidates.push_back(HostAddress);
@@ -231,6 +235,12 @@ bool CNetplayLink::JoinWithCode(const NetAddress & Server, const std::string & C
     return true;
 }
 
+void CNetplayLink::SetHideAddress(bool Hide)
+{
+    std::lock_guard<std::recursive_mutex> Guard(m_Lock);
+    m_HideAddress = Hide;
+}
+
 std::string CNetplayLink::ConnectCode()
 {
     std::lock_guard<std::recursive_mutex> Guard(m_Lock);
@@ -275,12 +285,13 @@ void CNetplayLink::PollServer(double Now)
             w.U16(NetplayMatch::Version);
             w.Str(m_Code);
             w.Str(m_Dtls->LocalFingerprint());
-            w.Str(LocalAddress());
+            w.Str(m_HideAddress ? std::string() : LocalAddress());
+            w.U8(m_HideAddress ? NetplayMatch::Flag_HideAddress : 0);
             SendDatagramTo(m_Server, Packet.data(), Packet.size());
         }
         // Open this side's router to every joiner the server named, for a
         // few seconds
-        if (Now - m_LastPunchUs >= 200000)
+        if (!m_HideAddress && Now - m_LastPunchUs >= 200000)
         {
             m_LastPunchUs = Now;
             for (size_t i = 0; i < m_Introduced.size(); i++)
@@ -309,7 +320,8 @@ void CNetplayLink::PollServer(double Now)
         w.U16(NetplayMatch::Version);
         w.Str(m_Code);
         w.Str(m_Dtls->LocalFingerprint());
-        w.Str(LocalAddress());
+        w.Str(m_HideAddress ? std::string() : LocalAddress());
+        w.U8(m_HideAddress ? NetplayMatch::Flag_HideAddress : 0);
         SendDatagramTo(m_Server, Packet.data(), Packet.size());
     }
 }
@@ -342,15 +354,25 @@ void CNetplayLink::HandleServer(const uint8_t * Data, size_t Size)
             break;
         }
         NetAddress Address;
-        if (NetParseAddress(Public, 0, Address) && Address.Valid())
+        // No address (one of us hides it) or hiding ours: relay only, so
+        // the host never sees a packet from our address
+        m_RelayOnly = Token != 0 && (m_HideAddress || Public.empty());
+        if (m_RelayOnly)
         {
-            m_Candidates.push_back(Address);
+            m_Candidates.push_back(NetplayMatch::HiddenPeerAddress(Token));
         }
-        // The host's address on its own network, for two players behind
-        // the same router
-        if (NetParseAddress(Local, 0, Address) && Address.Valid() && std::find(m_Candidates.begin(), m_Candidates.end(), Address) == m_Candidates.end())
+        else
         {
-            m_Candidates.push_back(Address);
+            if (NetParseAddress(Public, 0, Address) && Address.Valid())
+            {
+                m_Candidates.push_back(Address);
+            }
+            // The host's address on its own network, for two players behind
+            // the same router
+            if (NetParseAddress(Local, 0, Address) && Address.Valid() && std::find(m_Candidates.begin(), m_Candidates.end(), Address) == m_Candidates.end())
+            {
+                m_Candidates.push_back(Address);
+            }
         }
         if (m_Candidates.empty())
         {
@@ -398,13 +420,21 @@ void CNetplayLink::HandleServer(const uint8_t * Data, size_t Size)
         }
         INTRODUCED Joiner;
         NetAddress Address;
-        if (NetParseAddress(Public, 0, Address) && Address.Valid())
+        if (Token != 0 && (m_HideAddress || Public.empty()))
         {
-            Joiner.Addresses.push_back(Address);
+            // Relay only: a stand-in address, never sent to directly
+            Joiner.Addresses.push_back(NetplayMatch::HiddenPeerAddress(Token));
         }
-        if (NetParseAddress(Local, 0, Address) && Address.Valid() && std::find(Joiner.Addresses.begin(), Joiner.Addresses.end(), Address) == Joiner.Addresses.end())
+        else
         {
-            Joiner.Addresses.push_back(Address);
+            if (NetParseAddress(Public, 0, Address) && Address.Valid())
+            {
+                Joiner.Addresses.push_back(Address);
+            }
+            if (NetParseAddress(Local, 0, Address) && Address.Valid() && std::find(Joiner.Addresses.begin(), Joiner.Addresses.end(), Address) == Joiner.Addresses.end())
+            {
+                Joiner.Addresses.push_back(Address);
+            }
         }
         if (Joiner.Addresses.empty())
         {
@@ -551,6 +581,19 @@ void CNetplayLink::SendDatagram(const uint8_t * Data, size_t Size)
         return;
     }
     m_Socket.SendTo(m_Peer, Data, Size);
+}
+
+void CNetplayLink::ReplyTo(const NetAddress & From, const std::vector<uint8_t> & Packet)
+{
+    // A packet that came through the relay is answered the same way
+    if (m_InRelay)
+    {
+        SendViaRelay(Packet.data(), Packet.size());
+    }
+    else
+    {
+        m_Socket.SendTo(From, Packet.data(), Packet.size());
+    }
 }
 
 void CNetplayLink::SendViaRelay(const uint8_t * Data, size_t Size)
@@ -786,7 +829,7 @@ void CNetplayLink::PollLocked(double Now)
         w.U8(Pkt_Hello);
         w.U32(m_SessionId);
         w.U16(ProtocolVersion);
-        if (!m_ForceRelay)
+        if (!m_ForceRelay && !m_RelayOnly)
         {
             for (size_t i = 0; i < m_Candidates.size(); i++)
             {
@@ -794,7 +837,7 @@ void CNetplayLink::PollLocked(double Now)
             }
         }
         // Nothing back directly for a while: try through the server too
-        if (m_UseServer && m_RelayToken != 0 && (m_ForceRelay || Now - m_FoundUs >= NetplayMatch::RelayAfterMs * 1000.0))
+        if (m_UseServer && m_RelayToken != 0 && (m_ForceRelay || m_RelayOnly || Now - m_FoundUs >= NetplayMatch::RelayAfterMs * 1000.0))
         {
             SendViaRelay(Packet.data(), Packet.size());
         }
@@ -925,6 +968,10 @@ void CNetplayLink::HandlePacket(const NetAddress & From, const uint8_t * Data, s
         uint16_t Version = r.U16();
         if (m_State == State_Listening)
         {
+            if (m_HideAddress && m_UseServer && !m_InRelay)
+            {
+                return; // hiding: joiners come through the relay only
+            }
             if (Version != ProtocolVersion)
             {
                 std::vector<uint8_t> Packet;
@@ -932,7 +979,7 @@ void CNetplayLink::HandlePacket(const NetAddress & From, const uint8_t * Data, s
                 w.U8(Pkt_Busy);
                 w.U32(SessionId);
                 w.Str("The host runs a different netplay version.");
-                m_Socket.SendTo(From, Packet.data(), Packet.size());
+                ReplyTo(From, Packet);
                 return;
             }
             m_SessionId = SessionId;
@@ -966,7 +1013,7 @@ void CNetplayLink::HandlePacket(const NetAddress & From, const uint8_t * Data, s
             w.U8(Pkt_Busy);
             w.U32(SessionId);
             w.Str("This lobby is full.");
-            m_Socket.SendTo(From, Packet.data(), Packet.size());
+            ReplyTo(From, Packet);
         }
         return;
     }

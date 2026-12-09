@@ -96,6 +96,8 @@ BEGIN
     LTEXT         "Direct IP port:",IDC_NP_PORT_LABEL,8,98,98,8
     EDITTEXT      IDC_NP_PORT_EDIT,110,96,50,14,ES_NUMBER
     LTEXT         "Leave the server empty to play by address only. Its port is 51065 unless you add one.",IDC_NP_SERVER_HINT,8,116,274,18,SS_NOPREFIX
+    CONTROL       "Hide my IP address from the other player",IDC_NP_HIDE_IP,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,8,138,274,10
+    LTEXT         "With connect codes, the match goes through the server instead of straight between you. Adds a little lag.",IDC_NP_HIDE_IP_HINT,20,150,262,18,SS_NOPREFIX
 END
 
 IDD_Netplay_Lobby DIALOGEX 0, 0, 500, 300

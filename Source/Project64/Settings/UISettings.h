@@ -77,6 +77,7 @@ enum UISettingID
     Netplay_InputDelay,
     Netplay_ServerAddress,
     Netplay_DirectPort,
+    Netplay_HideAddress,
     Netplay_RestoreSettings,
 };
 

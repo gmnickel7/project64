@@ -88,6 +88,7 @@ void RegisterUISettings(void)
     // before the server existed doesn't hide it)
     AddUISetting(Netplay_ServerAddress, new CSettingTypeApplication("Netplay", "Connect Code Server", "146.235.193.237"));
     AddUISetting(Netplay_DirectPort, new CSettingTypeApplication("Netplay", "Direct Port", (uint32_t)Netplay::DirectPortDefault));
+    AddUISetting(Netplay_HideAddress, new CSettingTypeApplication("Netplay", "Hide My Address", false));
     AddUISetting(Netplay_RestoreSettings, new CSettingTypeApplication("Netplay", "Restore Game Settings", ""));
 }
 

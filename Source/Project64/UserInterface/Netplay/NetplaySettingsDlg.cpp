@@ -59,6 +59,7 @@ BOOL CNetplaySettingsDlg::OnInitDialog(CWindow /*Focus*/, LPARAM /*InitParam*/)
     CEdit Port(m_Netplay.GetDlgItem(IDC_NP_PORT_EDIT));
     Port.LimitText(5);
     Port.SetWindowText(stdstr_f("%u", UISettingsLoadDword(Netplay_DirectPort)).ToUTF16().c_str());
+    CButton(m_Netplay.GetDlgItem(IDC_NP_HIDE_IP)).SetCheck(UISettingsLoadBool(Netplay_HideAddress) ? BST_CHECKED : BST_UNCHECKED);
 
     ShowPage(0);
     return TRUE;
@@ -177,6 +178,7 @@ void CNetplaySettingsDlg::OnOk(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)
         Port = Netplay::DirectPortDefault;
     }
     UISettingsSaveDword(Netplay_DirectPort, Port);
+    UISettingsSaveBool(Netplay_HideAddress, CButton(m_Netplay.GetDlgItem(IDC_NP_HIDE_IP)).GetCheck() == BST_CHECKED);
     EndDialog(IDOK);
 }
 

@@ -56,3 +56,9 @@ void NetplayApplyLockedGfxPlugin();
 // joins, and both press Ready and the host presses Start by themselves.
 // Empty when not set.
 std::string NetplayAutoMode();
+// Test switch PJ64_NETPLAY_OFFSCREEN=1: every netplay window (start screen,
+// lobby, game) opens far off-screen and never takes focus, so test runs on a
+// PC someone is using stay out of sight. Window positions are not saved.
+bool NetplayTestOffscreen();
+// Moves a window off-screen when that switch is on
+void NetplayMoveOffscreen(HWND Window);

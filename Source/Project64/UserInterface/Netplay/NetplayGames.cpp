@@ -7,6 +7,20 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+bool NetplayTestOffscreen()
+{
+    const char * Value = getenv("PJ64_NETPLAY_OFFSCREEN");
+    return Value != nullptr && Value[0] == '1';
+}
+
+void NetplayMoveOffscreen(HWND Window)
+{
+    if (NetplayTestOffscreen() && Window != nullptr)
+    {
+        SetWindowPos(Window, HWND_BOTTOM, -32000, -32000, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+}
+
 bool NetplayReadGameFile(const std::string & Path, NetplayGameFile & Game)
 {
     // Only plain ROM files for now; zipped games are not looked inside (guess:

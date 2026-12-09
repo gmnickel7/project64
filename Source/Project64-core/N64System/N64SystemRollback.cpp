@@ -1,11 +1,13 @@
 #include "stdafx.h"
 
+#include <Common/MemoryManagement.h>
 #include <Project64-core/N64System/N64System.h>
 #include <Project64-core/N64System/Rollback/RollbackProfile.h>
 #include <Project64-core/N64System/Rollback/RollbackSyncTest.h>
 #include <Project64-core/N64System/Rollback/StateStream.h>
 #include <Project64-core/N64System/SystemGlobals.h>
 #include <Project64-core/Plugin.h>
+#include <algorithm>
 #include <chrono>
 #include <stdlib.h>
 
@@ -34,9 +36,58 @@ const char * const RollbackButtonsSection = "buttons";
 #define ROLLBACK_SECTION_MARK(name)                       \
     if (Sections != nullptr)                              \
     {                                                     \
-        ROLLBACK_SECTION Section = {name, Buffer.size()}; \
+        ROLLBACK_SECTION Section = {name, Header.size()}; \
         Sections->push_back(Section);                     \
     }
+
+// Write-watch generations kept for reusing snapshot buffers. A buffer whose
+// RDRAM image is older than this is rewritten in full.
+static const uint64_t RdramHistory = 128;
+
+// Records which RDRAM pages were written since the previous snapshot as the
+// new generation's bit set. False when the OS can't tell (then every
+// snapshot copies all of RDRAM).
+bool CN64System::NoteRdramWrites(uint64_t Generation)
+{
+    uint32_t RdramSize = m_MMU_VM.RdramSize();
+    size_t PageCount = RdramSize / RollbackPageSize;
+    if (m_RdramWatch == 0 && getenv("PJ64_ROLLBACK_FULL_SNAPSHOT") != nullptr)
+    {
+        m_RdramWatch = -1; // A/B timing: always copy all of RDRAM
+    }
+    if (m_RdramWatch < 0)
+    {
+        return false;
+    }
+    bool Fresh = false;
+    if (m_WrittenPages.size() != PageCount)
+    {
+        m_WrittenPages.resize(PageCount);
+        m_RdramWritten.assign(RdramHistory, std::vector<uint64_t>((PageCount + 63) / 64));
+        Fresh = true;
+    }
+    size_t Count = PageCount, PageSize = 0;
+    uint8_t * Rdram = m_MMU_VM.Rdram();
+    if (!TakeWrittenPages(Rdram, RdramSize, m_WrittenPages.data(), Count, PageSize) || (Count > 0 && PageSize != RollbackPageSize))
+    {
+        m_RdramWatch = -1;
+        return false;
+    }
+    std::vector<uint64_t> & Bits = m_RdramWritten[Generation % RdramHistory];
+    std::fill(Bits.begin(), Bits.end(), 0);
+    for (size_t i = 0; i < Count; i++)
+    {
+        size_t Page = (size_t)((uint8_t *)m_WrittenPages[i] - Rdram) / RollbackPageSize;
+        if (Page < PageCount)
+        {
+            Bits[Page / 64] |= (uint64_t)1 << (Page % 64);
+        }
+    }
+    // The first call only starts the tracking: writes before it are unknown
+    bool Known = m_RdramWatch > 0 && !Fresh;
+    m_RdramWatch = 1;
+    return Known;
+}
 
 bool CN64System::SaveStateToBuffer(std::vector<uint8_t> & Buffer, ROLLBACK_SECTIONS * Sections)
 {
@@ -44,8 +95,13 @@ bool CN64System::SaveStateToBuffer(std::vector<uint8_t> & Buffer, ROLLBACK_SECTI
     {
         Sections->clear();
     }
-    CStateWriter State(Buffer);
+    // Everything but RDRAM goes into m_RollbackHeader first (small)
+    std::vector<uint8_t> & Header = m_RollbackHeader;
+    CStateWriter State(Header);
     uint32_t RdramSize = m_MMU_VM.RdramSize();
+    uint64_t Generation = ++m_RdramGeneration;
+    // Generations before this one can't be trusted for a partial copy
+    uint64_t FirstTracked = NoteRdramWrites(Generation) ? m_RdramTrackedFrom : (m_RdramTrackedFrom = Generation + 1);
 
     ROLLBACK_SECTION_MARK("header");
     State.Value(RollbackStateMagic);
@@ -119,12 +175,66 @@ bool CN64System::SaveStateToBuffer(std::vector<uint8_t> & Buffer, ROLLBACK_SECTI
     ROLLBACK_SECTION_MARK(RollbackIgnoredSection);
     State.Value(m_Reg.AI_STATUS_REG);
     State.Value(m_Reg.m_AudioIntrReg);
+    // Which RDRAM image this buffer holds (differs between players, so it
+    // sits in the ignored section). Must stay the last value before RDRAM.
+    State.Value(Generation);
 
     // RDRAM goes last so the loader can diff it in place, page by page
     ROLLBACK_SECTION_MARK("rdram");
-    State.Write(m_MMU_VM.Rdram(), RdramSize);
+    size_t HeaderSize = Header.size();
+    const uint8_t * Rdram = m_MMU_VM.Rdram();
 
-    ROLLBACK_SECTION_MARK("end");
+    // Reuse the RDRAM image already in the buffer when its generation is
+    // known: copy only the pages written since then
+    bool Partial = false;
+    if (m_RdramWatch > 0 && Buffer.size() == HeaderSize + RdramSize && memcmp(Buffer.data(), Header.data(), 8) == 0)
+    {
+        uint64_t Old = 0;
+        memcpy(&Old, Buffer.data() + HeaderSize - sizeof(Old), sizeof(Old));
+        if (Old >= FirstTracked - 1 && Old != 0 && Old < Generation && Generation - Old < RdramHistory)
+        {
+            std::vector<uint64_t> & Union = m_RdramUnion;
+            Union.assign(m_RdramWritten[0].size(), 0);
+            for (uint64_t g = Old + 1; g <= Generation; g++)
+            {
+                const std::vector<uint64_t> & Bits = m_RdramWritten[g % RdramHistory];
+                for (size_t w = 0; w < Union.size(); w++)
+                {
+                    Union[w] |= Bits[w];
+                }
+            }
+            uint8_t * Image = Buffer.data() + HeaderSize;
+            for (size_t w = 0; w < Union.size(); w++)
+            {
+                uint64_t Word = Union[w];
+                while (Word != 0)
+                {
+                    uint32_t Bit = 0;
+                    while ((Word & ((uint64_t)1 << Bit)) == 0)
+                    {
+                        Bit++;
+                    }
+                    Word &= ~((uint64_t)1 << Bit);
+                    size_t Offset = (w * 64 + Bit) * RollbackPageSize;
+                    memcpy(Image + Offset, Rdram + Offset, RollbackPageSize);
+                }
+            }
+            memcpy(Buffer.data(), Header.data(), HeaderSize);
+            Partial = true;
+        }
+    }
+    if (!Partial)
+    {
+        Buffer.resize(HeaderSize + RdramSize);
+        memcpy(Buffer.data(), Header.data(), HeaderSize);
+        memcpy(Buffer.data() + HeaderSize, Rdram, RdramSize);
+    }
+
+    if (Sections != nullptr)
+    {
+        ROLLBACK_SECTION Section = {"end", HeaderSize + RdramSize};
+        Sections->push_back(Section);
+    }
     return true;
 }
 
@@ -188,6 +298,8 @@ bool CN64System::LoadStateFromBuffer(const std::vector<uint8_t> & Buffer, uint32
     // Audio-plugin owned values (see SaveStateToBuffer)
     State.Value(m_Reg.AI_STATUS_REG);
     State.Value(m_Reg.m_AudioIntrReg);
+    uint64_t Generation = 0; // the buffer's RDRAM image, only used when saving
+    State.Value(Generation);
 
     // RDRAM: copy back only pages that changed since the snapshot, and drop any
     // compiled code in those pages. A full memcpy + ResetRecompCode would force

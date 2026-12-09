@@ -120,6 +120,7 @@ K=7 is about 3.5 Stadium game frames). Also run `60,14` once, which covers about
   COP0 random generator. Both peers must start with the same seed.
 - **Threaded RSP.** If the RSP runs on its own thread, timing between threads can
   differ between runs. Netplay should force it synchronous.
+- **Snapshot copies (write watch).** RDRAM is reserved with `MEM_WRITE_WATCH`. Each snapshot is a new generation and records which 4 KB pages were written since the last one (`GetWriteWatch`). A snapshot buffer remembers the generation of the RDRAM image it holds (stored in the ignored section), so reusing it copies only the pages written since then. The rest of the state is small and is always rewritten. Buffers more than 128 generations old, new buffers, and systems without write watch get a full copy. `PJ64_ROLLBACK_FULL_SNAPSHOT=1` forces full copies (A/B timing).
 - **TLB rebuild.** `LoadStateFromBuffer` calls `m_TLB.Reset(false)` like the stock
   loader. Stadium does not lean on the TLB much, but its cost shows up in `load_us`.
 

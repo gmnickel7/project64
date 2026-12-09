@@ -9,7 +9,10 @@ enum MEM_PROTECTION
     MEM_EXECUTE_READWRITE,
 };
 
-void * AllocateAddressSpace(size_t size, void * base_address = 0);
+void * AllocateAddressSpace(size_t size, void * base_address = 0, bool WriteWatch = false);
+// Pages written since the last call, for memory reserved with WriteWatch
+// (Windows only; false when not available). Resets the tracking.
+bool TakeWrittenPages(void * addr, size_t size, void ** Pages, size_t & Count, size_t & PageSize);
 bool FreeAddressSpace(void * addr, size_t size);
 void * CommitMemory(void * addr, size_t size, MEM_PROTECTION memProtection);
 bool DecommitMemory(void * addr, size_t size);

@@ -53,6 +53,7 @@ md "%pkg%\Plugin\Input"
 md "%pkg%\Plugin\RSP"
 
 call :CopyFile "%base_dir%\Bin\Win32\Release\Project64.exe" "%pkg%" || goto :EndErr
+copy /Y "%base_dir%\Docs\netplay-readme.txt" "%pkg%\Read me.txt" > NUL
 call :CopyFile "%base_dir%\Config\Project64.rdb" "%pkg%\Config" || goto :EndErr
 call :CopyFile "%base_dir%\Config\Project64.rdx" "%pkg%\Config" || goto :EndErr
 call :CopyFile "%base_dir%\Config\Audio.rdb" "%pkg%\Config" || goto :EndErr

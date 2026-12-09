@@ -33,6 +33,23 @@ bool NetParseAddress(const std::string & Text, uint16_t DefaultPort, NetAddress 
 // LAN ranges before others, loopback left out).
 std::vector<std::string> NetLocalAddresses();
 
+// What kind of address this is, for logs that must not show addresses:
+// "this PC", "home network", "carrier NAT" (100.64.x.x, shared by many
+// homes; direct connections rarely work), "internet", "hidden" (relay only)
+const char * NetAddressKind(const NetAddress & Address);
+// Replaces every IPv4 address in the text by its kind ("<home network>:51064")
+std::string NetplayScrubAddresses(const std::string & Text);
+
+// Netplay diagnostics log: one line per event, UTC time first, appended to
+// a text file the player can send with a bug report. Addresses are scrubbed.
+// Does nothing until a file is opened. Safe from any thread.
+void NetplayLogOpen(const std::string & Path);
+void NetplayLog(const char * Format, ...)
+#ifdef __GNUC__
+    __attribute__((format(printf, 1, 2)))
+#endif
+    ;
+
 class CUdpSocket
 {
 public:

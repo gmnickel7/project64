@@ -15,10 +15,12 @@
 // All packets start with a type byte (0x30-0x3F, apart from the link's own
 // 1-10 and DTLS's 20-25) and MatchVersion.
 #include "NetplaySocket.h"
+#include <deque>
 #include <map>
 #include <random>
 #include <stdint.h>
 #include <string>
+#include <time.h>
 #include <vector>
 
 namespace NetplayMatch
@@ -51,6 +53,8 @@ enum PacketType
     Pkt_Refused = 0x36,    // server: Str Reason (wrong version, too many guesses)
     Pkt_Unregister = 0x37, // host: Str Code (the lobby is full or closed)
     Pkt_Relay = 0x38,      // either player: U32 RelayToken, then a link packet; passed on to the other
+    Pkt_LogRequest = 0x39, // player: Str Code (for a bug report)
+    Pkt_LogLines = 0x3A,   // server: Str Code, U8 Part, U8 Parts, then lines to the end (newline separated)
 };
 
 // Register/Lookup flags (a trailing byte; older clients send none)
@@ -80,6 +84,13 @@ inline bool IsMatchPacket(const uint8_t * Data, size_t Size)
 {
     return Size >= 3 && Data[0] >= 0x30 && Data[0] <= 0x3F;
 }
+
+// For a bug report: asks the server what it logged about these codes
+// (newest lines, about 24 hours kept). Blocks up to WaitMs. Returns the
+// lines, or a note saying why there are none.
+std::string FetchServerLog(const NetAddress & Server, const std::vector<std::string> & Codes, int WaitMs);
+// Every connect code (like ABCD-1234) in the text, newest last, no repeats
+std::vector<std::string> FindCodes(const std::string & Text);
 } // namespace NetplayMatch
 
 class CMatchServer
@@ -96,8 +107,9 @@ public:
 
     size_t HostCount() const;
     size_t RelayCount() const;
-    // Log lines ("registered ABCD-1234 ..."), for the server's console;
-    // addresses are not logged
+    // Log lines ("2026-01-02 03:04:05 UTC  registered ABCD-1234"), for the
+    // server's console; addresses are not logged. The newest lines about
+    // each code are also kept in memory for players' bug reports.
     std::vector<std::string> TakeLog();
 
 private:
@@ -115,17 +127,25 @@ private:
     struct RELAY
     {
         NetAddress Host, Joiner;
+        std::string Code;
         double LastUs;
+        double FirstUsedUs;
+        uint64_t ToJoiner, ToHost; // packets passed on
+        uint64_t Bytes;
     };
     struct GUESSES
     {
         double WindowStartUs;
         uint32_t Count;
+        double LastVersionLogUs;
     };
 
     void Handle(const NetAddress & From, const uint8_t * Data, size_t Size, double Now);
     void Send(const NetAddress & To, const std::vector<uint8_t> & Packet);
     void Refuse(const NetAddress & To, const std::string & Reason);
+    void Log(const std::string & Code, const std::string & Text);
+    void EndRelay(const RELAY & Relay, const char * Why, double Now);
+    void SendLog(const NetAddress & To, const std::string & Code);
     std::string NewCode();
 
     CUdpSocket m_Socket;
@@ -134,5 +154,12 @@ private:
     std::map<uint32_t, RELAY> m_Relays;
     std::mt19937 m_Random;
     std::vector<std::string> m_Log;
+    // Code, stamped line, wall-clock time
+    struct HISTORY
+    {
+        std::string Code, Line;
+        time_t When;
+    };
+    std::deque<HISTORY> m_History;
     double m_LastSweepUs;
 };

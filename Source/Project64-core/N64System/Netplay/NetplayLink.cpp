@@ -42,6 +42,10 @@ CNetplayLink::CNetplayLink() :
     m_HideAddress(false),
     m_RelayOnly(false),
     m_FoundUs(0),
+    m_TriedRelay(false),
+    m_LastHealthUs(0),
+    m_LongestSilenceUs(0),
+    m_Resends(0),
     m_LastHeardUs(0),
     m_LastHelloUs(0),
     m_LastPingUs(0),
@@ -149,6 +153,7 @@ bool CNetplayLink::Host(uint16_t Port)
     m_RelayOnly = false;
     m_State = State_Listening;
     m_LastHeardUs = NowUs();
+    NetplayLog("link: hosting on UDP port %u", (unsigned)m_Socket.LocalPort());
     Start();
     return true;
 }
@@ -188,6 +193,11 @@ bool CNetplayLink::Join(const NetAddress & HostAddress)
     m_State = State_Connecting;
     m_LastHeardUs = NowUs();
     m_LastHelloUs = 0;
+    m_TriedRelay = false;
+    if (HostAddress.Valid())
+    {
+        NetplayLog("link: joining by address %s", HostAddress.ToString().c_str());
+    }
     Start();
     return true;
 }
@@ -203,6 +213,7 @@ bool CNetplayLink::HostWithCode(uint16_t Port, const NetAddress & Server)
     m_Server = Server;
     m_LastServerUs = 0;
     m_ServerAskedUs = 0;
+    NetplayLog("link: asking the connect-code server for a code%s", m_HideAddress ? " (hide my address on)" : "");
     m_Dtls.reset(new CNetplayDtls);
     std::string Error;
     if (!m_Dtls->Prepare(Error))
@@ -225,6 +236,7 @@ bool CNetplayLink::JoinWithCode(const NetAddress & Server, const std::string & C
     m_Server = Server;
     m_Code = Code;
     m_LastServerUs = 0;
+    NetplayLog("link: joining with code %s%s", Code.c_str(), m_HideAddress ? " (hide my address on)" : "");
     m_Dtls.reset(new CNetplayDtls);
     std::string Error;
     if (!m_Dtls->Prepare(Error))
@@ -245,6 +257,12 @@ std::string CNetplayLink::ConnectCode()
 {
     std::lock_guard<std::recursive_mutex> Guard(m_Lock);
     return m_Registered || m_State == State_Connecting ? m_Code : std::string();
+}
+
+std::string CNetplayLink::MatchCode()
+{
+    std::lock_guard<std::recursive_mutex> Guard(m_Lock);
+    return m_UseServer ? m_Code : std::string();
 }
 
 std::string CNetplayLink::ServerProblem()
@@ -276,6 +294,10 @@ void CNetplayLink::PollServer(double Now)
             }
             else if (!m_Registered && Now - m_ServerAskedUs > 5000000.0)
             {
+                if (m_ServerProblem.empty())
+                {
+                    NetplayLog("link: no answer from the connect-code server after 5 s");
+                }
                 m_ServerProblem = "No answer from the connect-code server, so there is no code. Players can still join with your address.";
             }
             m_LastServerUs = Now;
@@ -338,6 +360,10 @@ void CNetplayLink::HandleServer(const uint8_t * Data, size_t Size)
         std::string Code = r.Str();
         if (!r.Bad() && m_State == State_Listening)
         {
+            if (Code != m_Code || !m_Registered)
+            {
+                NetplayLog("link: connect code %s%s", Code.c_str(), m_Code.empty() || Code == m_Code ? "" : " (the old code expired)");
+            }
             m_Code = Code;
             m_Registered = true;
             m_ServerProblem.clear();
@@ -380,6 +406,14 @@ void CNetplayLink::HandleServer(const uint8_t * Data, size_t Size)
             break;
         }
         m_Peer = m_Candidates[0];
+        {
+            std::string Kinds;
+            for (size_t i = 0; i < m_Candidates.size(); i++)
+            {
+                Kinds += (i == 0 ? "" : ", ") + std::string(NetAddressKind(m_Candidates[i]));
+            }
+            NetplayLog("link: server found %s; host address: %s%s", Code.c_str(), Kinds.c_str(), Token != 0 ? "; relay available" : "; no relay");
+        }
         m_ExpectedFingerprint = Fingerprint;
         m_RelayToken = Token;
         m_FoundUs = NowUs();
@@ -393,6 +427,7 @@ void CNetplayLink::HandleServer(const uint8_t * Data, size_t Size)
         std::string Reason = r.Str();
         if (m_State == State_Connecting && m_Candidates.empty())
         {
+            NetplayLog("link: server has no lobby with code %s", m_Code.c_str());
             CloseLocked(Reason, false);
         }
         break;
@@ -402,10 +437,15 @@ void CNetplayLink::HandleServer(const uint8_t * Data, size_t Size)
         std::string Reason = r.Str();
         if (m_State == State_Connecting && m_Candidates.empty())
         {
+            NetplayLog("link: server refused: %s", Reason.c_str());
             CloseLocked(Reason, false);
         }
         else if (m_State == State_Listening)
         {
+            if (m_ServerProblem != Reason)
+            {
+                NetplayLog("link: server refused: %s", Reason.c_str());
+            }
             m_ServerProblem = Reason;
         }
         break;
@@ -440,6 +480,7 @@ void CNetplayLink::HandleServer(const uint8_t * Data, size_t Size)
         {
             break;
         }
+        NetplayLog("link: server says a player is joining; their address: %s%s", NetAddressKind(Joiner.Addresses[0]), Token != 0 ? "; relay available" : "");
         Joiner.Fingerprint = Fingerprint;
         Joiner.RelayToken = Token;
         Joiner.SinceUs = NowUs();
@@ -456,6 +497,7 @@ bool CNetplayLink::CheckPeerFingerprint()
     {
         return true;
     }
+    NetplayLog("link: the other player's key doesn't match the one the server named");
     CloseLocked("Security check failed: the other player's key is not the one the connect-code server named. Someone may be in between; try again.", false);
     return false;
 }
@@ -496,6 +538,9 @@ void CNetplayLink::CloseLocked(const std::string & Reason, bool SayBye)
         SendRaw(Packet);
         SendRaw(Packet);
     }
+    static const char * const Names[] = {"idle", "listening", "connecting", "securing", "connected", "closed"};
+    NetplayLog("link: closed while %s%s: %s (heard from the other player %.1f s ago, ping %.0f ms)", Names[m_State], m_Relay ? " through the relay" : "", Reason.c_str(),
+               (NowUs() - m_LastHeardUs) / 1000000.0, m_RttMs);
     m_State = State_Closed;
     m_CloseReason = Reason;
     m_Socket.Close();
@@ -748,6 +793,11 @@ void CNetplayLink::Connected(const NetAddress & Peer)
     m_State = State_Connected;
     m_LastHeardUs = NowUs();
     m_LastPingUs = 0;
+    m_LastHealthUs = NowUs();
+    m_LongestSilenceUs = 0;
+    m_Resends = 0;
+    NetplayLog("link: connected (%s, other player's address: %s, %s, secure handshake %.1f s)", m_Relay ? "through the relay" : "direct", NetAddressKind(Peer),
+               m_Dtls ? m_Dtls->CipherSuite().c_str() : "not encrypted", (NowUs() - m_SecuringSinceUs) / 1000000.0);
     FillWindow(NowUs());
     m_Arrived.notify_all();
 }
@@ -757,6 +807,7 @@ void CNetplayLink::StartSecuring(const NetAddress & Peer, CNetplayDtls::Role Rol
     m_Peer = Peer;
     m_State = State_Securing;
     m_SecuringSinceUs = NowUs();
+    NetplayLog("link: other player answered (%s, address: %s); setting up the secure connection", m_Relay ? "through the relay" : "direct", NetAddressKind(Peer));
     m_LastHeardUs = m_SecuringSinceUs;
     if (!m_Dtls)
     {
@@ -839,6 +890,11 @@ void CNetplayLink::PollLocked(double Now)
         // Nothing back directly for a while: try through the server too
         if (m_UseServer && m_RelayToken != 0 && (m_ForceRelay || m_RelayOnly || Now - m_FoundUs >= NetplayMatch::RelayAfterMs * 1000.0))
         {
+            if (!m_TriedRelay)
+            {
+                m_TriedRelay = true;
+                NetplayLog("link: %s", m_ForceRelay || m_RelayOnly ? "saying hello through the relay only" : "no direct answer yet; also trying through the relay");
+            }
             SendViaRelay(Packet.data(), Packet.size());
         }
     }
@@ -849,6 +905,14 @@ void CNetplayLink::PollLocked(double Now)
             m_LastPingUs = Now;
             SendControl(Pkt_Ping);
         }
+        // Link health, once a minute
+        if (Now - m_LastHealthUs >= 60000000.0)
+        {
+            NetplayLog("link: ping %.0f ms, longest silence %.0f ms, resent %u messages in the last minute", m_RttMs, m_LongestSilenceUs / 1000.0, m_Resends);
+            m_LastHealthUs = Now;
+            m_LongestSilenceUs = 0;
+            m_Resends = 0;
+        }
         double ResendUs = m_RttMs * 1500.0;
         ResendUs = ResendUs < MinResendUs ? MinResendUs : ResendUs;
         for (std::map<uint32_t, OUTGOING>::iterator i = m_InFlight.begin(); i != m_InFlight.end(); ++i)
@@ -857,6 +921,7 @@ void CNetplayLink::PollLocked(double Now)
             {
                 i->second.LastSentUs = Now;
                 i->second.Sends += 1;
+                m_Resends += 1;
                 SendRaw(i->second.Packet);
             }
         }
@@ -1052,7 +1117,12 @@ void CNetplayLink::HandleDecrypted(const uint8_t * Data, size_t Size)
     {
         return;
     }
-    m_LastHeardUs = NowUs();
+    double Heard = NowUs();
+    if (m_State == State_Connected && Heard - m_LastHeardUs > m_LongestSilenceUs)
+    {
+        m_LongestSilenceUs = Heard - m_LastHeardUs;
+    }
+    m_LastHeardUs = Heard;
 
     switch (Type)
     {

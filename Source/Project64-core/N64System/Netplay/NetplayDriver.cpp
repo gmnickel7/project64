@@ -1,13 +1,16 @@
 #include "stdafx.h"
 
 #include "NetplayDriver.h"
+#include "NetplayMatch.h"
 #include <Common/path.h>
+#include <Project64-core/3rdParty/zip.h>
 #include <Project64-core/N64System/Rollback/RollbackSyncTest.h>
 #include <Project64-core/N64System/SaveType/FlashRam.h>
 #include <Project64-core/N64System/SystemGlobals.h>
 #include <Project64-core/Plugin.h>
 #include <Project64-core/Plugins/ControllerPlugin.h>
 #include <algorithm>
+#include <time.h>
 
 #ifdef _WIN32
 #include <Windows.h>
@@ -20,7 +23,11 @@ CNetplayDriver::CNetplayDriver(CN64System & System, const std::shared_ptr<CNetpl
     m_Session(Session),
     m_Log(nullptr),
     m_InputFile(nullptr),
-    m_SaveReceived(true)
+    m_SaveReceived(true),
+    m_SummaryTick(0),
+    m_SummaryRollbacks(0),
+    m_SummaryStalls(0),
+    m_SummaryRollbackTicks(0)
 {
 #ifdef _WIN32
     timeBeginPeriod(1); // 1 ms sleeps for pacing
@@ -33,6 +40,16 @@ CNetplayDriver::CNetplayDriver(CN64System & System, const std::shared_ptr<CNetpl
     }
     m_Log = fopen(LogFile, "w");
     LogLine("kind,tick,a,b,c,detail");
+    {
+        time_t Now = time(nullptr);
+        char Stamp[32];
+        strftime(Stamp, sizeof(Stamp), "%Y-%m-%d %H:%M:%S", gmtime(&Now));
+        std::string Code = m_Session->Link().MatchCode();
+        LogLine(stdstr_f("info,0,,,,%s UTC; version %s; %s; code %s; other player %s; %s", Stamp, VER_FILE_VERSION_STR, m_Session->IsHost() ? "host" : "joiner",
+                         Code.empty() ? "none (joined by address)" : Code.c_str(), m_Session->PeerNickname().c_str(), m_Session->Link().Relayed() ? "through the relay" : "direct"));
+        NetplayLog("game: starting as %s against %s (code %s, input delay %u, %s, ping %.0f ms)", m_Session->IsHost() ? "host" : "joiner", m_Session->PeerNickname().c_str(),
+                   Code.empty() ? "none" : Code.c_str(), m_Session->InputDelay(), m_Session->Link().Relayed() ? "through the relay" : "direct", m_Session->Link().RttMs());
+    }
 
     // Unattended tests: this player's pad comes from an input recording
     // (the sync test's .pjri format: "PJRI", then 4 x uint32 per tick)
@@ -102,6 +119,8 @@ CNetplayDriver::~CNetplayDriver()
     if (m_Log != nullptr)
     {
         fclose(m_Log);
+        m_Log = nullptr;
+        KeepMatchLog();
     }
     if (m_InputFile != nullptr)
     {
@@ -184,6 +203,19 @@ void CNetplayDriver::OnViRefresh(uint32_t Buttons[4])
     }
     m_Loop->OnTickStart(Buttons);
     RecordPlayed(m_Loop->Tick(), Buttons);
+
+    // Once a minute: how the match is going, for the events log
+    uint64_t Live = m_Loop->LiveTick();
+    if (Live >= m_SummaryTick + 3600 && !m_Loop->IsResimulating())
+    {
+        NetplayLog("game: minute %llu: %llu rollbacks (%llu ticks re-run), %llu stalls, ping %.0f ms", (unsigned long long)(Live / 3600),
+                   (unsigned long long)(m_Loop->Rollbacks() - m_SummaryRollbacks), (unsigned long long)(m_Loop->RollbackTicks() - m_SummaryRollbackTicks),
+                   (unsigned long long)(m_Loop->Stalls() - m_SummaryStalls), m_Session->Link().RttMs());
+        m_SummaryTick = Live;
+        m_SummaryRollbacks = m_Loop->Rollbacks();
+        m_SummaryRollbackTicks = m_Loop->RollbackTicks();
+        m_SummaryStalls = m_Loop->Stalls();
+    }
 }
 
 void CNetplayDriver::OnSafePoint()
@@ -344,6 +376,177 @@ void CNetplayDriver::LogLine(const std::string & Line)
         fprintf(m_Log, "%s\n", Line.c_str());
         fflush(m_Log);
     }
+    // The important ones go to the events log too; stalls only when a
+    // player would notice (a quarter second or more)
+    static const char * const Kinds[] = {"start,", "connected,", "ended,", "desync,", "save,", "secure,", "closed,", "stats,"};
+    bool Keep = false;
+    for (size_t i = 0; i < sizeof(Kinds) / sizeof(Kinds[0]) && !Keep; i++)
+    {
+        Keep = Line.compare(0, strlen(Kinds[i]), Kinds[i]) == 0;
+    }
+    if (!Keep && Line.compare(0, 6, "stall,") == 0)
+    {
+        size_t Comma = Line.find(',', 6);
+        Keep = Comma != std::string::npos && atof(Line.c_str() + Comma + 1) >= 250.0;
+    }
+    if (Keep)
+    {
+        NetplayLog("game: %s", Line.c_str());
+    }
+}
+
+void CNetplayDriver::KeepMatchLog()
+{
+    // A copy of this match's log in Logs/netplay-history, newest 10 kept
+    std::string LogDir = g_Settings->LoadStringVal(Directory_Log);
+    CPath Current(LogDir.c_str(), m_Session->IsHost() ? "netplay-host.csv" : "netplay-joiner.csv");
+    CPath History(LogDir.c_str(), "");
+    History.AppendDirectory("netplay-history");
+    if (!History.DirectoryExists())
+    {
+        History.DirectoryCreate();
+    }
+    time_t Now = time(nullptr);
+    char Stamp[32];
+    strftime(Stamp, sizeof(Stamp), "%Y%m%d-%H%M%S", gmtime(&Now));
+    std::string Code = m_Session->Link().MatchCode();
+    CPath Copy(History.GetDriveDirectory(), stdstr_f("%s-%s-%s%s.csv", Stamp, Code.empty() ? "address" : Code.c_str(), m_Session->IsHost() ? "host" : "joiner", m_Session->Link().Relayed() ? "-relay" : "").c_str());
+    Current.CopyTo(Copy);
+
+    std::vector<std::string> Kept;
+    CPath Search(History.GetDriveDirectory(), "*.csv");
+    if (Search.FindFirst())
+    {
+        do
+        {
+            Kept.push_back(Search.GetNameExtension());
+        } while (Search.FindNext());
+    }
+    std::sort(Kept.begin(), Kept.end());
+    for (size_t i = 0; i + 10 < Kept.size(); i++)
+    {
+        CPath(History.GetDriveDirectory(), Kept[i].c_str()).Delete();
+    }
+    NetplayLog("game: detailed log kept as netplay-history/%s", Copy.GetNameExtension().c_str());
+}
+
+void NetplayOpenEventLog(const std::string & AppInfo)
+{
+    CPath Path(g_Settings->LoadStringVal(Directory_Log).c_str(), "netplay-events.log");
+    if (!Path.DirectoryExists())
+    {
+        Path.DirectoryCreate();
+    }
+    NetplayLogOpen((const char *)Path);
+    NetplayLog("---- app started: %s", AppInfo.c_str());
+}
+
+static bool ReadWholeFile(const char * Path, std::string & Out)
+{
+    FILE * File = fopen(Path, "rb");
+    if (File == nullptr)
+    {
+        return false;
+    }
+    char Buffer[16384];
+    size_t Got;
+    while ((Got = fread(Buffer, 1, sizeof(Buffer), File)) > 0)
+    {
+        Out.append(Buffer, Got);
+    }
+    fclose(File);
+    return true;
+}
+
+static void ZipAdd(zipFile Zip, const std::string & Name, const std::string & Data)
+{
+    zip_fileinfo Info;
+    memset(&Info, 0, sizeof(Info));
+    time_t Now = time(nullptr);
+    struct tm * Local = localtime(&Now);
+    if (Local != nullptr)
+    {
+        Info.tmz_date.tm_sec = Local->tm_sec;
+        Info.tmz_date.tm_min = Local->tm_min;
+        Info.tmz_date.tm_hour = Local->tm_hour;
+        Info.tmz_date.tm_mday = Local->tm_mday;
+        Info.tmz_date.tm_mon = Local->tm_mon;
+        Info.tmz_date.tm_year = Local->tm_year + 1900;
+    }
+    zipOpenNewFileInZip(Zip, Name.c_str(), &Info, nullptr, 0, nullptr, 0, nullptr, Z_DEFLATED, Z_DEFAULT_COMPRESSION);
+    if (!Data.empty())
+    {
+        zipWriteInFileInZip(Zip, Data.data(), (unsigned)Data.size());
+    }
+    zipCloseFileInZip(Zip);
+}
+
+std::string NetplaySaveBugReport(const std::string & Folder, const std::string & Server, const std::string & Info, std::string & Error)
+{
+    std::string LogDir = g_Settings->LoadStringVal(Directory_Log);
+    NetplayLog("bug report: saving logs");
+
+    std::string Events;
+    ReadWholeFile(CPath(LogDir.c_str(), "netplay-events.log"), Events);
+
+    // What the server logged about the last few codes
+    std::string ServerLog;
+    std::vector<std::string> Codes = NetplayMatch::FindCodes(Events);
+    if (Codes.size() > 6)
+    {
+        Codes.erase(Codes.begin(), Codes.end() - 6);
+    }
+    NetAddress ServerAddress;
+    if (Server.empty() || !NetParseAddress(Server, NetplayMatch::DefaultPort, ServerAddress))
+    {
+        ServerLog = "No connect-code server set.\r\n";
+    }
+    else
+    {
+        ServerLog = NetplayMatch::FetchServerLog(ServerAddress, Codes, 2500);
+    }
+
+    time_t Now = time(nullptr);
+    char Stamp[32], Name[64];
+    strftime(Stamp, sizeof(Stamp), "%Y-%m-%d %H:%M:%S", gmtime(&Now));
+    strftime(Name, sizeof(Name), "Rollback-N64-logs-%Y%m%d-%H%M%S.zip", localtime(&Now));
+    CPath ZipPath(Folder.c_str(), Name);
+    zipFile Zip = zipOpen(ZipPath, 0);
+    if (Zip == nullptr)
+    {
+        Error = "Could not create " + std::string((const char *)ZipPath);
+        return std::string();
+    }
+    ZipAdd(Zip, "info.txt", "Saved " + std::string(Stamp) + " UTC\r\n" + Info);
+    ZipAdd(Zip, "netplay-events.log", Events);
+    ZipAdd(Zip, "server-log.txt", NetplayScrubAddresses(ServerLog));
+
+    // The last matches' detailed logs, plus the current ones
+    CPath History(LogDir.c_str(), "*.csv");
+    History.AppendDirectory("netplay-history");
+    if (History.FindFirst())
+    {
+        do
+        {
+            std::string Data;
+            if (ReadWholeFile(History, Data))
+            {
+                ZipAdd(Zip, "netplay-history/" + History.GetNameExtension(), NetplayScrubAddresses(Data));
+            }
+        } while (History.FindNext());
+    }
+    const char * Current[] = {"netplay-host.csv", "netplay-joiner.csv"};
+    for (size_t i = 0; i < 2; i++)
+    {
+        std::string Data;
+        if (ReadWholeFile(CPath(LogDir.c_str(), Current[i]), Data))
+        {
+            ZipAdd(Zip, Current[i], NetplayScrubAddresses(Data));
+        }
+    }
+    zipClose(Zip, nullptr);
+    NetplayLog("bug report: saved %s (%u server codes asked)", Name, (unsigned)Codes.size());
+    return (const char *)ZipPath;
 }
 
 void CNetplayDriver::DumpDesync(uint64_t Tick, const std::vector<uint8_t> & Snapshot)

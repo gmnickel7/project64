@@ -1,8 +1,10 @@
 #include "stdafx.h"
 
 #include "NetplayUI.h"
+#include <Project64-core/N64System/Netplay/NetplayDriver.h>
 #include <Project64/Settings/UISettings.h>
 #include <Project64/UserInterface/WTLControls/GetCWindowText.h>
+#include <shlobj.h>
 
 void CNetplayTips::Attach(HWND Dialog)
 {
@@ -49,6 +51,26 @@ NetplayLaunch CNetplayStartScreen::Run()
     return m_Launch;
 }
 
+// "Windows 10 Pro 22H2 (build 19045)", for logs
+static std::string WindowsVersion()
+{
+    char Product[128] = {0}, Display[64] = {0}, Build[32] = {0};
+    DWORD Size = sizeof(Product);
+    const char * Key = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion";
+    RegGetValueA(HKEY_LOCAL_MACHINE, Key, "ProductName", RRF_RT_REG_SZ, nullptr, Product, &Size);
+    Size = sizeof(Display);
+    RegGetValueA(HKEY_LOCAL_MACHINE, Key, "DisplayVersion", RRF_RT_REG_SZ, nullptr, Display, &Size);
+    Size = sizeof(Build);
+    RegGetValueA(HKEY_LOCAL_MACHINE, Key, "CurrentBuild", RRF_RT_REG_SZ, nullptr, Build, &Size);
+    // Windows 11 still calls itself Windows 10 here; build 22000 and up is 11
+    std::string Name = Product;
+    if (atoi(Build) >= 22000 && Name.compare(0, 10, "Windows 10") == 0)
+    {
+        Name.replace(0, 10, "Windows 11");
+    }
+    return stdstr_f("%s %s (build %s)", Name.empty() ? "Windows" : Name.c_str(), Display, Build);
+}
+
 BOOL CNetplayStartScreen::OnInitDialog(CWindow /*Focus*/, LPARAM /*InitParam*/)
 {
     m_Tips.Attach(m_hWnd);
@@ -63,6 +85,12 @@ BOOL CNetplayStartScreen::OnInitDialog(CWindow /*Focus*/, LPARAM /*InitParam*/)
     SetIcon(Icon, FALSE);
 
     NetplayApplyLockedGfxPlugin();
+    static bool LogOpened = false;
+    if (!LogOpened)
+    {
+        LogOpened = true;
+        NetplayOpenEventLog(stdstr_f("version %s, %s, %s", VER_FILE_VERSION_STR, sizeof(void *) == 8 ? "64-bit" : "32-bit", WindowsVersion().c_str()));
+    }
     RefreshPlayingAs();
     RescanFolder();
 
@@ -347,6 +375,57 @@ void CNetplayStartScreen::OnSettings(UINT /*Code*/, int /*Id*/, CWindow /*Contro
     CNetplaySettingsDlg Settings;
     Settings.DoModal(m_hWnd);
     RefreshPlayingAs();
+}
+
+void CNetplayStartScreen::OnSaveLogs(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)
+{
+    // A zip on the Desktop the player can send: netplay logs, what the
+    // connect-code server saw, and the netplay settings. No addresses.
+    wchar_t Desktop[MAX_PATH] = {0};
+    std::string Folder;
+    // Test switch: save there instead, without opening Explorer
+    const char * TestFolder = getenv("PJ64_NETPLAY_REPORT_DIR");
+    if (TestFolder != nullptr && TestFolder[0] != '\0')
+    {
+        Folder = TestFolder;
+    }
+    else if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_DESKTOPDIRECTORY, nullptr, SHGFP_TYPE_CURRENT, Desktop)))
+    {
+        Folder = stdstr().FromUTF16(Desktop);
+    }
+    if (Folder.empty())
+    {
+        Folder = g_Settings->LoadStringVal(Directory_Log);
+    }
+    if (Folder.back() != '\\')
+    {
+        Folder += '\\';
+    }
+    const char * Override = getenv("PJ64_NETPLAY_SERVER");
+    std::string Server = Override != nullptr ? std::string(Override) : UISettingsLoadStringVal(Netplay_ServerAddress);
+    std::string Info = stdstr_f("Version %s (%s)\r\nWindows: %s\r\nNickname: %s\r\nInput delay setting: %u\r\nHide my address: %s\r\nDirect port: %u\r\nConnect-code server set: %s\r\n",
+                                VER_FILE_VERSION_STR, sizeof(void *) == 8 ? "64-bit" : "32-bit", WindowsVersion().c_str(), NetplayNickname().c_str(),
+                                UISettingsLoadDword(Netplay_InputDelay), UISettingsLoadBool(Netplay_HideAddress) ? "on" : "off", UISettingsLoadDword(Netplay_DirectPort),
+                                Server.empty() ? "no" : "yes");
+    SetStatus("Saving logs (asking the connect-code server for its side too)...");
+    HCURSOR OldCursor = SetCursor(LoadCursor(nullptr, IDC_WAIT));
+    std::string Error;
+    std::string Zip = NetplaySaveBugReport(Folder, Server, Info, Error);
+    SetCursor(OldCursor);
+    if (Zip.empty())
+    {
+        SetStatus("Could not save the logs: " + Error);
+        return;
+    }
+    bool OnDesktop = TestFolder == nullptr || TestFolder[0] == '\0';
+    SetStatus("Saved " + CPath(Zip).GetNameExtension() + (OnDesktop ? " on your Desktop" : " in " + Folder) + ". Send that file with a note on what went wrong.");
+    if (TestFolder != nullptr && TestFolder[0] != '\0')
+    {
+        return;
+    }
+    // Show it in Explorer, selected
+    std::wstring Args = L"/select,\"" + stdstr(Zip).ToUTF16() + L"\"";
+    ShellExecuteW(m_hWnd, L"open", L"explorer.exe", Args.c_str(), nullptr, SW_SHOWNORMAL);
 }
 
 void CNetplayStartScreen::OnQuit(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)

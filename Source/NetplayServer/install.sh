@@ -2,7 +2,8 @@
 # Installs the Rollback N64 connect-code server on a fresh Ubuntu or Debian
 # server and keeps it running (systemd). Run as root, one line:
 #   curl -fsSL https://raw.githubusercontent.com/gmnickel7/project64/rollback-prototype/Source/NetplayServer/install.sh | sudo sh
-# Running it again updates the server to the latest code.
+# Running it again updates the server to the latest code. After this, a
+# reboot also updates it (from the same branch) before the server starts.
 set -e
 Repo=${NETPLAY_REPO:-https://github.com/gmnickel7/project64.git}
 Branch=${NETPLAY_BRANCH:-rollback-prototype}
@@ -40,7 +41,33 @@ PrivateTmp=true
 [Install]
 WantedBy=multi-user.target
 UNIT
+# On each boot, fetch and build the latest server first (a failed update,
+# such as no network yet, keeps the installed one)
+cat > /usr/local/bin/rollback-n64-update <<'UPDATE'
+#!/bin/sh
+cd /opt/rollback-n64/src || exit 0
+git fetch -q --depth 1 origin && git reset -q --hard FETCH_HEAD || exit 0
+sh Source/NetplayServer/build.sh && install -m 755 Source/NetplayServer/netplay-server /usr/local/bin/rollback-n64-server
+exit 0
+UPDATE
+chmod 755 /usr/local/bin/rollback-n64-update
+cat > /etc/systemd/system/rollback-n64-update.service <<UNIT
+[Unit]
+Description=Update the Rollback N64 connect-code server
+Wants=network-online.target
+After=network-online.target
+Before=rollback-n64-server.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/rollback-n64-update
+TimeoutStartSec=600
+
+[Install]
+WantedBy=multi-user.target
+UNIT
 systemctl daemon-reload
+systemctl enable -q rollback-n64-update
 systemctl enable -q rollback-n64-server
 systemctl restart rollback-n64-server
 

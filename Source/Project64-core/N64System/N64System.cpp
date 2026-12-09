@@ -866,7 +866,12 @@ void CN64System::Pause()
     PauseType pause_type = (PauseType)g_Settings->LoadDword(GameRunning_CPU_PausedType);
     m_hPauseEvent.Reset();
     g_Settings->SaveBool(GameRunning_CPU_Paused, true);
-    if (pause_type == PauseType_FromMenu)
+    if (!m_PauseMessage.empty())
+    {
+        g_Notify->DisplayMessage(0, m_PauseMessage.c_str());
+        m_PauseMessage.clear();
+    }
+    else if (pause_type == PauseType_FromMenu)
     {
         g_Notify->DisplayMessage(5, MSG_CPU_PAUSED);
     }

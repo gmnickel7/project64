@@ -539,8 +539,16 @@ void CNetplayLink::CloseLocked(const std::string & Reason, bool SayBye)
         SendRaw(Packet);
     }
     static const char * const Names[] = {"idle", "listening", "connecting", "securing", "connected", "closed"};
-    NetplayLog("link: closed while %s%s: %s (heard from the other player %.1f s ago, ping %.0f ms)", Names[m_State], m_Relay ? " through the relay" : "", Reason.c_str(),
-               (NowUs() - m_LastHeardUs) / 1000000.0, m_RttMs);
+    if (m_State == State_Connected || m_State == State_Securing)
+    {
+        NetplayLog("link: closed while %s%s: %s (heard from the other player %.1f s ago, ping %.0f ms)", Names[m_State], m_Relay ? " through the relay" : "", Reason.c_str(),
+                   (NowUs() - m_LastHeardUs) / 1000000.0, m_RttMs);
+    }
+    else
+    {
+        // No other player yet: there is nothing to have heard from
+        NetplayLog("link: closed while %s: %s", Names[m_State], Reason.c_str());
+    }
     m_State = State_Closed;
     m_CloseReason = Reason;
     m_Socket.Close();

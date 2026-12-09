@@ -35,6 +35,7 @@ BOOL CNetplayLobbyDlg::OnInitDialog(CWindow /*Focus*/, LPARAM /*InitParam*/)
     HICON Icon = LoadIcon(GetModuleHandle(nullptr), MAKEINTRESOURCE(IDI_PJ64_Icon));
     SetIcon(Icon, TRUE);
     SetIcon(Icon, FALSE);
+    NetplayMoveOffscreen(m_hWnd);
     NetplayLog("lobby: opened as %s, nickname %s, game %s", m_IsHost ? "host" : "joiner", NetplayNickname().c_str(), m_IsHost ? m_Game.DisplayName.c_str() : "(the host's)");
 
     LOGFONT LogFont = {0};

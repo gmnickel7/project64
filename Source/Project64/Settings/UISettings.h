@@ -79,6 +79,7 @@ enum UISettingID
     Netplay_DirectPort,
     Netplay_HideAddress,
     Netplay_RestoreSettings,
+    Netplay_ControllerSetUp,
 };
 
 float DPIScale(void);

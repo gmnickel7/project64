@@ -90,6 +90,7 @@ void RegisterUISettings(void)
     AddUISetting(Netplay_DirectPort, new CSettingTypeApplication("Netplay", "Direct Port", (uint32_t)Netplay::DirectPortDefault));
     AddUISetting(Netplay_HideAddress, new CSettingTypeApplication("Netplay", "Hide My Address", false));
     AddUISetting(Netplay_RestoreSettings, new CSettingTypeApplication("Netplay", "Restore Game Settings", ""));
+    AddUISetting(Netplay_ControllerSetUp, new CSettingTypeApplication("Netplay", "Controller Set Up", false));
 }
 
 float DPIScale(void)

@@ -6,6 +6,7 @@
 #include <Project64-core/N64System/N64Disk.h>
 #include <Project64-core/Settings/SettingType/SettingsType-Application.h>
 #include <Project64/UserInterface/Debugger/DebuggerUI.h>
+#include <Project64/UserInterface/Netplay/NetplayGames.h>
 #include <Project64\UserInterface\About.h>
 #include <commctrl.h>
 
@@ -369,6 +370,10 @@ void CMainGui::DisplayEnhancements(bool BlockExecution)
 
 void CMainGui::BringToTop(void)
 {
+    if (NetplayTestOffscreen())
+    {
+        return;
+    }
     CGuard Guard(m_CS);
     SetForegroundWindow(m_hMainWindow);
     SetFocus(GetDesktopWindow());
@@ -477,7 +482,15 @@ void CMainGui::Show(bool Visible)
     CGuard Guard(m_CS);
     if (m_hMainWindow)
     {
-        ShowWindow(m_hMainWindow, Visible ? SW_SHOW : SW_HIDE);
+        if (Visible && NetplayTestOffscreen())
+        {
+            NetplayMoveOffscreen(m_hMainWindow);
+            ShowWindow(m_hMainWindow, SW_SHOWNOACTIVATE);
+        }
+        else
+        {
+            ShowWindow(m_hMainWindow, Visible ? SW_SHOW : SW_HIDE);
+        }
         if (Visible && RomBrowserVisible())
         {
             RomBrowserToTop();
@@ -594,6 +607,12 @@ void CMainGui::ShowStatusBar(bool ShowBar)
 void CMainGui::SaveWindowLoc(void)
 {
     bool flush = false;
+    if (NetplayTestOffscreen())
+    {
+        // Test runs move the windows off-screen: keep the player's positions
+        m_SaveMainWindowPos = false;
+        m_SaveRomBrowserPos = false;
+    }
     if (m_SaveMainWindowPos)
     {
         m_SaveMainWindowPos = false;
@@ -670,6 +689,17 @@ LRESULT CALLBACK CMainGui::MainGui_Proc(HWND hWnd, DWORD uMsg, WPARAM wParam, LP
         }
         return DefWindowProc(hWnd, uMsg, wParam, lParam);
         break;
+    case WM_WINDOWPOSCHANGING:
+        if (NetplayTestOffscreen())
+        {
+            // Test runs: whatever moves the window (saved position, the
+            // video plugin's resize), it stays off-screen and never activates
+            WINDOWPOS * Pos = (WINDOWPOS *)lParam;
+            Pos->x = -32000;
+            Pos->y = -32000;
+            Pos->flags = (Pos->flags & ~SWP_NOMOVE) | SWP_NOACTIVATE;
+        }
+        return DefWindowProc(hWnd, uMsg, wParam, lParam);
     case WM_MOVE:
     {
         CMainGui * _this = (CMainGui *)GetWindowLongPtr(hWnd, GWLP_USERDATA);

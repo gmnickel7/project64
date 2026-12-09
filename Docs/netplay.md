@@ -42,6 +42,7 @@ Code: `Source/Project64-core/N64System/Netplay/`. Spec: the "Rollback Netplay fo
 - `PJ64_NETPLAY_SIM=lag,jitter,loss` (ms, ms, %): simulate a bad connection on received packets, e.g. `40,8,2` on one PC.
 - `PJ64_NETPLAY_AUTO=host` or `join:127.0.0.1:51064`: unattended runs; both press Ready and the host Starts by itself.
 - `PJ64_NETPLAY_INPUT=file.pjri`: play a sync-test recording as this player's pad.
+- `PJ64_NETPLAY_OFFSCREEN=1`: test runs on a PC in use: the start screen, lobby and game window open far off-screen without taking focus, and window positions are not saved.
 
 - `PJ64_NETPLAY_SIM="lag,jitter,loss,every,hold,drop"`: the last three add hiccups (every `every` s, incoming packets freeze for `hold` ms then arrive at once, then `drop` ms of packets are lost). Set it on one copy only to test one player with bad internet.
 - Lobby blocks Play when either player's GLideN64 would copy frame buffers into RDRAM for the game (copyToRDRAM / copyDepthToRDRAM, after GLideN64.custom.ini when per-game settings are on). Sent as the synced setting `GfxSync`; read from the ini files next to the GLideN64 DLL.

@@ -115,6 +115,7 @@ std::string CNetplaySettingsDlg::PluginName(PLUGIN_TYPE Type)
 void CNetplaySettingsDlg::OnConfigController(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)
 {
     g_Plugins->ConfigPlugin(m_hWnd, PLUGIN_TYPE_CONTROLLER);
+    UISettingsSaveBool(Netplay_ControllerSetUp, true);
 }
 
 void CNetplaySettingsDlg::OnConfigAudio(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)
@@ -166,7 +167,7 @@ void CNetplaySettingsDlg::OnOk(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)
         m_Netplay.GetDlgItem(IDC_NP_NICK_HINT).SetWindowText(L"Needs 3 to 16 letters or digits.");
         return;
     }
-    UISettingsSaveString(Netplay_Nickname, Nickname);
+    NetplaySetNickname(Nickname);
 
     int Delay = CComboBox(m_Netplay.GetDlgItem(IDC_NP_DELAY_COMBO_S)).GetCurSel();
     UISettingsSaveDword(Netplay_InputDelay, (uint32_t)Netplay::ClampInputDelay(Delay + Netplay::InputDelayMin));

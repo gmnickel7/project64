@@ -2,14 +2,16 @@ Rollback N64 - online 2-player Pokemon Stadium 2
 ================================================
 
 Getting started
-1. Unzip this folder anywhere (for example your Documents folder).
+1. Unzip this folder anywhere (for example your Documents folder): right-click
+   the zip, Extract All. Don't start Project64.exe from inside the zip.
 2. Start Project64.exe. It opens the netplay start screen.
 3. Type a nickname (3 to 16 letters or digits).
 4. Click "Choose games folder..." and pick the folder with your Pokemon
    Stadium 2 ROM (.z64, .n64 or .v64; zipped ROMs are not read), or use
    "Open game file...". Both players need the same ROM.
-5. Click Settings, then "Configure controller..." on the Controls tab,
-   to set up your controller.
+5. Set up your controller: the first time you Host or Join, the controller
+   window opens. Set each button, then save and close it. Change it later
+   in Settings > Controls.
 
 Playing
 - One player clicks Host. After a moment the lobby shows a connect code

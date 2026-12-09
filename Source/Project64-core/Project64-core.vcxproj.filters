@@ -249,6 +249,9 @@
     <ClCompile Include="N64System\Netplay\NetplayDtls.cpp">
       <Filter>Source Files\N64 System</Filter>
     </ClCompile>
+    <ClCompile Include="N64System\Netplay\NetplayMatch.cpp">
+      <Filter>Source Files\N64 System</Filter>
+    </ClCompile>
     <ClCompile Include="N64System\Netplay\NetplaySocket.cpp">
       <Filter>Source Files\N64 System</Filter>
     </ClCompile>

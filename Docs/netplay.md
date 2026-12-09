@@ -22,7 +22,7 @@ Code: `Source/Project64-core/N64System/Netplay/`. Spec: the "Rollback Netplay fo
 
 ## Connect codes
 
-- Settings > Netplay > connect-code server (host name or IP, port 51065 by default). Empty means play by address only, as before.
+- Settings > Netplay > connect-code server (host name or IP, port 51065 by default). The default is the project's server on Oracle Cloud (146.235.193.237). Empty means play by address only.
 - With a server set, the host's lobby shows a code like `PKMN-4821` once the server answers (the address still works too). The joiner types the code; the server tells each player the other's public and local address and certificate fingerprint, both send packets at each other (UDP hole punching), and after the DTLS handshake each side checks that the other's certificate is the one the server named.
 - The code stops working when Player 2 connects or 30 s after the host's last keepalive (sent every 5 s). 30 code lookups per IP per minute.
 - Server program: `Source/NetplayServer` (`sh build.sh`, then `./netplay-server [port]`). Linux or macOS, no disk or database; logs codes, never addresses. Protocol in `NetplayMatch.h`.
@@ -35,6 +35,7 @@ Code: `Source/Project64-core/N64System/Netplay/`. Spec: the "Rollback Netplay fo
 - `PJ64_NETPLAY_RECORD=<file.pjri>`: writes every tick's final inputs (both players) when the session ends; the CSV `record` line gives the seed. Replay it offline with `PJ64_ROLLBACK_INPUT_PLAY=<file>` and `PJ64_ROLLBACK_SEED=<seed>`.
 - `PJ64_NETPLAY_SEED=<number>` (host): fixed power-on seed, so a recorded run takes the same path every time.
 - GLideN64 frame buffer findings (Stadium 2, Eager Eevee minigame): the noisy background stays noisy with every copy setting, and is identical on both players, so it is not a copy problem. Color copies to RDRAM only touch the two 640x480 frame buffers (0x6D3F80, 0x76A000) and do not change game logic, but they roughly double replay cost; aux and depth copies do change the game's path; blue-noise dithering makes copies differ between players. So netplay requires copyToRDRAM, copyDepthToRDRAM, copyAuxToRDRAM and copyFromRDRAM all 0 (lobby check `GfxSync`).
+- Root cause of that noise: the x86 recompiler's 32-bit mode (rdb `32bit=1`) wrote back only the low word of each register. A block ending on the last word of a 4 KB page runs its delay slot on the interpreter, whose `SRA` reads the full 64-bit register, so stale high words corrupted the game's JPEG decode. The recompiler now writes sign or zero high words on write-back in 32-bit mode too. With that fix, `32bit=1` gives the same game path and results as `32bit=0` on the test PC (10.6-min run, 0 desyncs, clean background) and replays frames about 7-10% faster. Stadium 2 still ships with `32bit=0` in the rdb until it gets more testing.
 - `PJ64_NETPLAY_SIM=lag,jitter,loss` (ms, ms, %): simulate a bad connection on received packets, e.g. `40,8,2` on one PC.
 - `PJ64_NETPLAY_AUTO=host` or `join:127.0.0.1:51064`: unattended runs; both press Ready and the host Starts by itself.
 - `PJ64_NETPLAY_INPUT=file.pjri`: play a sync-test recording as this player's pad.

@@ -84,7 +84,9 @@ void RegisterUISettings(void)
     AddUISetting(Netplay_LastFileDir, new CSettingTypeApplication("Netplay", "Last File Folder", ""));
     AddUISetting(Netplay_LastGameFile, new CSettingTypeApplication("Netplay", "Last Game", ""));
     AddUISetting(Netplay_InputDelay, new CSettingTypeApplication("Netplay", "Input Delay", (uint32_t)Netplay::InputDelayDefault));
-    AddUISetting(Netplay_ServerAddress, new CSettingTypeApplication("Netplay", "Server Address", ""));
+    // The project's own connect-code server (new key, so an empty value saved
+    // before the server existed doesn't hide it)
+    AddUISetting(Netplay_ServerAddress, new CSettingTypeApplication("Netplay", "Connect Code Server", "146.235.193.237"));
     AddUISetting(Netplay_DirectPort, new CSettingTypeApplication("Netplay", "Direct Port", (uint32_t)Netplay::DirectPortDefault));
     AddUISetting(Netplay_RestoreSettings, new CSettingTypeApplication("Netplay", "Restore Game Settings", ""));
 }

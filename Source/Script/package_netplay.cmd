@@ -87,8 +87,12 @@ if "%InputDll%" == "" (
     goto :EndErr
 )
 
-REM First-run plugin choices: GLideN64 (netplay locks it) and the input above
+REM First-run choices: English (skips Project64's welcome screen, so the
+REM app opens straight to the netplay start screen), GLideN64 (netplay locks
+REM it) and the input above
 (
+    echo [Settings]
+    echo Current Language=English
     echo [Plugin]
     echo Graphics Dll=GFX\GLideN64\GLideN64.dll
     echo Controller Dll=%InputDll%

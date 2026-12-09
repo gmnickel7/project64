@@ -86,6 +86,7 @@ private:
     void OnSaveLogs(UINT Code, int Id, CWindow Control);
     void OnNicknameChange(UINT Code, int Id, CWindow Control);
     bool SaveNickname();
+    bool EnsureControllerSetUp();
     void OnQuit(UINT Code, int Id, CWindow Control);
     LRESULT OnLinkClick(LPNMHDR Header);
 

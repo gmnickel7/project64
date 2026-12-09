@@ -91,6 +91,15 @@ BOOL CNetplayStartScreen::OnInitDialog(CWindow /*Focus*/, LPARAM /*InitParam*/)
     {
         LogOpened = true;
         NetplayOpenEventLog(stdstr_f("version %s, %s, %s", VER_FILE_VERSION_STR, sizeof(void *) == 8 ? "64-bit" : "32-bit", WindowsVersion().c_str()));
+        std::string Problem = NetplayFolderProblem();
+        if (!Problem.empty())
+        {
+            NetplayLog("start: %s", Problem.c_str());
+            if (NetplayAutoMode().empty())
+            {
+                MessageBox(stdstr(Problem).ToUTF16().c_str(), L"Rollback N64", MB_OK | MB_ICONWARNING);
+            }
+        }
     }
     RefreshPlayingAs();
     RescanFolder();
@@ -150,7 +159,7 @@ bool CNetplayStartScreen::SaveNickname()
         GetDlgItem(IDC_NP_START_NICK).SetFocus();
         return false;
     }
-    UISettingsSaveString(Netplay_Nickname, Nickname);
+    NetplaySetNickname(Nickname);
     return true;
 }
 
@@ -342,9 +351,29 @@ void CNetplayStartScreen::RunLobby(bool IsHost, const std::string & Code)
     SetForegroundWindow(m_hWnd);
 }
 
+bool CNetplayStartScreen::EnsureControllerSetUp()
+{
+    // The first time, open the controller setup before a match: an unmapped
+    // controller can't play. Test runs use recorded inputs.
+    if (UISettingsLoadBool(Netplay_ControllerSetUp) || !NetplayAutoMode().empty())
+    {
+        return true;
+    }
+    MessageBox(L"Set up your controller before your first match.\n\nThe controller window opens next: plug in your controller, set each button, then save and close it. You can change it later in Settings.",
+               L"Rollback N64", MB_OK | MB_ICONINFORMATION);
+    g_Plugins->ConfigPlugin(m_hWnd, PLUGIN_TYPE_CONTROLLER);
+    UISettingsSaveBool(Netplay_ControllerSetUp, true);
+    NetplayLog("start: controller setup opened before the first match");
+    return true;
+}
+
 void CNetplayStartScreen::OnHost(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)
 {
     if (!SaveNickname())
+    {
+        return;
+    }
+    if (SelectedGame() != nullptr && !EnsureControllerSetUp())
     {
         return;
     }
@@ -358,7 +387,7 @@ void CNetplayStartScreen::OnHost(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)
 
 void CNetplayStartScreen::OnJoin(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)
 {
-    if (!SaveNickname())
+    if (!SaveNickname() || !EnsureControllerSetUp())
     {
         return;
     }

@@ -89,6 +89,26 @@ void CX86RecompilerOps::x86TestInterruptPending()
     }
 }
 
+// The 32-bit engine only keeps the low word of each GPR up to date. The
+// interpreter works on full 64-bit registers (SRA, for one, shifts the whole
+// .DW), so stale high words would give wrong results. Rebuild every high word
+// as the sign of its low word, which is what a 32-bit value means on the CPU.
+void CX86RecompilerOps::x86SignExtendGPRs()
+{
+    for (uint32_t i = 1; i < 32; i++)
+    {
+        g_Reg->m_GPR[i].W[1] = g_Reg->m_GPR[i].W[0] >> 31;
+    }
+}
+
+void CX86RecompilerOps::SignExtendGPRsForInterpreter()
+{
+    if (g_GameSettings.core32Bit)
+    {
+        m_Assembler.CallFunc(AddressOf(&CX86RecompilerOps::x86SignExtendGPRs), "CX86RecompilerOps::x86SignExtendGPRs");
+    }
+}
+
 void CX86RecompilerOps::x86BreakPointDelaySlot()
 {
     g_System->m_OpCodes.ExecuteOps(g_GameSettings.countPerOp);
@@ -432,6 +452,7 @@ void CX86RecompilerOps::Compile_TrapCompare(RecompilerTrapCompare CompareType)
             m_RegWorkingSet.UnMap_GPR(m_Opcode.rt, true);
         }
         m_RegWorkingSet.BeforeCallDirect();
+        SignExtendGPRsForInterpreter();
         m_Assembler.MoveConstToVariable(&g_System->m_OpCodes.m_Opcode.Value, "R4300iOp::m_Opcode.Value", m_Opcode.Value);
         m_Assembler.CallThis((uint32_t)&g_System->m_OpCodes, FunctAddress, FunctName, 4);
         m_Assembler.CallFunc(FunctAddress, FunctName);
@@ -2919,6 +2940,7 @@ void CX86RecompilerOps::LDL()
     }
 
     m_RegWorkingSet.BeforeCallDirect();
+    SignExtendGPRsForInterpreter();
     m_Assembler.MoveConstToVariable(&g_System->m_OpCodes.m_Opcode.Value, "R4300iOp::m_Opcode.Value", m_Opcode.Value);
     m_Assembler.CallThis((uint32_t)&g_System->m_OpCodes, AddressOf(&R4300iOp::LDL), "R4300iOp::LDL", 4);
     m_RegWorkingSet.AfterCallDirect();
@@ -2937,6 +2959,7 @@ void CX86RecompilerOps::LDR()
     }
 
     m_RegWorkingSet.BeforeCallDirect();
+    SignExtendGPRsForInterpreter();
     m_Assembler.MoveConstToVariable(&g_System->m_OpCodes.m_Opcode.Value, "R4300iOp::m_Opcode.Value", m_Opcode.Value);
     m_Assembler.CallThis((uint32_t)&g_System->m_OpCodes, AddressOf(&R4300iOp::LDR), "R4300iOp::LDR", 4);
     m_RegWorkingSet.AfterCallDirect();
@@ -4013,6 +4036,7 @@ void CX86RecompilerOps::SDL()
     }
 
     m_RegWorkingSet.BeforeCallDirect();
+    SignExtendGPRsForInterpreter();
     m_Assembler.MoveConstToVariable(&g_System->m_OpCodes.m_Opcode.Value, "R4300iOp::m_Opcode.Value", m_Opcode.Value);
     m_Assembler.CallThis((uint32_t)&g_System->m_OpCodes, AddressOf(&R4300iOp::SDL), "R4300iOp::SDL", 4);
     m_RegWorkingSet.AfterCallDirect();
@@ -4031,6 +4055,7 @@ void CX86RecompilerOps::SDR()
     }
 
     m_RegWorkingSet.BeforeCallDirect();
+    SignExtendGPRsForInterpreter();
     m_Assembler.MoveConstToVariable(&g_System->m_OpCodes.m_Opcode.Value, "R4300iOp::m_Opcode.Value", m_Opcode.Value);
     m_Assembler.CallThis((uint32_t)&g_System->m_OpCodes, AddressOf(&R4300iOp::SDR), "R4300iOp::SDR", 4);
     m_RegWorkingSet.AfterCallDirect();
@@ -5313,6 +5338,7 @@ void CX86RecompilerOps::SPECIAL_DMULT()
     }
 
     m_RegWorkingSet.BeforeCallDirect();
+    SignExtendGPRsForInterpreter();
     m_Assembler.MoveConstToVariable(&g_System->m_OpCodes.m_Opcode.Value, "R4300iOp::m_Opcode.Value", m_Opcode.Value);
     m_Assembler.CallThis((uint32_t)&g_System->m_OpCodes, AddressOf(&R4300iOp::SPECIAL_DMULT), "R4300iOp::SPECIAL_DMULT", 4);
     m_RegWorkingSet.AfterCallDirect();
@@ -5323,6 +5349,7 @@ void CX86RecompilerOps::SPECIAL_DMULTU()
     m_RegWorkingSet.UnMap_GPR(m_Opcode.rs, true);
     m_RegWorkingSet.UnMap_GPR(m_Opcode.rt, true);
     m_RegWorkingSet.BeforeCallDirect();
+    SignExtendGPRsForInterpreter();
     m_Assembler.MoveConstToVariable(&g_System->m_OpCodes.m_Opcode.Value, "R4300iOp::m_Opcode.Value", m_Opcode.Value);
     m_Assembler.CallThis((uint32_t)&g_System->m_OpCodes, AddressOf(&R4300iOp::SPECIAL_DMULTU), "R4300iOp::SPECIAL_DMULTU", 4);
     m_RegWorkingSet.AfterCallDirect();
@@ -5333,6 +5360,7 @@ void CX86RecompilerOps::SPECIAL_DDIV()
     m_RegWorkingSet.UnMap_GPR(m_Opcode.rs, true);
     m_RegWorkingSet.UnMap_GPR(m_Opcode.rt, true);
     m_RegWorkingSet.BeforeCallDirect();
+    SignExtendGPRsForInterpreter();
     m_Assembler.MoveConstToVariable(&g_System->m_OpCodes.m_Opcode.Value, "R4300iOp::m_Opcode.Value", m_Opcode.Value);
     m_Assembler.CallThis((uint32_t)&g_System->m_OpCodes, AddressOf(&R4300iOp::SPECIAL_DDIV), "R4300iOp::SPECIAL_DDIV", 4);
     m_RegWorkingSet.AfterCallDirect();
@@ -5343,6 +5371,7 @@ void CX86RecompilerOps::SPECIAL_DDIVU()
     m_RegWorkingSet.UnMap_GPR(m_Opcode.rs, true);
     m_RegWorkingSet.UnMap_GPR(m_Opcode.rt, true);
     m_RegWorkingSet.BeforeCallDirect();
+    SignExtendGPRsForInterpreter();
     m_Assembler.MoveConstToVariable(&g_System->m_OpCodes.m_Opcode.Value, "R4300iOp::m_Opcode.Value", m_Opcode.Value);
     m_Assembler.CallThis((uint32_t)&g_System->m_OpCodes, AddressOf(&R4300iOp::SPECIAL_DDIVU), "R4300iOp::SPECIAL_DDIVU", 4);
     m_RegWorkingSet.AfterCallDirect();
@@ -9651,6 +9680,7 @@ void CX86RecompilerOps::OverflowDelaySlot(bool TestTimer)
         m_Assembler.MoveConstByteToVariable(&g_System->m_TestTimer, "R4300iOp::m_TestTimer", TestTimer);
     }
 
+    SignExtendGPRsForInterpreter();
     m_Assembler.PushImm32("g_GameSettings.countPerOp", g_GameSettings.countPerOp);
     m_Assembler.CallThis((uint32_t)&g_System->m_OpCodes, AddressOf(&R4300iOp::ExecuteOps), "R4300iOp::ExecuteOps", 8);
 

@@ -689,6 +689,17 @@ LRESULT CALLBACK CMainGui::MainGui_Proc(HWND hWnd, DWORD uMsg, WPARAM wParam, LP
         }
         return DefWindowProc(hWnd, uMsg, wParam, lParam);
         break;
+    case WM_WINDOWPOSCHANGING:
+        if (NetplayTestOffscreen())
+        {
+            // Test runs: whatever moves the window (saved position, the
+            // video plugin's resize), it stays off-screen and never activates
+            WINDOWPOS * Pos = (WINDOWPOS *)lParam;
+            Pos->x = -32000;
+            Pos->y = -32000;
+            Pos->flags = (Pos->flags & ~SWP_NOMOVE) | SWP_NOACTIVATE;
+        }
+        return DefWindowProc(hWnd, uMsg, wParam, lParam);
     case WM_MOVE:
     {
         CMainGui * _this = (CMainGui *)GetWindowLongPtr(hWnd, GWLP_USERDATA);

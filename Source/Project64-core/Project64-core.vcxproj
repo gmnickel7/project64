@@ -98,6 +98,9 @@
     <ClCompile Include="N64System\Netplay\NetplayLink.cpp" />
     <ClCompile Include="N64System\Netplay\NetplayLoop.cpp" />
     <ClCompile Include="N64System\Netplay\NetplaySession.cpp" />
+    <ClCompile Include="N64System\Netplay\NetplayMatch.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="N64System\Netplay\NetplaySocket.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>

@@ -33,7 +33,7 @@ CNetplayDriver::CNetplayDriver(CN64System & System, const std::shared_ptr<CNetpl
     timeBeginPeriod(1); // 1 ms sleeps for pacing
 #endif
     // Two copies on one PC (a localhost test) each get their own log
-    CPath LogFile(g_Settings->LoadStringVal(Directory_Log).c_str(), m_Session->IsHost() ? "netplay-host.csv" : "netplay-joiner.csv");
+    CPath LogFile(g_Settings->LoadStringVal(Directory_Log).c_str(), LogName().c_str());
     if (!LogFile.DirectoryExists())
     {
         LogFile.DirectoryCreate();
@@ -45,10 +45,11 @@ CNetplayDriver::CNetplayDriver(CN64System & System, const std::shared_ptr<CNetpl
         char Stamp[32];
         strftime(Stamp, sizeof(Stamp), "%Y-%m-%d %H:%M:%S", gmtime(&Now));
         std::string Code = m_Session->Link().MatchCode();
-        LogLine(stdstr_f("info,0,,,,%s UTC; version %s; %s; code %s; other player %s; %s", Stamp, VER_FILE_VERSION_STR, m_Session->IsHost() ? "host" : "joiner",
-                         Code.empty() ? "none (joined by address)" : Code.c_str(), m_Session->PeerNickname().c_str(), m_Session->Link().Relayed() ? "through the relay" : "direct"));
-        NetplayLog("game: starting as %s against %s (code %s, input delay %u, %s, ping %.0f ms)", m_Session->IsHost() ? "host" : "joiner", m_Session->PeerNickname().c_str(),
-                   Code.empty() ? "none" : Code.c_str(), m_Session->InputDelay(), m_Session->Link().Relayed() ? "through the relay" : "direct", m_Session->Link().RttMs());
+        LogLine(stdstr_f("info,0,,,,%s UTC; version %s; %s; code %s; other player %s; %s; %d players, port %d", Stamp, VER_FILE_VERSION_STR, m_Session->IsHost() ? "host" : "joiner",
+                         Code.empty() ? "none (joined by address)" : Code.c_str(), m_Session->PeerNickname().c_str(), AnyRelayed() ? "through the relay" : "direct",
+                         m_Session->Players(), m_Session->LocalPort() + 1));
+        NetplayLog("game: starting as %s against %s (code %s, input delay %u, %s, ping %.0f ms, %d players)", m_Session->IsHost() ? "host" : "joiner", m_Session->PeerNickname().c_str(),
+                   Code.empty() ? "none" : Code.c_str(), m_Session->InputDelay(), AnyRelayed() ? "through the relay" : "direct", WorstRttMs(), m_Session->Players());
     }
 
     // Unattended tests: this player's pad comes from an input recording
@@ -94,10 +95,15 @@ CNetplayDriver::CNetplayDriver(CN64System & System, const std::shared_ptr<CNetpl
         p = *End == ',' ? End + 1 : End;
     }
 
-    std::string Code = m_Session->Link().SecurityCode();
-    LogLine(Code.empty() ? std::string("secure,0,,,,NOT encrypted") : "secure,0,,,," + m_Session->Link().CipherSuite() + " security code " + Code + (m_Session->Link().Relayed() ? " (through the relay)" : ""));
+    for (size_t Peer = 0; Peer < m_Session->PeerCount(); Peer++)
+    {
+        CNetplayLink & Link = m_Session->PeerLink(Peer);
+        std::string Code = Link.SecurityCode();
+        std::string Who = m_Session->Players() > 2 ? " with player " + std::to_string(m_Session->PeerPort(Peer) + 1) : std::string();
+        LogLine(Code.empty() ? "secure,0,,,,NOT encrypted" + Who : "secure,0,,,," + Link.CipherSuite() + " security code " + Code + (Link.Relayed() ? " (through the relay)" : "") + Who);
+    }
 
-    CControl_Plugin::SetNetplayLayout(true);
+    CControl_Plugin::SetNetplayLayout(true, m_Session->Players());
     m_Loop.reset(new CNetplayLoop(*this, m_Session));
     SyncSave();
 }
@@ -210,7 +216,7 @@ void CNetplayDriver::OnViRefresh(uint32_t Buttons[4])
     {
         NetplayLog("game: minute %llu: %llu rollbacks (%llu ticks re-run), %llu stalls, ping %.0f ms", (unsigned long long)(Live / 3600),
                    (unsigned long long)(m_Loop->Rollbacks() - m_SummaryRollbacks), (unsigned long long)(m_Loop->RollbackTicks() - m_SummaryRollbackTicks),
-                   (unsigned long long)(m_Loop->Stalls() - m_SummaryStalls), m_Session->Link().RttMs());
+                   (unsigned long long)(m_Loop->Stalls() - m_SummaryStalls), WorstRttMs());
         m_SummaryTick = Live;
         m_SummaryRollbacks = m_Loop->Rollbacks();
         m_SummaryRollbackTicks = m_Loop->RollbackTicks();
@@ -399,7 +405,7 @@ void CNetplayDriver::KeepMatchLog()
 {
     // A copy of this match's log in Logs/netplay-history, newest 10 kept
     std::string LogDir = g_Settings->LoadStringVal(Directory_Log);
-    CPath Current(LogDir.c_str(), m_Session->IsHost() ? "netplay-host.csv" : "netplay-joiner.csv");
+    CPath Current(LogDir.c_str(), LogName().c_str());
     CPath History(LogDir.c_str(), "");
     History.AppendDirectory("netplay-history");
     if (!History.DirectoryExists())
@@ -410,7 +416,8 @@ void CNetplayDriver::KeepMatchLog()
     char Stamp[32];
     strftime(Stamp, sizeof(Stamp), "%Y%m%d-%H%M%S", gmtime(&Now));
     std::string Code = m_Session->Link().MatchCode();
-    CPath Copy(History.GetDriveDirectory(), stdstr_f("%s-%s-%s%s.csv", Stamp, Code.empty() ? "address" : Code.c_str(), m_Session->IsHost() ? "host" : "joiner", m_Session->Link().Relayed() ? "-relay" : "").c_str());
+    std::string Side = m_Session->IsHost() ? "host" : (m_Session->Players() > 2 ? "p" + std::to_string(m_Session->LocalPort() + 1) : "joiner");
+    CPath Copy(History.GetDriveDirectory(), stdstr_f("%s-%s-%s%s.csv", Stamp, Code.empty() ? "address" : Code.c_str(), Side.c_str(), AnyRelayed() ? "-relay" : "").c_str());
     Current.CopyTo(Copy);
 
     std::vector<std::string> Kept;
@@ -535,8 +542,8 @@ std::string NetplaySaveBugReport(const std::string & Folder, const std::string &
             }
         } while (History.FindNext());
     }
-    const char * Current[] = {"netplay-host.csv", "netplay-joiner.csv"};
-    for (size_t i = 0; i < 2; i++)
+    const char * Current[] = {"netplay-host.csv", "netplay-joiner.csv", "netplay-p2.csv", "netplay-p3.csv", "netplay-p4.csv"};
+    for (size_t i = 0; i < sizeof(Current) / sizeof(Current[0]); i++)
     {
         std::string Data;
         if (ReadWholeFile(CPath(LogDir.c_str(), Current[i]), Data))
@@ -551,11 +558,45 @@ std::string NetplaySaveBugReport(const std::string & Folder, const std::string &
 
 void CNetplayDriver::DumpDesync(uint64_t Tick, const std::vector<uint8_t> & Snapshot)
 {
-    CPath Dump(g_Settings->LoadStringVal(Directory_Log).c_str(), stdstr_f("netplay-desync-%s-%llu.bin", m_Session->IsHost() ? "host" : "joiner", (unsigned long long)Tick).c_str());
+    CPath Dump(g_Settings->LoadStringVal(Directory_Log).c_str(), stdstr_f("netplay-desync-%s-%llu.bin", LogName().substr(8, LogName().size() - 12).c_str(), (unsigned long long)Tick).c_str());
     FILE * File = fopen(Dump, "wb");
     if (File != nullptr)
     {
         fwrite(Snapshot.data(), 1, Snapshot.size(), File);
         fclose(File);
     }
+}
+
+std::string CNetplayDriver::LogName() const
+{
+    // Copies on one PC (a localhost test) each get their own log; joiners
+    // in a 3 or 4 player game by port (netplay-p3.csv)
+    if (m_Session->IsHost())
+    {
+        return "netplay-host.csv";
+    }
+    return m_Session->Players() > 2 ? "netplay-p" + std::to_string(m_Session->LocalPort() + 1) + ".csv" : "netplay-joiner.csv";
+}
+
+bool CNetplayDriver::AnyRelayed()
+{
+    for (size_t Peer = 0; Peer < m_Session->PeerCount(); Peer++)
+    {
+        if (m_Session->PeerLink(Peer).Relayed())
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+double CNetplayDriver::WorstRttMs()
+{
+    double Worst = 0;
+    for (size_t Peer = 0; Peer < m_Session->PeerCount(); Peer++)
+    {
+        double Rtt = m_Session->PeerLink(Peer).RttMs();
+        Worst = Rtt > Worst ? Rtt : Worst;
+    }
+    return Worst;
 }

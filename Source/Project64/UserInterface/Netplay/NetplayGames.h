@@ -58,7 +58,8 @@ void NetplayApplySessionSettings(const NetplayGameFile & Game, const std::vector
 void NetplayRestoreSessionSettings();
 // Puts the locked graphics plugin in place for both players.
 void NetplayApplyLockedGfxPlugin();
-// Writes the lobby's Picture choice into GLideN64's Stadium 2 settings
+// Writes GLideN64's per-game settings for Stadium 1 and 2: the lobby's
+// Picture choice, and frame buffer copies off for Stadium 1
 void NetplayApplyPictureSetting();
 
 // Unattended test runs (two copies on one PC): the environment variable

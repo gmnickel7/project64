@@ -105,9 +105,25 @@ static void TestRomHeader()
     CHECK(ClassifyStadium("POKEMON STADIUM") == Game_Stadium1);
     CHECK(ClassifyStadium("POKEMON STADIUM G&S") == Game_Stadium2);
     CHECK(ClassifyStadium("SUPER MARIO 64") == Game_NotStadium);
-    CHECK(IsNetplayGame(Game_Stadium2));
-    CHECK(!IsNetplayGame(Game_Stadium1));
-    CHECK(!IsNetplayGame(Game_NotStadium));
+    CHECK(IsNetplayGame(Info));
+    RomHeaderInfo Other = Info;
+    // Pokemon Stadium (U) (V1.2): CRC 9C8FB2FA-9B84A09B, country 'E'
+    Other.InternalName = "POKEMON STADIUM";
+    Other.Crc1 = 0x9C8FB2FAu;
+    Other.Crc2 = 0x9B84A09Bu;
+    CHECK(IsNetplayGame(Other));
+    CHECK(RomDisplayName(Other) == "Pokemon Stadium (U)");
+    CHECK(RomIniKey(Other) == "9C8FB2FA-9B84A09B-C:45");
+    Other.CountryCode = 'P';
+    CHECK(IsNetplayGame(Other));
+    // The Japanese 1998 Stadium saves to SRAM, which netplay doesn't sync
+    Other.CountryCode = 'J';
+    CHECK(!IsNetplayGame(Other));
+    Other.InternalName = "POKEMON STADIUM 2";
+    CHECK(IsNetplayGame(Other));
+    Other.InternalName = "SUPER MARIO 64";
+    Other.CountryCode = 'E';
+    CHECK(!IsNetplayGame(Other));
     CHECK(HasRomExtension("Stadium 2.Z64"));
     CHECK(HasRomExtension("a.v64"));
     CHECK(!HasRomExtension("a.sav"));
@@ -406,6 +422,10 @@ static void TestGlidenSync()
     // Stadium 1's entry only turns off depth copies
     CHECK(GlidenSyncProblem(Main, Custom, "POKEMON STADIUM").find("color") != std::string::npos);
     CHECK(GlidenSyncProblem(Main, Custom, "POKEMON STADIUM").find("depth") == std::string::npos);
+    // After the netplay app adds copyToRDRAM=0 to Stadium 1's entry (with the
+    // Picture key it writes too), Stadium 1 passes
+    const std::string Patched = "[POKEMON%20STADIUM]\nframeBufferEmulation\\copyDepthToRDRAM=0\nframeBufferEmulation\\nativeResFactor=0\nframeBufferEmulation\\copyToRDRAM=0\n";
+    CHECK(GlidenSyncProblem(Main, Patched, "POKEMON STADIUM").empty());
     // Per-game settings off: the profile's copies apply
     std::string NoCustom = Main;
     NoCustom.replace(NoCustom.find("enableCustomSettings=1"), 22, "enableCustomSettings=0");

@@ -141,6 +141,7 @@ private:
     bool m_ConfigDialogOpen;
     bool m_ScanActive;
     bool m_RomOpen;
+    int m_LastJoystickCount;
     GUID m_GuidKeyboard;
     GUID m_GuidMouse;
     LONG m_MouseAccumX;

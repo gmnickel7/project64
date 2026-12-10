@@ -24,8 +24,16 @@ Branch `netplay-v2-4p`. Everything in `netplay.md` still holds; this file lists 
 - Logs: joiners in a 3-4 player game write `netplay-p2.csv` to `netplay-p4.csv`. The host's `timesync` rows add where it stands against each joiner (`P2 0.50 P3 -0.20 ...`). Every side logs `slowtick` when more than 150 ms passed between two tick starts (a hitch, replay or stall on that side), so a freeze can be traced to the side that caused it.
 - First Windows run (test PC, 4 copies on one machine, 3 min, idle joiners): 0 desyncs, every hash matched. Two joiners briefly ran up to 8 ticks ahead of the host three times (worst stall 0.5 s); cause not yet known (one CPU for 4 emulators is the likely suspect). The logging above is there to find it.
 
+## A player goes away mid-game
+- A joiner who leaves, whose connection dies, or whose game hangs no longer ends the game for the others. The host drops them: a closed link at once, a link silent for 5 s (`GroupDropMs`), or a joiner everyone has waited 5 s for (link up, no inputs: a hung game). 5 s keeps it ahead of the joiners' own 7 s limit.
+- The dropped player's last input that reached the host stands; every later tick is a blank pad. The host fills those in as that port's confirmed inputs (30 ticks ahead) and forwards them like any other, so no new input wire format is needed and every game agrees on the tick the controller went quiet. The controller stays plugged in.
+- `Msg_PlayerLeft` (reliable, host to the remaining joiners) names the port, for the status line and the log (`player-left`). The dropped player's own game ends with "the game went on without you".
+- The host skips a dropped player in time sync and the desync check. When the last joiner goes, or the host itself, the game ends as before.
+
 ## Tests without Windows
 `run_tests.sh` adds 3 and 4 player sessions (by address, through a connect code with one joiner on the relay, real time with 40 ms lag) and a diverging joiner. All end with identical history on every player.
+
+`netplay_test chaos` (or `chaos-long`, six times the length) runs only the chaos cases: every player gets a different connection (lag, jitter, loss, hiccups), PC (hitches) and way of playing (idle, mashing, holding, stick wiggling), and in some a joiner leaves, its PC dies (`CNetplayLink::SetMute`), its game hangs, two joiners go one after the other, or the host dies. The players who stay must finish with identical history.
 
 ## Known costs and next steps
 - Joiner-to-joiner inputs take two hops (through the host), so joiners roll back deeper than the host: in the 4-player real-time test (40 ms each way) joiners re-ran about 4 ticks per rollback, the host about 1.6. Direct joiner-to-joiner links (mesh, as Slippi does for doubles) would cut that if real matches need it.

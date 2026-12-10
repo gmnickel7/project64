@@ -637,6 +637,7 @@ public:
         m_LiveReads(0),
         m_PadRead(false),
         m_ResimCostUs(0),
+        m_Style(0),
         m_Loop(nullptr)
     {
         m_State.Acc = 0x1234;
@@ -695,6 +696,24 @@ public:
     {
         // Held buttons that change every few ticks, like a person playing
         m_LiveReads += 1;
+        if (m_Style == 1)
+        {
+            return 0; // idle: never touches the pad
+        }
+        if (m_Style == 2 || m_Style == 4)
+        {
+            // Mashing: something new on every read (4: the stick only)
+            uint32_t m = (uint32_t)m_LiveReads * 2246822519u ^ m_InputSeed;
+            m ^= m >> 15;
+            m *= 2654435761u;
+            return m_Style == 4 ? (m & 0xFFFF0000) : (m & 0xFFFF7FFF);
+        }
+        if (m_Style == 3)
+        {
+            // Holding: one change every two seconds or so
+            uint32_t h = ((uint32_t)(m_LiveReads / 120) + 1) * 2654435761u ^ m_InputSeed;
+            return h & 0x0000F0F0;
+        }
         uint32_t Phase = (uint32_t)(m_LiveReads / (3 + m_InputSeed % 5));
         uint32_t x = (Phase + 1) * 2654435761u ^ m_InputSeed;
         x ^= x >> 13;
@@ -754,6 +773,7 @@ public:
     uint64_t m_LiveReads;
     bool m_PadRead;
     int m_ResimCostUs;
+    int m_Style; // 0 a person playing, 1 idle, 2 mashing, 3 holding, 4 stick wiggling
     CNetplayLoop * m_Loop;
     STATE m_State;
     std::string m_EndText;
@@ -785,6 +805,14 @@ struct SIDE
     uint64_t Rollbacks;
     uint64_t HashesMatched;
     double Ahead;
+    // Chaos runs
+    uint64_t HitchEvery; // this player's game hangs HitchMs every so many ticks (0: never)
+    int HitchMs;
+    uint64_t QuitTick; // this player goes away at this tick (0: stays)
+    int QuitKind;      // 1 leaves properly, 2 the PC dies (silence), 3 the game hangs (link alive)
+    uint64_t Reached;
+    uint64_t Stalls;
+    uint64_t RollbackTicks;
 };
 
 static void PlaySide(SIDE * Side)
@@ -802,9 +830,30 @@ static void PlaySide(SIDE * Side)
     // tests): the value closest to even is kept, so a run that happens to
     // end just after a hiccup still shows whether it settled in between
     std::deque<double> Recent;
+    uint64_t LastHitch = 0;
+    bool Quit = false;
     while (Loop.LiveTick() < Side->Ticks && !Loop.Ended())
     {
         Side->Machine->RunOneTick();
+        uint64_t Live = Loop.LiveTick();
+        if (Side->HitchEvery != 0 && Live != LastHitch && Live % Side->HitchEvery == Side->HitchEvery / 2)
+        {
+            LastHitch = Live;
+            std::this_thread::sleep_for(std::chrono::milliseconds(Side->HitchMs));
+        }
+        if (Side->QuitTick != 0 && Live >= Side->QuitTick && Loop.Tick() == Live)
+        {
+            Quit = true;
+            if (Side->QuitKind == 1)
+            {
+                Loop.EndSession("left", "left the game");
+            }
+            else if (Side->QuitKind == 2)
+            {
+                Side->Session->Link().SetMute(true);
+            }
+            break;
+        }
         Recent.push_back(Loop.AdvantageTicks());
         if (Recent.size() > 240)
         {
@@ -823,6 +872,14 @@ static void PlaySide(SIDE * Side)
     Side->Rollbacks = Loop.Rollbacks();
     Side->HashesMatched = Loop.HashesMatched();
     Side->Ahead = Settled;
+    Side->Reached = Loop.LiveTick();
+    Side->Stalls = Loop.Stalls();
+    Side->RollbackTicks = Loop.RollbackTicks();
+    if (Quit && Side->QuitKind != 1)
+    {
+        // Dead or hung: stays that way while the others play on
+        std::this_thread::sleep_for(std::chrono::milliseconds(Side->QuitKind == 3 ? 9000 : 500));
+    }
     Side->Machine->m_Loop = nullptr;
     // Stay reachable a little so the other side can finish its last ticks
     std::this_thread::sleep_for(std::chrono::milliseconds(300));
@@ -1101,6 +1158,211 @@ static void RunGroupScenario(const char * Name, int Players, uint32_t Delay, dou
     CHECK(Different == 0);
 }
 
+// ---------------------------------------------------------------------------
+// Chaos: every player with a different connection, PC and way of playing
+// ---------------------------------------------------------------------------
+
+struct ChaosPlayer
+{
+    double LagMs, JitterMs, LossPercent; // into this player
+    double EverySec, HoldMs, DropMs;     // hiccups
+    int Style;                           // CFakeMachine::m_Style
+    uint64_t HitchEvery;
+    int HitchMs;
+    uint64_t QuitTick;
+    int QuitKind;
+};
+
+struct ChaosCase
+{
+    const char * Name;
+    int Players;
+    uint32_t Delay;
+    uint64_t Ticks;
+    bool Paced;
+    ChaosPlayer P[4];
+    int MaxStallPercent; // paced: most a surviving player may stall (percent of ticks)
+};
+
+static void RunChaos(const ChaosCase & c)
+{
+    printf("Chaos, %d players: %s (delay %u, %llu ticks%s)\n", c.Players, c.Name, c.Delay, (unsigned long long)c.Ticks, c.Paced ? ", real time" : "");
+    Group g;
+    if (!ConnectGroup(g, c.Players, c.Delay, 0, 0, 0))
+    {
+        CHECK(!"connect group");
+        return;
+    }
+    static const char * const Names[] = {"host", "P2", "P3", "P4"};
+    std::vector<std::unique_ptr<CFakeMachine>> Machines;
+    std::vector<SIDE> Sides(c.Players);
+    std::vector<uint8_t> Save(0x20000, 0x5A);
+    bool HostQuits = c.P[0].QuitTick != 0;
+    for (int p = 0; p < c.Players; p++)
+    {
+        const ChaosPlayer & cp = c.P[p];
+        CNetplayLink & Link = p == 0 ? g.Host->Link() : g.Joiners[p - 1]->Link();
+        Link.SetSimulation(cp.LagMs, cp.JitterMs, cp.LossPercent);
+        Link.SetSpikes(cp.EverySec, cp.HoldMs, cp.DropMs);
+        Machines.emplace_back(new CFakeMachine(Names[p], 0x1111u * (p + 1)));
+        Machines[p]->m_Style = cp.Style;
+        if (c.Paced)
+        {
+            Machines[p]->m_ResimCostUs = 2400;
+        }
+        SIDE Side = {Machines[p].get(), p == 0 ? g.Host : g.Joiners[p - 1], c.Ticks, c.Paced, p == 0 ? nullptr : &Save, true, 0, 0, 0, cp.HitchEvery, cp.HitchMs, cp.QuitTick, cp.QuitKind, 0, 0, 0};
+        Sides[p] = Side;
+        printf("  %-4s  lag %.0f+%.0f ms, loss %.0f%%, hiccup %.0f s/%.0f/%.0f ms, style %d, hitch %d ms every %llu%s\n", Names[p], cp.LagMs, cp.JitterMs, cp.LossPercent, cp.EverySec,
+               cp.HoldMs, cp.DropMs, cp.Style, cp.HitchMs, (unsigned long long)cp.HitchEvery,
+               cp.QuitTick == 0 ? "" : (cp.QuitKind == 1 ? ", leaves" : (cp.QuitKind == 2 ? ", PC dies" : ", game hangs")));
+    }
+    g.Host->SendSave(Save);
+    std::vector<std::thread> Threads;
+    for (int p = 1; p < c.Players; p++)
+    {
+        Threads.emplace_back(PlaySide, &Sides[p]);
+    }
+    PlaySide(&Sides[0]);
+    for (size_t i = 0; i < Threads.size(); i++)
+    {
+        Threads[i].join();
+    }
+    int Survivors = 0;
+    for (int p = 0; p < c.Players; p++)
+    {
+        Survivors += c.P[p].QuitTick == 0 ? 1 : 0;
+    }
+    // Who must play to the end: everyone who stays, unless the host went (the
+    // host is the hub) or only one player is left
+    bool PlayOn = !HostQuits && Survivors >= 2;
+    for (int p = 0; p < c.Players; p++)
+    {
+        CHECK(Sides[p].SaveOk);
+        if (!Machines[p]->m_EndText.empty())
+        {
+            printf("  %s ended at tick %llu: %s\n", Names[p], (unsigned long long)Sides[p].Reached, Machines[p]->m_EndText.c_str());
+        }
+        if (c.P[p].QuitTick != 0)
+        {
+            continue;
+        }
+        if (PlayOn)
+        {
+            CHECK(Machines[p]->m_EndText.empty());
+            CHECK(Sides[p].Reached >= c.Ticks);
+            CHECK(Sides[p].HashesMatched > 0);
+            if (c.Paced && c.MaxStallPercent > 0)
+            {
+                CHECK(Sides[p].Stalls * 100 <= c.Ticks * (uint64_t)c.MaxStallPercent);
+            }
+        }
+        else
+        {
+            CHECK(!Machines[p]->m_EndText.empty()); // told, not left waiting
+        }
+    }
+    // Everyone who stayed has the same game, tick for tick; a player who
+    // went counts up to shortly before they did
+    uint64_t Compared = 0, Different = 0;
+    uint64_t End = c.Ticks;
+    for (int p = 0; p < c.Players; p++)
+    {
+        End = (std::min)(End, Sides[p].Reached);
+    }
+    for (uint64_t Tick = 1; Tick + 14 < c.Ticks; Tick++)
+    {
+        bool Same = true, Any = false;
+        uint64_t Value = 0;
+        int Have = 0;
+        for (int p = 0; p < c.Players; p++)
+        {
+            if (c.P[p].QuitTick != 0 && Tick + 40 >= c.P[p].QuitTick)
+            {
+                continue;
+            }
+            if (!PlayOn && Tick + 14 >= End)
+            {
+                continue;
+            }
+            std::map<uint64_t, uint64_t>::iterator j = Machines[p]->m_History.find(Tick);
+            if (j == Machines[p]->m_History.end())
+            {
+                continue;
+            }
+            Have++;
+            if (!Any)
+            {
+                Any = true;
+                Value = j->second;
+            }
+            else if (j->second != Value)
+            {
+                Same = false;
+            }
+        }
+        if (Have < 2)
+        {
+            continue;
+        }
+        Compared++;
+        if (!Same)
+        {
+            if (Different == 0)
+            {
+                printf("  first difference at tick %llu\n", (unsigned long long)Tick);
+            }
+            Different++;
+        }
+    }
+    printf("  compared %llu ticks, %llu different\n", (unsigned long long)Compared, (unsigned long long)Different);
+    CHECK(Different == 0);
+    if (PlayOn)
+    {
+        CHECK(Compared + 16 >= c.Ticks);
+    }
+}
+
+static void TestChaos(bool Long)
+{
+    const ChaosPlayer Good = {15, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    const ChaosPlayer Wifi = {45, 25, 4, 5, 350, 200, 2, 0, 0, 0, 0};
+    const ChaosPlayer Far = {110, 15, 2, 0, 0, 0, 3, 0, 0, 0, 0};
+    const ChaosPlayer SlowPc = {25, 5, 1, 0, 0, 0, 4, 190, 220, 0, 0};
+    const ChaosPlayer Awful = {90, 60, 15, 4, 500, 400, 2, 300, 150, 0, 0};
+    const ChaosPlayer Idle = {30, 5, 1, 0, 0, 0, 1, 0, 0, 0, 0};
+    ChaosPlayer Leaver = Good, Dies = Wifi, Hangs = Good, HostDies = Good;
+    Leaver.QuitTick = 500;
+    Leaver.QuitKind = 1;
+    Dies.QuitTick = 420;
+    Dies.QuitKind = 2;
+    Hangs.QuitTick = 380;
+    Hangs.QuitKind = 3;
+    HostDies.QuitTick = 400;
+    HostDies.QuitKind = 2;
+    uint64_t n = Long ? 6 : 1;
+    const ChaosCase Cases[] = {
+        {"everyone different, as fast as possible", 4, 2, 6000 * n, false, {Good, Wifi, Far, SlowPc}, 0},
+        {"everyone mashing on awful links, no delay", 4, 0, 4000 * n, false, {Awful, Awful, Awful, Awful}, 0},
+        {"three players, one far away", 3, 3, 4000 * n, false, {Wifi, Far, Idle}, 0},
+        {"real time: mixed homes, delay 4", 4, 4, 1500 * n, true, {Good, Wifi, Far, SlowPc}, 25},
+        {"real time: the host has the bad Wi-Fi and a slow PC", 4, 4, 1500 * n, true, {Awful, Good, Idle, Far}, 0},
+        {"real time: a joiner leaves mid-match", 4, 3, 1200, true, {Good, Idle, Leaver, Far}, 0},
+        {"real time: a joiner's PC dies mid-match", 4, 3, 1200, true, {Good, Good, Far, Dies}, 0},
+        {"real time: a joiner's game hangs mid-match", 3, 3, 1200, true, {Good, Hangs, Wifi}, 0},
+        {"real time: two joiners go, one after the other", 4, 3, 1500, true, {Good, Leaver, Good, Dies}, 0},
+        {"real time: the host's PC dies", 4, 3, 100000, true, {HostDies, Good, Wifi, Far}, 0},
+    };
+    const char * Only = getenv("NETPLAY_TEST_ONLY");
+    for (size_t i = 0; i < sizeof(Cases) / sizeof(Cases[0]); i++)
+    {
+        if (Only != nullptr && strstr(Cases[i].Name, Only) == nullptr && strstr("chaos", Only) == nullptr)
+        {
+            continue;
+        }
+        RunChaos(Cases[i]);
+    }
+}
+
 // Boot script (Stadium 2): the first ticks press player 1's pad through to
 // the mode menu on every machine, fast-forwarded; then the players take over
 static void TestBootScript()
@@ -1182,9 +1444,10 @@ static void TestDesyncDetected()
     printf("  host: %s\n  joiner: %s\n", HostMachine.m_EndText.c_str(), JoinMachine.m_EndText.c_str());
 }
 
-// One player's game freezes mid-match (its link stays up). Everyone else must
-// end within the stall limit and name the frozen player: a frozen host stops
-// every joiner's inputs at once, so "whoever lags furthest" can't tell
+// One player's game freezes mid-match (its link stays up). A frozen host:
+// everyone else must end within the stall limit and name the host (it stops
+// every joiner's inputs at once, so "whoever lags furthest" can't tell). A
+// frozen joiner: the host drops it after 5 s and the others play on
 static void TestGroupFreeze(int Frozen)
 {
     const int Players = 3;
@@ -1201,7 +1464,7 @@ static void TestGroupFreeze(int Frozen)
     for (int p = 0; p < Players; p++)
     {
         Machines.emplace_back(new CFakeMachine(Names[p], 0x1111u * (p + 1)));
-        SIDE Side = {Machines[p].get(), p == 0 ? g.Host : g.Joiners[p - 1], 100000, true, nullptr, true, 0, 0, 0};
+        SIDE Side = {Machines[p].get(), p == 0 ? g.Host : g.Joiners[p - 1], Frozen == 0 ? 100000u : 800u, true, nullptr, true, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
         Sides[p] = Side;
     }
     std::atomic<bool> Release(false);
@@ -1243,8 +1506,15 @@ static void TestGroupFreeze(int Frozen)
         {
             continue;
         }
-        printf("  %s: %s\n", Names[p], Machines[p]->m_EndText.c_str());
-        CHECK(Machines[p]->m_EndText.find("nothing heard from " + Expected) != std::string::npos);
+        printf("  %s: %s\n", Names[p], Frozen == 0 ? Machines[p]->m_EndText.c_str() : (Machines[p]->m_EndText.empty() ? "played on" : Machines[p]->m_EndText.c_str()));
+        if (Frozen == 0)
+        {
+            CHECK(Machines[p]->m_EndText.find("nothing heard from " + Expected) != std::string::npos);
+        }
+        else
+        {
+            CHECK(Machines[p]->m_EndText.empty() && Sides[p].Reached >= 800);
+        }
     }
 }
 
@@ -1277,6 +1547,13 @@ static void TestDeadLinkEnds()
 int main(int argc, char ** argv)
 {
     bool Quick = argc > 1 && strcmp(argv[1], "quick") == 0;
+    if (argc > 1 && strncmp(argv[1], "chaos", 5) == 0)
+    {
+        // "chaos": the chaos runs only; "chaos-long": six times as long
+        TestChaos(strcmp(argv[1], "chaos-long") == 0);
+        printf(g_Failures == 0 ? "All chaos runs passed\n" : "%d chaos check(s) FAILED\n", g_Failures);
+        return g_Failures == 0 ? 0 : 1;
+    }
     TestInputs();
     TestWire();
     TestDtls();

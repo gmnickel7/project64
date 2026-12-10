@@ -25,7 +25,11 @@
 //     that frozen copy in memory and nothing is written back to disk.
 //  4. Every tick: input packets (unreliable) carry every input the other
 //     side has not acknowledged, plus timing and desync-check hashes.
-//  5. Anyone leaving, or 7 s of silence, ends the session for everyone.
+//  5. Two players: anyone leaving, or 7 s of silence, ends the session.
+//     Three or four: a joiner who leaves, goes silent or hangs for 5 s is
+//     dropped by the host and the others play on with that controller left
+//     alone (Msg_PlayerLeft tells them who went). The host going ends it
+//     for everyone: it is the hub.
 #include "NetplayLink.h"
 #include <memory>
 #include <stdint.h>
@@ -238,6 +242,14 @@ public:
     bool WaitForMessage(int TimeoutMs);
     // A peer link that closed (the session is over), and why
     bool PeerClosed(std::string & Why);
+    // One peer link: closed, and why
+    bool PeerLinkClosed(size_t Peer, std::string & Why);
+    // Host, 3-4 players: a joiner is out of the game (left, lost or hung)
+    // and the others play on. Closes that joiner's link (it is told Reason)
+    // and tells the remaining joiners who went.
+    void DropPeer(size_t Peer, const std::string & Reason);
+    // Joiner: a player the host said is out of the game (port), once each
+    bool TakePlayerLeft(int & Port);
 
     // Host: sends its frozen save to every joiner. An empty image means "no
     // save yet".
@@ -275,8 +287,9 @@ private:
         Msg_SaveBegin = 5,
         Msg_SaveChunk = 6,
         Msg_SaveEnd = 7,
-        Msg_Input = 8,  // unreliable
-        Msg_Roster = 9, // host to joiners
+        Msg_Input = 8,       // unreliable
+        Msg_Roster = 9,      // host to joiners
+        Msg_PlayerLeft = 10, // host to joiners, in the game: a player is out, the rest play on
     };
 
     struct SLOT
@@ -323,7 +336,8 @@ private:
     int m_LocalPort;
     std::vector<std::string> m_PlayerNames; // by port
     std::vector<GAME_PEER> m_GamePeers;
-    size_t m_NextPeer; // round robin for ReceiveInputPacket
+    size_t m_NextPeer;              // round robin for ReceiveInputPacket
+    std::vector<int> m_PlayersLeft; // joiner: ports from Msg_PlayerLeft not yet taken
 
     // Save transfer (joiner side)
     bool m_SaveBegun;

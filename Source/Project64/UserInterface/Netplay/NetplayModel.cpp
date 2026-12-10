@@ -682,14 +682,18 @@ int SuggestedInputDelay(const std::vector<double> & JoinerPingsMs)
     }
     std::sort(Pings.begin(), Pings.end());
     double OneWayMs = Pings.size() >= 2 ? (Pings[Pings.size() - 1] + Pings[Pings.size() - 2]) / 2 : Pings[0] / 2;
-    int Frames = (int)(OneWayMs / (1000.0 / 60.0) + 0.5) + 1;
+    // Delay is felt on every press, a short rollback mostly isn't: leave
+    // the first three frames of lag to rollback and only cover the rest
+    // with delay (decided 2026-12-10: the lowest delay that stays smooth).
+    const int RollbackFrames = 3;
+    int Frames = (int)(OneWayMs / (1000.0 / 60.0) + 0.5) + 1 - RollbackFrames;
     if (Frames < InputDelayDefault)
     {
         Frames = InputDelayDefault;
     }
-    // 3-4 players: inputs between joiners cross two links, and on very rough
-    // links (80 ms each way, 10% loss) only 8 frames stopped the stalls
-    int Cap = Pings.size() >= 2 ? InputDelayMax : 6;
+    // Capped low for the same reason. 3-4 players get one more: inputs
+    // between joiners cross two links (their rollback window is longer too)
+    int Cap = Pings.size() >= 2 ? 5 : 4;
     return Frames > Cap ? Cap : Frames;
 }
 

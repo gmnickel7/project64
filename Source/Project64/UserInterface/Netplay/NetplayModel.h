@@ -207,11 +207,13 @@ private:
 };
 
 int ClampInputDelay(int Frames);
-// The input delay the host's lobby suggests, from the ping (round trip, ms)
-// of each joiner's link to the host. The slowest path decides: host to a
-// joiner, or with two or more joiners, joiner to host to joiner (inputs
-// between joiners go through the host). One-way time in 60 Hz frames, plus
-// one; never below the default, at most 6. No pings yet: the default.
+// The input delay the lobby picks (or suggests, once the host has chosen by
+// hand) for the measured pings. Based on the slowest path an input takes:
+// host to joiner, or with two or more joiners, joiner to host to joiner
+// (inputs between joiners go through the host). Delay is felt on every
+// press, so only the lag beyond three frames (left to rollback) is covered:
+// one-way time in 60 Hz frames, plus one, minus three; never below the
+// default, at most 4 (5 with 3-4 players). No pings yet: the default.
 int SuggestedInputDelay(const std::vector<double> & JoinerPingsMs);
 
 // ---------------------------------------------------------------------------

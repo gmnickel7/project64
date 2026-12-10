@@ -14,6 +14,7 @@
 #include <Project64-core/N64System/N64Rom.h>
 #include <Project64-core/N64System/Netplay/NetplayDriver.h>
 #include <Project64-core/N64System/Netplay/NetplaySession.h>
+#include <Project64-core/N64System/Rollback/ResearchTrace.h>
 #include <Project64-core/N64System/Rollback/RollbackSyncTest.h>
 #include <Project64-core/N64System/SystemGlobals.h>
 #include <float.h>
@@ -2418,6 +2419,11 @@ void CN64System::RefreshScreen()
             m_Plugins->Control()->GetKeys(Control, &Keys);
             m_Buttons[Control] = m_SyncSystem ? g_BaseSystem->m_Buttons[Control] : Keys.Value;
         }
+    }
+    if (!m_SyncSystem)
+    {
+        ResearchTrace::Init();
+        ResearchTrace::OnVi();
     }
     if (m_RollbackTest != nullptr && !m_SyncSystem)
     {

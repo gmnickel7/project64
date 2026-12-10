@@ -8,6 +8,7 @@
 #include <Project64-core/N64System/Mips/SystemTiming.h>
 #include <Project64-core/N64System/Mips/TLB.h>
 #include <Project64-core/N64System/N64System.h>
+#include <Project64-core/N64System/Rollback/ResearchTrace.h>
 #include <Project64-core/N64System/SystemGlobals.h>
 #include <fenv.h>
 #include <float.h>
@@ -1152,6 +1153,7 @@ void R4300iOp::LDL()
     uint64_t MemoryValue;
     if (m_MMU.LD_Memory((Address & ~7), MemoryValue))
     {
+        ResearchTrace::Read((Address & ~7), 8, MemoryValue);
         uint32_t Offset = PartialDoubleWordOffset(Address);
         m_GPR[m_Opcode.rt].DW = m_GPR[m_Opcode.rt].DW & LDL_MASK[Offset];
         m_GPR[m_Opcode.rt].DW += MemoryValue << LDL_SHIFT[Offset];
@@ -1174,6 +1176,7 @@ void R4300iOp::LDR()
     uint64_t MemoryValue;
     if (m_MMU.LD_Memory((Address & ~7), MemoryValue))
     {
+        ResearchTrace::Read((Address & ~7), 8, MemoryValue);
         uint32_t Offset = PartialDoubleWordOffset(Address);
         m_GPR[m_Opcode.rt].DW = m_GPR[m_Opcode.rt].DW & LDR_MASK[Offset];
         m_GPR[m_Opcode.rt].DW += MemoryValue >> LDR_SHIFT[Offset];
@@ -1186,6 +1189,7 @@ void R4300iOp::LB()
     uint8_t MemoryValue;
     if (m_MMU.LB_Memory(Address, MemoryValue))
     {
+        ResearchTrace::Read(Address, 1, MemoryValue);
         m_GPR[m_Opcode.rt].DW = (int8_t)MemoryValue;
     }
 }
@@ -1196,6 +1200,7 @@ void R4300iOp::LB_32()
     uint8_t MemoryValue;
     if (m_MMU.LB_Memory(Address, MemoryValue))
     {
+        ResearchTrace::Read(Address, 1, MemoryValue);
         m_GPR[m_Opcode.rt].DW = (int8_t)MemoryValue;
     }
 }
@@ -1206,6 +1211,7 @@ void R4300iOp::LH()
     uint16_t MemoryValue;
     if (m_MMU.LH_Memory(Address, MemoryValue))
     {
+        ResearchTrace::Read(Address, 2, MemoryValue);
         m_GPR[m_Opcode.rt].DW = (int16_t)MemoryValue;
     }
 }
@@ -1216,6 +1222,7 @@ void R4300iOp::LH_32()
     uint16_t MemoryValue;
     if (m_MMU.LH_Memory(Address, MemoryValue))
     {
+        ResearchTrace::Read(Address, 2, MemoryValue);
         m_GPR[m_Opcode.rt].DW = (int16_t)MemoryValue;
     }
 }
@@ -1227,6 +1234,7 @@ void R4300iOp::LWL()
 
     if (m_MMU.LW_Memory((Address & ~3), MemoryValue))
     {
+        ResearchTrace::Read((Address & ~3), 4, MemoryValue);
         uint32_t Offset = PartialWordOffset(Address);
         m_GPR[m_Opcode.rt].DW = (int32_t)(m_GPR[m_Opcode.rt].W[0] & LWL_MASK[Offset]);
         m_GPR[m_Opcode.rt].DW += (int32_t)(MemoryValue << LWL_SHIFT[Offset]);
@@ -1240,6 +1248,7 @@ void R4300iOp::LWL_32()
 
     if (m_MMU.LW_Memory((Address & ~3), MemoryValue))
     {
+        ResearchTrace::Read((Address & ~3), 4, MemoryValue);
         uint32_t Offset = PartialWordOffset(Address);
         m_GPR[m_Opcode.rt].DW = (int32_t)(m_GPR[m_Opcode.rt].W[0] & LWL_MASK[Offset]);
         m_GPR[m_Opcode.rt].DW += (int32_t)(MemoryValue << LWL_SHIFT[Offset]);
@@ -1253,6 +1262,7 @@ void R4300iOp::LW()
 
     if (m_MMU.LW_Memory(Address, MemoryValue))
     {
+        ResearchTrace::Read(Address, 4, MemoryValue);
         m_GPR[m_Opcode.rt].DW = (int32_t)MemoryValue;
     }
 }
@@ -1264,6 +1274,7 @@ void R4300iOp::LW_32()
 
     if (m_MMU.LW_Memory(Address, MemoryValue))
     {
+        ResearchTrace::Read(Address, 4, MemoryValue);
         m_GPR[m_Opcode.rt].DW = (int32_t)MemoryValue;
     }
 }
@@ -1274,6 +1285,7 @@ void R4300iOp::LBU()
     uint8_t MemoryValue;
     if (m_MMU.LB_Memory(Address, MemoryValue))
     {
+        ResearchTrace::Read(Address, 1, MemoryValue);
         m_GPR[m_Opcode.rt].UDW = MemoryValue;
     }
 }
@@ -1284,6 +1296,7 @@ void R4300iOp::LBU_32()
     uint8_t MemoryValue;
     if (m_MMU.LB_Memory(Address, MemoryValue))
     {
+        ResearchTrace::Read(Address, 1, MemoryValue);
         m_GPR[m_Opcode.rt].UDW = MemoryValue;
     }
 }
@@ -1294,6 +1307,7 @@ void R4300iOp::LHU()
     uint16_t MemoryValue;
     if (m_MMU.LH_Memory(Address, MemoryValue))
     {
+        ResearchTrace::Read(Address, 2, MemoryValue);
         m_GPR[m_Opcode.rt].UDW = MemoryValue;
     }
 }
@@ -1304,6 +1318,7 @@ void R4300iOp::LHU_32()
     uint16_t MemoryValue;
     if (m_MMU.LH_Memory(Address, MemoryValue))
     {
+        ResearchTrace::Read(Address, 2, MemoryValue);
         m_GPR[m_Opcode.rt].UDW = MemoryValue;
     }
 }
@@ -1315,6 +1330,7 @@ void R4300iOp::LWR()
 
     if (m_MMU.LW_Memory((Address & ~3), MemoryValue))
     {
+        ResearchTrace::Read((Address & ~3), 4, MemoryValue);
         uint32_t Offset = PartialWordOffset(Address);
         m_GPR[m_Opcode.rt].UW[0] = (m_GPR[m_Opcode.rt].UW[0] & LWR_MASK[Offset]) | (MemoryValue >> LWR_SHIFT[Offset]);
         if (Offset == 3)
@@ -1331,6 +1347,7 @@ void R4300iOp::LWR_32()
 
     if (m_MMU.LW_Memory((Address & ~3), MemoryValue))
     {
+        ResearchTrace::Read((Address & ~3), 4, MemoryValue);
         uint32_t Offset = PartialWordOffset(Address);
         m_GPR[m_Opcode.rt].UW[0] = (m_GPR[m_Opcode.rt].UW[0] & LWR_MASK[Offset]) | (MemoryValue >> LWR_SHIFT[Offset]);
         if (Offset == 3)
@@ -1351,6 +1368,7 @@ void R4300iOp::LWU()
 
     if (m_MMU.LW_Memory(Address, MemoryValue))
     {
+        ResearchTrace::Read(Address, 4, MemoryValue);
         m_GPR[m_Opcode.rt].UDW = MemoryValue;
     }
 }
@@ -1366,6 +1384,7 @@ void R4300iOp::LWU_32()
 
     if (m_MMU.LW_Memory(Address, MemoryValue))
     {
+        ResearchTrace::Read(Address, 4, MemoryValue);
         m_GPR[m_Opcode.rt].UDW = MemoryValue;
     }
 }
@@ -1613,6 +1632,7 @@ void R4300iOp::LL()
 
     if (m_MMU.LW_Memory(Address, MemoryValue))
     {
+        ResearchTrace::Read(Address, 4, MemoryValue);
         m_GPR[m_Opcode.rt].DW = (int32_t)MemoryValue;
         m_LLBit = 1;
         uint32_t PhysicalAddr;
@@ -1629,6 +1649,7 @@ void R4300iOp::LL_32()
 
     if (m_MMU.LW_Memory(Address, MemoryValue))
     {
+        ResearchTrace::Read(Address, 4, MemoryValue);
         m_GPR[m_Opcode.rt].DW = (int32_t)MemoryValue;
         m_LLBit = 1;
         uint32_t PhysicalAddr;

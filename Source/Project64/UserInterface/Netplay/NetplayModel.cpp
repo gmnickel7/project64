@@ -127,6 +127,17 @@ JoinTarget ParseJoinText(const std::string & Text)
     {
         return Target;
     }
+    // An address has a dot (192.168.1.20, my-pc.local) or is localhost; a
+    // mistyped code like PKMN-482 is neither
+    std::string Lower = Host;
+    for (size_t i = 0; i < Lower.size(); i++)
+    {
+        Lower[i] = (char)tolower((unsigned char)Lower[i]);
+    }
+    if (Host.find('.') == std::string::npos && Lower != "localhost")
+    {
+        return Target;
+    }
     for (size_t i = 0; i < Host.size(); i++)
     {
         char c = Host[i];
@@ -768,15 +779,19 @@ LobbyLayout ComputeLobbyLayout(int ClientWidth, int ClientHeight, const DialogUn
     y += 2 * (CardH + GapY);
 
     // Game strip: GAME  Pokemon Stadium 2 (U)        ROM check: Match
-    L.GameLabel = MakeRect(Left, y, u.X(30), TextH);
-    L.RomCheck = MakeRect(Right - u.X(130), y, u.X(130), TextH);
-    L.GameName = MakeRect(L.GameLabel.Right + GapX, y, L.RomCheck.Left - GapX - (L.GameLabel.Right + GapX), TextH);
-    y += TextH + u.Y(6);
+    // (Picture: [N64 resolution v] sits left of the ROM check)
+    L.GameLabel = MakeRect(Left, y + TextOffset, u.X(30), TextH);
+    L.RomCheck = MakeRect(Right - u.X(130), y + TextOffset, u.X(130), TextH);
+    L.PictureCombo = MakeRect(L.RomCheck.Left - GapX - u.X(100), y, u.X(100), ButtonH);
+    L.PictureLabel = MakeRect(L.PictureCombo.Left - GapX - u.X(38), y + TextOffset, u.X(38), TextH);
+    L.GameName = MakeRect(L.GameLabel.Right + GapX, y + TextOffset, L.PictureLabel.Left - GapX - (L.GameLabel.Right + GapX), TextH);
+    y += ButtonH + GapY;
 
     // Footer, pinned to the bottom
     int FooterTop = H - MarginY - ButtonH;
     L.Start = MakeRect(Right - u.X(70), FooterTop, u.X(70), ButtonH);
     L.Ready = MakeRect(L.Start.Left - GapX - u.X(70), FooterTop, u.X(70), ButtonH);
+    L.Controller = MakeRect(L.Ready.Left - GapX - u.X(70), FooterTop, u.X(70), ButtonH);
     L.DelayLabel = MakeRect(Left, FooterTop + TextOffset, u.X(62), TextH);
     L.DelayCombo = MakeRect(L.DelayLabel.Right + GapX, FooterTop, u.X(32), ButtonH);
     L.DelaySuffix = MakeRect(L.DelayCombo.Right + GapX, FooterTop + TextOffset, u.X(100), TextH);
@@ -817,12 +832,15 @@ std::vector<NamedRect> LobbyLeafControls(const LobbyLayout & L)
         {"Progress4", L.Progress[3], 3},
         {"GameLabel", L.GameLabel, -1},
         {"GameName", L.GameName, -1},
+        {"PictureLabel", L.PictureLabel, -1},
+        {"PictureCombo", L.PictureCombo, -1},
         {"RomCheck", L.RomCheck, -1},
         {"SaveLabel", L.SaveLabel, -1},
         {"SaveList", L.SaveList, -1},
         {"DelayLabel", L.DelayLabel, -1},
         {"DelayCombo", L.DelayCombo, -1},
         {"DelaySuffix", L.DelaySuffix, -1},
+        {"Controller", L.Controller, -1},
         {"Ready", L.Ready, -1},
         {"Start", L.Start, -1},
     };

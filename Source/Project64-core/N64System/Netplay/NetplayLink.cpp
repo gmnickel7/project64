@@ -404,13 +404,14 @@ bool CNetplayLink::Join(const NetAddress & HostAddress)
     return true;
 }
 
-bool CNetplayLink::HostWithCode(uint16_t Port, const NetAddress & Server)
+bool CNetplayLink::HostWithCode(uint16_t Port, const NetAddress & Server, const std::string & PreferredCode)
 {
     if (!Host(Port))
     {
         return false;
     }
     std::lock_guard<std::recursive_mutex> Guard(m_Lock);
+    m_Code = PreferredCode;
     m_UseServer = true;
     m_Server = Server;
     m_LastServerUs = 0;

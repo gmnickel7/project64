@@ -1,6 +1,7 @@
 #include "stdafx.h"
 
 #include "NetplayGames.h"
+#include <Project64-core/N64System/Netplay/NetplaySocket.h>
 #include <Project64/Settings/UISettings.h>
 #include <shlobj.h>
 #include <shobjidl.h>
@@ -393,6 +394,18 @@ static std::string ReadTextFile(const std::string & Path)
 }
 
 // GLideN64 (zilmar-spec build) keeps both ini files next to its DLL
+static std::string GlidenFolder()
+{
+    CPath PluginDir(CPath(g_Settings->LoadStringVal(Directory_Plugin)).NormalizePath(CPath(CPath::MODULE_DIRECTORY)));
+    CPath Dll((const char *)PluginDir, Netplay::LockedGfxPlugin);
+    std::string Folder = Dll.GetDriveDirectory();
+    if (!Folder.empty() && Folder[Folder.size() - 1] != '\\')
+    {
+        Folder += '\\';
+    }
+    return Folder;
+}
+
 static std::string LocalGlidenSyncProblem(const NetplayGameFile & Game)
 {
     // Testing frame buffer copies on purpose (with PJ64_NETPLAY_HASH_SKIP)
@@ -401,13 +414,7 @@ static std::string LocalGlidenSyncProblem(const NetplayGameFile & Game)
     {
         return "";
     }
-    CPath PluginDir(CPath(g_Settings->LoadStringVal(Directory_Plugin)).NormalizePath(CPath(CPath::MODULE_DIRECTORY)));
-    CPath Dll((const char *)PluginDir, Netplay::LockedGfxPlugin);
-    std::string Folder = Dll.GetDriveDirectory();
-    if (!Folder.empty() && Folder[Folder.size() - 1] != '\\')
-    {
-        Folder += '\\';
-    }
+    std::string Folder = GlidenFolder();
     return Netplay::GlidenSyncProblem(ReadTextFile(Folder + "GLideN64.ini"), ReadTextFile(Folder + "GLideN64.custom.ini"), Game.Header.InternalName);
 }
 
@@ -505,6 +512,22 @@ void NetplayApplyLockedGfxPlugin()
     {
         g_Settings->SaveString(Plugin_GFX_Default, Netplay::LockedGfxPlugin);
         g_Settings->SaveString(Plugin_GFX_Current, Netplay::LockedGfxPlugin);
+    }
+    // Stadium 2 draws its menu boxes from pieces that are half a pixel apart:
+    // above the N64's own resolution GLideN64 shows thin black lines between
+    // them unless "Fix black lines between 2D elements" is forced (2). Only
+    // changes the picture, not the game, so both players needn't match.
+    std::string CustomIni = GlidenFolder() + "GLideN64.custom.ini";
+    const char * Section = "POKEMON%20STADIUM%202";
+    const char * Key = "graphics2D\\correctTexrectCoords";
+    char Value[16] = {0};
+    if (CPath(CustomIni).Exists())
+    {
+        GetPrivateProfileStringA(Section, Key, "", Value, sizeof(Value), CustomIni.c_str());
+        if (strcmp(Value, "2") != 0 && WritePrivateProfileStringA(Section, Key, "2", CustomIni.c_str()))
+        {
+            NetplayLog("start: GLideN64 now fixes black lines between 2D elements for Stadium 2");
+        }
     }
 }
 

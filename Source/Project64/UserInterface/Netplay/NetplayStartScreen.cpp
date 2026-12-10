@@ -542,6 +542,19 @@ void CNetplayJoinDlg::OnOk(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)
         GetDlgItem(IDC_NP_JOIN_CODE).SetFocus();
         return;
     }
+    NetAddress Address;
+    if (Target.What == Netplay::JoinTarget::Address && NetParseAddress(Target.Text, Netplay::DirectPortDefault, Address) &&
+        strcmp(NetAddressKind(Address), "home network") == 0)
+    {
+        // 192.168.x.x and the like only reach PCs in the same home
+        int Answer = MessageBox(L"That is a home network address. It only works when you and the host are on the same home network (same Wi-Fi or router).\n\nFrom another home, use the host's connect code instead (like PKMN-4821).\n\nJoin this address anyway?",
+                                L"Rollback N64", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2);
+        if (Answer != IDYES)
+        {
+            GetDlgItem(IDC_NP_JOIN_CODE).SetFocus();
+            return;
+        }
+    }
     Code = Target.Text;
     EndDialog(IDOK);
 }

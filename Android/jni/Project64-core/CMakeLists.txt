@@ -74,6 +74,7 @@ add_library(Project64-core STATIC
     N64System/FramePerSecond.cpp
     N64System/N64System.cpp
     N64System/N64SystemRollback.cpp
+    N64System/Rollback/ResearchTrace.cpp
     N64System/Rollback/RollbackSyncTest.cpp
     N64System/N64Rom.cpp
     N64System/Profiling.cpp

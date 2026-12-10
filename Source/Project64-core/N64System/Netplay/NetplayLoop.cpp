@@ -301,7 +301,14 @@ void CNetplayLoop::CheckPeers()
         }
         else
         {
-            EndSession("Netplay ended. " + (m_Session->Players() > 2 ? m_Session->PlayerName(m_Session->PeerPort(i)) + ": " + Why : Why));
+            std::string Text = "Netplay ended. " + (m_Session->Players() > 2 ? m_Session->PlayerName(m_Session->PeerPort(i)) + ": " + Why : Why);
+            if (!m_Session->IsHost() && m_Session->Players() > 2 && Why.find("Connection lost") != std::string::npos)
+            {
+                // The host drops a joiner it hasn't heard from for 5 s and
+                // closes that link, so its goodbye may never get here
+                Text += " If your game or internet stopped for a few seconds, the others played on without you.";
+            }
+            EndSession(Text);
         }
     }
     // Joiner: the host says who went

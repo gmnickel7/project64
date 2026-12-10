@@ -189,6 +189,17 @@ public:
     {
         return m_InputDelay;
     }
+    // Set by the lobby on every player when the game has a boot script
+    // (Pokemon Stadium 2, US): the first ticks press through the intro to
+    // the mode menu, the same on every machine, and run fast-forwarded
+    void SetBootSkip(bool On)
+    {
+        m_BootSkip = On;
+    }
+    bool BootSkip() const
+    {
+        return m_BootSkip;
+    }
     // The other player's nickname; with more than two players, everyone
     // else's, joined with ", "
     std::string PeerNickname() const;
@@ -296,6 +307,7 @@ private:
     bool m_Started;
     uint32_t m_Seed;
     uint32_t m_InputDelay;
+    bool m_BootSkip = false;
     bool m_LocalReady;
     bool m_HaveLocalInfo;
     NetplayPeerInfo m_LocalInfo;

@@ -141,6 +141,21 @@ public:
         m_Unpaced = Unpaced;
     }
 
+    // Boot script (Pokemon Stadium 2, US): until BootScriptEnd() every
+    // player's controller is the script below on every machine, so all
+    // inputs are known in advance; those ticks run fast-forwarded (no
+    // pacing, most frames not drawn) and the players take over at the
+    // White City mode menu. 0: no script.
+    uint64_t BootScriptEnd() const
+    {
+        return m_BootScriptEnd;
+    }
+    static uint32_t BootScriptButtons(int Port, uint64_t Tick);
+    enum
+    {
+        StadiumBootScriptTicks = 1360,
+    };
+
 private:
     CNetplayLoop();
     CNetplayLoop(const CNetplayLoop &);
@@ -189,12 +204,14 @@ private:
     void CompareHashes();
     void ShowStatus();
     void Log(const char * Format, ...);
+    void FillBootScript();
 
     INetplayMachine & m_Machine;
     std::shared_ptr<CNetplaySession> m_Session;
     CNetplayInputs m_Inputs;
     bool m_Ended;
     bool m_Unpaced;
+    uint64_t m_BootScriptEnd; // first tick the players' own controllers count (0: no script)
 
     // Timeline
     uint64_t m_Tick;              // tick being run now (lower than m_LiveTick while re-simulating)

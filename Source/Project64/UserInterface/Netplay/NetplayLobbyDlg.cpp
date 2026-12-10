@@ -959,6 +959,12 @@ void CNetplayLobbyDlg::Launch()
     FillSaveList(m_IsHost ? "sending when the game boots" : "receiving when the game boots");
     Refresh();
     KillTimer(NetTimerId);
+    // Pokemon Stadium 2 (US): every player's game presses through the intro
+    // to the White City mode menu, fast-forwarded (the ROM check made sure
+    // everyone has this same game, so all agree)
+    bool BootSkip = m_Game.Game == Netplay::Game_Stadium2 && m_Game.Header.CountryCode == 'E';
+    m_Session->SetBootSkip(BootSkip);
+    NetplayLog("lobby: boot script to the mode menu %s", BootSkip ? "on" : "off (not Pokemon Stadium 2 US)");
     CNetplaySession::SetActive(m_Session);
     m_Result.Play = true;
     m_Result.IsHost = m_IsHost;

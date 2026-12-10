@@ -32,6 +32,7 @@ CNetplayLoop::CNetplayLoop(INetplayMachine & Machine, const std::shared_ptr<CNet
     m_Inputs(Session->LocalPort(), Session->InputDelay(), Session->Players()),
     m_Ended(false),
     m_Unpaced(false),
+    m_BootScriptEnd(0),
     m_Tick(0),
     m_LiveTick(0),
     m_SkipDraw(false),
@@ -85,6 +86,67 @@ CNetplayLoop::CNetplayLoop(INetplayMachine & Machine, const std::shared_ptr<CNet
     if (m_Session->Players() > 2)
     {
         Log("players,0,%d,%d,,players / local port", m_Session->Players(), m_Session->LocalPort());
+    }
+    // PJ64_NETPLAY_BOOT_SKIP=0 or 1 overrides the lobby (tests). Every
+    // player must agree: the lobby sets it from the shared game.
+    bool BootSkip = m_Session->BootSkip();
+    const char * Override = getenv("PJ64_NETPLAY_BOOT_SKIP");
+    if (Override != nullptr && (Override[0] == '0' || Override[0] == '1'))
+    {
+        BootSkip = Override[0] == '1';
+    }
+    if (BootSkip)
+    {
+        m_BootScriptEnd = StadiumBootScriptTicks;
+        Log("bootscript,0,%llu,,,ticks pressed through to the mode menu, fast-forwarded", (unsigned long long)m_BootScriptEnd);
+    }
+}
+
+uint32_t CNetplayLoop::BootScriptButtons(int Port, uint64_t Tick)
+{
+    // Pokemon Stadium 2 (US) from power-on, player 1's pad (ticks as the
+    // game sees them; each press held 10 ticks). Mapped on the test PC:
+    //   A     at 605: skip the intro movie
+    //   Start at 907: title screen
+    //   A     at 1076: Game Pak Check
+    //   A     at 1171: "Please Select" -> White City (highlighted)
+    // The White City mode menu is up at ~1365 and takes input from ~1445.
+    // Each screen waits for its press, so a few ticks either way is fine.
+    static const struct
+    {
+        uint64_t Tick;
+        uint32_t Buttons;
+    } Presses[] = {{605, 0x80}, {907, 0x10}, {1076, 0x80}, {1171, 0x80}};
+    if (Port != 0)
+    {
+        return 0;
+    }
+    for (size_t i = 0; i < sizeof(Presses) / sizeof(Presses[0]); i++)
+    {
+        if (Tick >= Presses[i].Tick && Tick < Presses[i].Tick + 10)
+        {
+            return Presses[i].Buttons;
+        }
+    }
+    return 0;
+}
+
+void CNetplayLoop::FillBootScript()
+{
+    // Every other player's script inputs are known already: confirm them
+    // ahead (no prediction, no rollback, no waiting). Their own packets
+    // carry the same values.
+    for (int Port = 0; Port < m_Inputs.Players(); Port++)
+    {
+        if (!m_Inputs.IsRemotePort(Port))
+        {
+            continue;
+        }
+        uint64_t Limit = (std::min)(m_BootScriptEnd - 1, m_Tick + CNetplayInputs::RingSize / 4);
+        for (uint64_t Tick = m_Inputs.RemoteConfirmed(Port) + 1; Tick <= Limit; Tick++)
+        {
+            m_Inputs.AddRemoteInput(Port, Tick, BootScriptButtons(Port, Tick));
+        }
     }
 }
 
@@ -286,7 +348,10 @@ bool CNetplayLoop::WaitForRemote()
             m_WaitShown = true;
             m_Machine.ShowStatus(m_HeardInputs ? Format("Netplay: waiting for %s...", Who.c_str()) : Format("Netplay: waiting for %s's game to start...", Who.c_str()));
         }
-        if (WaitedMs > (m_HeardInputs ? StallLimitMs : BootStallLimitMs))
+        // While booting (or just after a fast-forwarded boot script, when a
+        // slower machine is still catching up) the long limit applies
+        bool Booting = !m_HeardInputs || (m_BootScriptEnd != 0 && m_LiveTick < m_BootScriptEnd + 600);
+        if (WaitedMs > (Booting ? BootStallLimitMs : StallLimitMs))
         {
             EndSession(Format("Netplay ended: nothing heard from %s for %d seconds.", Who.c_str(), (int)(WaitedMs / 1000)));
             return false;
@@ -431,7 +496,7 @@ void CNetplayLoop::TimeSyncUpdate()
     m_LastAdvantage = AheadTicks;
 
     m_SlowdownUs = 0;
-    if (m_LiveTick < FastSyncTicks)
+    if (m_LiveTick < m_BootScriptEnd + FastSyncTicks)
     {
         if (AheadUs > 10000)
         {
@@ -564,7 +629,30 @@ void CNetplayLoop::OnTickStart(uint32_t Buttons[4])
     }
 
     m_Machine.PrepareLiveTick();
-    Pace();
+    bool Booting = m_LiveTick < m_BootScriptEnd;
+    if (Booting)
+    {
+        // Boot script: everyone's inputs are known, so run as fast as this
+        // machine can and draw only every 6th frame (the sound of the
+        // skipped frames is dropped too, as in a rollback)
+        FillBootScript();
+        m_SkipDraw = (m_LiveTick % 6) != 0;
+    }
+    else
+    {
+        Pace();
+    }
+    if (m_LiveTick == m_BootScriptEnd && m_BootScriptEnd != 0)
+    {
+        // Players take over: time sync starts afresh (samples taken while
+        // fast-forwarding mean nothing)
+        for (size_t p = 0; p < m_Peers.size(); p++)
+        {
+            m_Peers[p].SampleCount = 0;
+        }
+        m_NextDeadlineUs = 0;
+        Log("bootscript-done,%llu,,,,players' controllers count from here", (unsigned long long)m_LiveTick);
+    }
     Receive();
     if (!WaitForRemote())
     {
@@ -582,11 +670,17 @@ void CNetplayLoop::OnTickStart(uint32_t Buttons[4])
     m_StartedTickUs = StartUs;
 
     // Read the controller after waiting, so the input is as fresh as it can be
-    m_Inputs.AddLocalInput(m_Tick, m_Machine.ReadLocalController());
+    // (always read: a test recording stays in step through the boot script)
+    uint32_t Pad = m_Machine.ReadLocalController();
+    if (m_Tick + m_Inputs.InputDelay() < m_BootScriptEnd)
+    {
+        Pad = BootScriptButtons(m_Inputs.LocalPort(), m_Tick + m_Inputs.InputDelay());
+    }
+    m_Inputs.AddLocalInput(m_Tick, Pad);
     SendInputs();
     m_Inputs.InputsForTick(m_Tick, Buttons);
 
-    if ((m_LiveTick % TimeSyncInterval) == 0)
+    if ((m_LiveTick % TimeSyncInterval) == 0 && !Booting)
     {
         TimeSyncUpdate();
     }

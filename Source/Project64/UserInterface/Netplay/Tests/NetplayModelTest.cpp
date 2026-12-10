@@ -211,20 +211,23 @@ static void TestInputDelay()
     CHECK(ClampInputDelay(2) == 2);
     CHECK(ClampInputDelay(99) == InputDelayMax);
     CHECK(SuggestedInputDelay(std::vector<double>()) == InputDelayDefault);
-    CHECK(SuggestedInputDelay(std::vector<double>(1, 5)) == InputDelayDefault); // same house
-    CHECK(SuggestedInputDelay(std::vector<double>(1, 63)) == 3);                // a two-home match
+    CHECK(SuggestedInputDelay(std::vector<double>(1, 5)) == InputDelayDefault);  // same house
+    CHECK(SuggestedInputDelay(std::vector<double>(1, 63)) == InputDelayDefault); // a two-home match: rollback covers it
+    CHECK(SuggestedInputDelay(std::vector<double>(1, 150)) == 3);                // far apart: 75 ms one way
     {
         std::vector<double> Three;
         Three.push_back(60);
         Three.push_back(20);
         Three.push_back(60);
-        CHECK(SuggestedInputDelay(Three) == 5); // joiner to joiner: 60 ms one way
+        CHECK(SuggestedInputDelay(Three) == InputDelayDefault); // joiner to joiner: 60 ms one way
+        Three.push_back(140);
+        CHECK(SuggestedInputDelay(Three) == 4); // 100 ms one way
         Three.push_back(400);
-        CHECK(SuggestedInputDelay(Three) == InputDelayMax); // capped higher for groups
+        CHECK(SuggestedInputDelay(Three) == 5); // capped, one higher for groups
     }
     {
         std::vector<double> Two(1, 400);
-        CHECK(SuggestedInputDelay(Two) == 6); // two players: capped at 6
+        CHECK(SuggestedInputDelay(Two) == 4); // two players: capped at 4
     }
 }
 

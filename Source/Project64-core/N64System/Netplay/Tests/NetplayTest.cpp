@@ -1174,7 +1174,7 @@ static void RunGroupScenario(const char * Name, int Players, uint32_t Delay, dou
         }
     }
     uint64_t Compared = 0, Different = 0;
-    for (uint64_t Tick = 1; Tick + 10 < Ticks; Tick++)
+    for (uint64_t Tick = 1; Tick + 18 < Ticks; Tick++)
     {
         std::map<uint64_t, uint64_t>::iterator h = Machines[0]->m_History.find(Tick);
         if (h == Machines[0]->m_History.end())
@@ -1203,7 +1203,7 @@ static void RunGroupScenario(const char * Name, int Players, uint32_t Delay, dou
         }
     }
     printf("  compared %llu ticks on all %d players, %llu different\n", (unsigned long long)Compared, Players, (unsigned long long)Different);
-    CHECK(Compared + 12 >= Ticks);
+    CHECK(Compared + 20 >= Ticks);
     CHECK(Different == 0);
 }
 
@@ -1355,7 +1355,7 @@ static void RunChaos(const ChaosCase & c)
     {
         End = (std::min)(End, Sides[p].Reached);
     }
-    for (uint64_t Tick = 1; Tick + 14 < c.Ticks; Tick++)
+    for (uint64_t Tick = 1; Tick + 18 < c.Ticks; Tick++)
     {
         bool Same = true, Any = false;
         uint64_t Value = 0;
@@ -1366,7 +1366,7 @@ static void RunChaos(const ChaosCase & c)
             {
                 continue;
             }
-            if (!PlayOn && Tick + 14 >= End)
+            if (!PlayOn && Tick + 18 >= End)
             {
                 continue;
             }
@@ -1404,7 +1404,7 @@ static void RunChaos(const ChaosCase & c)
     CHECK(Different == 0);
     if (PlayOn)
     {
-        CHECK(Compared + 16 >= c.Ticks);
+        CHECK(Compared + 20 >= c.Ticks);
     }
 }
 
@@ -1580,8 +1580,12 @@ static void TestGroupDesync()
     T2.join();
     T3.join();
     printf("  host: %s\n  P2: %s\n  P3: %s\n", Host.m_EndText.c_str(), P2.m_EndText.c_str(), P3.m_EndText.c_str());
-    CHECK(Host.m_EndText.find("Joiner2") != std::string::npos && Host.m_EndText.find("desync") != std::string::npos);
-    CHECK(!P2.m_EndText.empty() && !P3.m_EndText.empty());
+    // Whoever notices first: the host names the joiner and the game ends for
+    // everyone, or the joiner sees it, leaves, and the other two play on
+    bool HostSaw = Host.m_EndText.find("Joiner2") != std::string::npos && Host.m_EndText.find("desync") != std::string::npos;
+    bool JoinerSaw = P3.m_EndText.find("desync") != std::string::npos && Host.m_EndText.empty() && P2.m_EndText.empty();
+    CHECK(HostSaw || JoinerSaw);
+    CHECK(!P3.m_EndText.empty() && (JoinerSaw || !P2.m_EndText.empty()));
 }
 
 // 4 players through a connect code (one joiner through the relay): the

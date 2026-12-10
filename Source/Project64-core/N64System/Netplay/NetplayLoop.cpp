@@ -381,11 +381,15 @@ double CNetplayLoop::Position(double NowUs) const
 void CNetplayLoop::TimeSyncUpdate()
 {
     // Each peer: the middle third of the sorted samples, as Slippi does, to
-    // ignore jitter. With several joiners the host goes by the one it is
-    // furthest ahead of (it waits for the slowest); joiners only time
-    // themselves against the host.
+    // ignore jitter. Joiners only time themselves against the host. With
+    // several joiners the host aims for the middle of them all: halfway
+    // between the one it is furthest ahead of and the one furthest ahead of
+    // it. (Going by the slowest alone kept the host slowing for a laggy
+    // joiner while the healthy ones, also slowing, stayed ~2 ticks ahead of
+    // it for good, predicting the host's inputs all the time.)
     bool Any = false;
     double AheadTicks = 0;
+    double LeastAhead = 0;
     for (size_t p = 0; p < m_Peers.size(); p++)
     {
         PEER & Peer = m_Peers[p];
@@ -409,11 +413,19 @@ void CNetplayLoop::TimeSyncUpdate()
         {
             AheadTicks = Peer.Advantage;
         }
+        if (!Any || Peer.Advantage < LeastAhead)
+        {
+            LeastAhead = Peer.Advantage;
+        }
         Any = true;
     }
     if (!Any)
     {
         return;
+    }
+    if (LeastAhead < 0 && AheadTicks > 0)
+    {
+        AheadTicks = (AheadTicks + LeastAhead) / 2;
     }
     double AheadUs = AheadTicks * m_PeriodUs;
     m_LastAdvantage = AheadTicks;

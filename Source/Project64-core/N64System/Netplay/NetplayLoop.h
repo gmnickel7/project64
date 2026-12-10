@@ -73,9 +73,12 @@ class CNetplayLoop
 public:
     CNetplayLoop(INetplayMachine & Machine, const std::shared_ptr<CNetplaySession> & Session);
 
+    // Also true through a fast-forwarded boot script, except while every
+    // 6th frame is shown: no sound is sent then (with "Sync audio" the audio
+    // plugin would hold the game to real time) and most frames aren't drawn
     bool IsResimulating() const
     {
-        return m_Tick < m_LiveTick || m_SkipDraw;
+        return m_Tick < m_LiveTick || m_SkipDraw || (m_LiveTick < m_BootScriptEnd && !m_BootShowing);
     }
     // At each VI refresh; fills the four controller words for the tick
     void OnTickStart(uint32_t Buttons[4]);
@@ -141,6 +144,21 @@ public:
         m_Unpaced = Unpaced;
     }
 
+    // Boot script (Pokemon Stadium 2, US): until BootScriptEnd() every
+    // player's controller is the script below on every machine, so all
+    // inputs are known in advance; those ticks run fast-forwarded (no
+    // pacing, most frames not drawn) and the players take over at the
+    // White City mode menu. 0: no script.
+    uint64_t BootScriptEnd() const
+    {
+        return m_BootScriptEnd;
+    }
+    static uint32_t BootScriptButtons(int Port, uint64_t Tick);
+    enum
+    {
+        StadiumBootScriptTicks = 1360,
+    };
+
 private:
     CNetplayLoop();
     CNetplayLoop(const CNetplayLoop &);
@@ -148,7 +166,6 @@ private:
 
     enum
     {
-        SnapshotSlots = CNetplaySession::MaxRollbackTicks + 5,
         TimeSamples = 30,
         ReadSlots = 64,
     };
@@ -191,12 +208,16 @@ private:
     void CompareHashes();
     void ShowStatus();
     void Log(const char * Format, ...);
+    void FillBootScript();
 
     INetplayMachine & m_Machine;
     std::shared_ptr<CNetplaySession> m_Session;
     CNetplayInputs m_Inputs;
     bool m_Ended;
     bool m_Unpaced;
+    uint64_t m_MaxRollback;   // MaxRollbackTicks, or MaxRollbackTicksGroup with 3-4 players
+    uint64_t m_BootScriptEnd; // first tick the players' own controllers count (0: no script)
+    bool m_BootShowing;       // boot script: this frame is drawn (until the tick's safe point)
 
     // Timeline
     uint64_t m_Tick;              // tick being run now (lower than m_LiveTick while re-simulating)

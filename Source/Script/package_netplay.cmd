@@ -64,7 +64,7 @@ copy /Y "%base_dir%\Lang\*.pj.Lang" "%pkg%\Lang" > NUL
 call :CopyFile "%plugin_dir%\Audio\Project64-Audio.dll" "%pkg%\Plugin\Audio" || goto :EndErr
 call :CopyFile "%plugin_dir%\RSP\Project64-RSP.dll" "%pkg%\Plugin\RSP" || goto :EndErr
 call :CopyFile "%plugin_dir%\GFX\GLideN64\GLideN64.dll" "%pkg%\Plugin\GFX\GLideN64" || goto :EndErr
-REM Per-game GLideN64 settings: Stadium 2 turns frame buffer copies off,
+REM Per-game GLideN64 settings: Stadium 2 turns frame buffer copies off (the app does it for Stadium 1),
 REM which netplay needs (lobby check GfxSync)
 call :CopyFile "%base_dir%\Source\GLideN64\Source\ini\GLideN64.custom.ini" "%pkg%\Plugin\GFX\GLideN64" || goto :EndErr
 if exist "%plugin_dir%\GFX\GLideN64\translations" (

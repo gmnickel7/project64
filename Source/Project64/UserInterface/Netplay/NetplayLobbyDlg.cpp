@@ -235,8 +235,8 @@ void CNetplayLobbyDlg::SetBanner(const std::string & Text)
 
 void CNetplayLobbyDlg::FillSaveList(const char * Status)
 {
-    // Pokemon Stadium 2 is expected to use 128 KB FlashRAM (guess,
-    // to confirm on a real save). Transfer Paks are off in v1.
+    // Pokemon Stadium and Stadium 2 are expected to use 128 KB FlashRAM
+    // (guess, to confirm on a real save). Transfer Paks are not supported.
     CListViewCtrl Saves(GetDlgItem(IDC_NP_LOBBY_SAVE_LIST));
     Saves.DeleteAllItems();
     int Row = Saves.InsertItem(0, L"FlashRAM (host's cartridge save)");
@@ -685,8 +685,8 @@ void CNetplayLobbyDlg::RunCompatibilityCheck()
         {
             // An older Player 2 build joined with no game picked: every other
             // check is meaningless then
-            Text = m_IsHost ? "Player 2 has no game picked. They need to leave, pick Pokemon Stadium 2 on their start screen, then join again."
-                            : "Pick Pokemon Stadium 2 on the start screen first: leave, pick it, then join again.";
+            Text = m_IsHost ? "Player 2 has no game picked. They need to leave, pick a Pokemon Stadium game on their start screen, then join again."
+                            : "Pick a Pokemon Stadium game on the start screen first: leave, pick it, then join again.";
         }
         SetBanner(Text);
         bool RomMatches = Host.RomCrc1 == Joiner.RomCrc1 && Host.RomCrc2 == Joiner.RomCrc2;

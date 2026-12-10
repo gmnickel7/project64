@@ -1,6 +1,6 @@
 # Rollback netplay (first version)
 
-Two players, host = player 1, joiner = player 2, Pokemon Stadium 2 only.
+Two players, host = player 1, joiner = player 2. Games: Pokemon Stadium 2, and Pokemon Stadium (v1.5, aimed at its minigames; see "Pokemon Stadium (v1.5)" below).
 Code: `Source/Project64-core/N64System/Netplay/`. Spec: the "Rollback Netplay for Project64: Design v1" doc.
 
 ## How a game runs
@@ -12,6 +12,14 @@ Code: `Source/Project64-core/N64System/Netplay/`. Spec: the "Rollback Netplay fo
 - Read-skip: `CN64System::GetButtons` flags when the game reads the pads. A wrong guess for a tick the game never read is not rolled back (the latched pad words are a separate snapshot section, `buttons`, left out of the hash). A wrong guess for the current tick is swapped in place. Snapshots are taken only on ticks expected to read (same as two ticks ago), at least every other tick, and always on hash ticks; a rollback drops snapshots from the abandoned timeline. In the Linux tests this halves rollbacks and cuts snapshots by about 40%; `NETPLAY_TEST_NO_READ_SKIP=1` runs the tests without it.
 - Time sync: Slippi's middle-third average of the "ticks ahead" samples every 30 ticks; stall up to 5 ticks early on, then 1 tick when far ahead, otherwise run 1% slow while more than 8 ms ahead.
 - Ending: 7 s with no remote input (60 s while booting), the other player leaving, or a hash mismatch pauses the game with a message. Netplay never auto-pauses when the window loses focus. The end message starts with "Close this window to play again." Closing the game window after an online match starts the program again at the netplay start screen (the new copy waits for the old one to exit, via `PJ64_NETPLAY_WAIT_PID`); Quit on the start screen exits. Unattended runs (`PJ64_NETPLAY_AUTO`) just exit.
+
+## Pokemon Stadium (v1.5)
+
+- Allowed: every Pokemon Stadium release with the internal name `POKEMON STADIUM` except the Japanese 1998 one (country `J`), which saves to SRAM; netplay only syncs the host's FlashRAM save, so an SRAM game would read each player's own file. Benchmark ROM: Pokemon Stadium (U) (V1.2), CRC `9C8FB2FA-9B84A09B`, internal name `POKEMON STADIUM`, header revision 2 (sold as "Rev 2" / "Rev B").
+- The netcode itself is game-neutral: same tick loop, snapshots, read-skip, time sync and save sync as Stadium 2. Like Stadium 2, the game runs at 30 frames a second, so one game frame is two VI ticks.
+- Project64.rdb entry (unchanged from upstream): `32bit=1`, `Delay SI=8192`, no RDRAM size, so it runs with 4 MB (Project64's default for known games). The host's values are synced to the joiner like every other game setting.
+- GLideN64: its own per-game entry `[POKEMON%20STADIUM]` only turns off depth copies, so the app also writes `copyToRDRAM=0` there (and the lobby's Picture choice), in `NetplayApplyPictureSetting`. Without that, the lobby's `GfxSync` check would block Stadium 1 for players with GLideN64's default copy setting.
+- Not checked yet on the test PC: the save really is 128 KB FlashRAM, and turning color copies off breaks nothing visible in Stadium 1 (Stadium 2 needed none). Kids Club minigames are the first thing to check for determinism; Transfer Pak modes (GB Tower, rentals from a cartridge) are not supported.
 
 ## Encryption
 

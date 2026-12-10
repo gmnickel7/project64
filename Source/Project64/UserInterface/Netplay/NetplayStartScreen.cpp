@@ -171,7 +171,7 @@ void CNetplayStartScreen::RescanFolder()
         FolderText.SetWindowText(L"(none chosen)");
         m_Tips.SetText(FolderText, "");
         m_FolderGames.clear();
-        SetStatus("Choose your games folder, or open a game file, to pick Pokemon Stadium 2.");
+        SetStatus("Choose your games folder, or open a game file, to pick Pokemon Stadium or Stadium 2.");
     }
     else if (!NetplayFolderExists(Folder))
     {
@@ -185,7 +185,7 @@ void CNetplayStartScreen::RescanFolder()
         FolderText.SetWindowText(stdstr(Folder).ToUTF16().c_str());
         m_Tips.SetText(FolderText, Folder);
         m_FolderGames = NetplayScanGameFolder(Folder);
-        SetStatus(m_FolderGames.empty() ? "No Pokemon Stadium 2 game was found in your games folder." : "");
+        SetStatus(m_FolderGames.empty() ? "No Pokemon Stadium or Stadium 2 game was found in your games folder." : "");
     }
     FillGameList();
 }
@@ -225,7 +225,7 @@ void CNetplayStartScreen::LoadRememberedFile()
     std::string Path = UISettingsLoadStringVal(Netplay_LastOpenedFile);
     NetplayGameFile Game;
     if (Path.empty() || _stricmp(Path.c_str(), UISettingsLoadStringVal(Netplay_LastGameFile).c_str()) != 0 ||
-        !NetplayReadGameFile(Path, Game) || !Netplay::IsNetplayGame(Game.Game) ||
+        !NetplayReadGameFile(Path, Game) || !Netplay::IsNetplayGame(Game.Header) ||
         NetplayGameFileHash(Path) != UISettingsLoadStringVal(Netplay_LastGameHash))
     {
         if (!Path.empty())
@@ -341,9 +341,9 @@ void CNetplayStartScreen::OnOpenFile(UINT /*Code*/, int /*Id*/, CWindow /*Contro
         SetStatus("That file is not an N64 game Project64 can read.");
         return;
     }
-    if (!Netplay::IsNetplayGame(Game.Game))
+    if (!Netplay::IsNetplayGame(Game.Header))
     {
-        SetStatus("That game is " + Game.DisplayName + ". Netplay supports Pokemon Stadium 2 for now.");
+        SetStatus("That game is " + Game.DisplayName + ". Netplay supports Pokemon Stadium (not the Japanese 1998 one) and Pokemon Stadium 2.");
         return;
     }
     m_SingleFile = Game;
@@ -418,7 +418,7 @@ void CNetplayStartScreen::OnHost(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)
     }
     if (SelectedGame() == nullptr)
     {
-        SetStatus("Pick Pokemon Stadium 2 first: choose your games folder or open a game file.");
+        SetStatus("Pick a Pokemon Stadium game first: choose your games folder or open a game file.");
         return;
     }
     if (!EnsureControllerSetUp())
@@ -436,7 +436,7 @@ void CNetplayStartScreen::OnJoin(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)
     }
     if (SelectedGame() == nullptr)
     {
-        SetStatus("Pick Pokemon Stadium 2 first: choose your games folder or open a game file.");
+        SetStatus("Pick a Pokemon Stadium game first: choose your games folder or open a game file.");
         return;
     }
     if (!EnsureControllerSetUp())

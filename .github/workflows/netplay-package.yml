@@ -39,4 +39,4 @@ jobs:
           gh release create netplay-latest Package/Project64-Netplay.zip \
             --target "${GITHUB_SHA}" --prerelease \
             --title "Rollback N64 (latest build)" \
-            --notes "Online 2-player Pokemon Stadium 2 for Windows. Unzip, start Project64.exe and read Read me.txt. Built from ${GITHUB_SHA::7}."
+            --notes "Online 2-player Pokemon Stadium and Stadium 2 for Windows. Unzip, start Project64.exe and read Read me.txt. Built from ${GITHUB_SHA::7}."

@@ -11,6 +11,10 @@ namespace
 {
 const double StallLimitMs = 7000;      // Slippi drops a peer after 7 s of stall
 const double BootStallLimitMs = 60000; // both games loading and booting
+// 3-4 players: the host drops a joiner who is silent or stuck this long, so
+// the others are playing again before their own 7 s limit ends the game
+const double GroupDropMs = 5000;
+const uint64_t DroppedFillAhead = 30; // ticks of a dropped player's blank inputs known ahead
 const double ResendWhileStalledUs = 8000;
 const uint32_t TimeSyncInterval = 30; // ticks, SLIPPI_ONLINE_LOCKSTEP_INTERVAL
 const uint64_t FastSyncTicks = 120;   // first 2 s: line up quickly
@@ -77,6 +81,7 @@ CNetplayLoop::CNetplayLoop(INetplayMachine & Machine, const std::shared_ptr<CNet
         PEER & Peer = m_Peers[i];
         memset(Peer.Ack, 0, sizeof(Peer.Ack));
         Peer.Heard = false;
+        Peer.Dropped = false;
         Peer.HeardUs = 0;
         memset(Peer.Samples, 0, sizeof(Peer.Samples));
         Peer.SampleCount = 0;
@@ -191,16 +196,20 @@ void CNetplayLoop::Receive()
             continue;
         }
         PEER & Peer = m_Peers[PeerIndex];
+        if (Peer.Dropped)
+        {
+            continue; // out of the game: whatever was still on its way is ignored
+        }
         int From = m_Session->PeerPort(PeerIndex);
         Peer.HeardUs = CNetplayLink::NowUs();
         if (!Peer.Heard)
         {
             Peer.Heard = true;
-            m_Session->PeerLink(PeerIndex).SetTimeoutMs(StallLimitMs);
+            m_Session->PeerLink(PeerIndex).SetTimeoutMs(m_Session->IsHost() && m_Peers.size() > 1 ? GroupDropMs : StallLimitMs);
             bool All = true;
             for (size_t i = 0; i < m_Peers.size(); i++)
             {
-                All = All && m_Peers[i].Heard;
+                All = All && (m_Peers[i].Heard || m_Peers[i].Dropped);
             }
             if (All && !m_HeardInputs)
             {
@@ -246,10 +255,97 @@ void CNetplayLoop::Receive()
         }
         TimeSyncSample(PeerIndex, Packet);
     }
-    std::string Why;
-    if (!m_Ended && m_Session->PeerClosed(Why))
+    CheckPeers();
+}
+
+// ---------------------------------------------------------------------------
+// Players going away
+// ---------------------------------------------------------------------------
+
+bool CNetplayLoop::CanDrop(size_t Peer) const
+{
+    // Only the host can (it is the hub), and only while another joiner stays
+    if (!m_Session->IsHost() || Peer >= m_Peers.size() || m_Peers[Peer].Dropped)
     {
-        EndSession("Netplay ended. " + Why);
+        return false;
+    }
+    for (size_t i = 0; i < m_Peers.size(); i++)
+    {
+        if (i != Peer && !m_Peers[i].Dropped)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+void CNetplayLoop::CheckPeers()
+{
+    for (size_t i = 0; i < m_Peers.size() && !m_Ended; i++)
+    {
+        std::string Why;
+        if (m_Peers[i].Dropped || !m_Session->PeerLinkClosed(i, Why))
+        {
+            continue;
+        }
+        if (CanDrop(i))
+        {
+            DropPeer(i, Why, "");
+        }
+        else
+        {
+            EndSession("Netplay ended. " + (m_Session->Players() > 2 ? m_Session->PlayerName(m_Session->PeerPort(i)) + ": " + Why : Why));
+        }
+    }
+    // Joiner: the host says who went
+    int Port = 0;
+    while (!m_Ended && m_Session->TakePlayerLeft(Port))
+    {
+        Log("player-left,%llu,%d,,,port: out of the game, their controller is left alone from here", (unsigned long long)m_LiveTick, Port);
+        m_WaitShown = true;
+        m_Machine.ShowStatus(Format("Netplay: %s left the game. Play goes on without them.", m_Session->PlayerName(Port).c_str()));
+    }
+}
+
+void CNetplayLoop::DropPeer(size_t PeerIndex, const std::string & Why, const std::string & TellThem)
+{
+    PEER & Peer = m_Peers[PeerIndex];
+    int Port = m_Session->PeerPort(PeerIndex);
+    Peer.Dropped = true;
+    Peer.SampleCount = 0;
+    Peer.Advantage = 0;
+    Peer.Hashes.clear();
+    m_DroppedPlayers += 1;
+    // The player's last input that arrived stands; every tick after it is a
+    // blank pad. The other joiners get those like any forwarded input, so
+    // every game agrees on the tick the controller went quiet.
+    Log("player-left,%llu,%d,%llu,,port / last tick with their input: %s", (unsigned long long)m_LiveTick, Port, (unsigned long long)m_Inputs.RemoteConfirmed(Port), Why.c_str());
+    m_Session->DropPeer(PeerIndex, TellThem.empty() ? std::string("the game went on without you") : TellThem);
+    FillDropped();
+    bool All = true;
+    for (size_t i = 0; i < m_Peers.size(); i++)
+    {
+        All = All && (m_Peers[i].Heard || m_Peers[i].Dropped);
+    }
+    m_HeardInputs = m_HeardInputs || All;
+    m_ForwardPending = true;
+    m_WaitShown = true;
+    m_Machine.ShowStatus(Format("Netplay: %s left the game. Play goes on without them.", m_Session->PlayerName(Port).c_str()));
+}
+
+void CNetplayLoop::FillDropped()
+{
+    for (size_t i = 0; i < m_Peers.size(); i++)
+    {
+        if (!m_Peers[i].Dropped)
+        {
+            continue;
+        }
+        int Port = m_Session->PeerPort(i);
+        for (uint64_t Tick = m_Inputs.RemoteConfirmed(Port) + 1; Tick <= m_LiveTick + DroppedFillAhead; Tick++)
+        {
+            m_Inputs.AddRemoteInput(Port, Tick, 0);
+        }
     }
 }
 
@@ -261,6 +357,10 @@ void CNetplayLoop::SendInputs()
     for (size_t PeerIndex = 0; PeerIndex < m_Peers.size(); PeerIndex++)
     {
         PEER & Peer = m_Peers[PeerIndex];
+        if (Peer.Dropped)
+        {
+            continue;
+        }
         int To = m_Session->PeerPort(PeerIndex);
         NetplayInputPacket Packet;
         for (int Port = 0; Port < Players; Port++)
@@ -329,7 +429,7 @@ std::string CNetplayLoop::WaitingFor(double Now) const
     size_t Quiet = m_Peers.size();
     for (size_t i = 0; i < m_Peers.size(); i++)
     {
-        if (m_Peers[i].Heard && Now - m_Peers[i].HeardUs > 1000000 && (Quiet == m_Peers.size() || m_Peers[i].HeardUs < m_Peers[Quiet].HeardUs))
+        if (m_Peers[i].Heard && !m_Peers[i].Dropped && Now - m_Peers[i].HeardUs > 1000000 && (Quiet == m_Peers.size() || m_Peers[i].HeardUs < m_Peers[Quiet].HeardUs))
         {
             Quiet = i;
         }
@@ -374,6 +474,26 @@ bool CNetplayLoop::WaitForRemote()
         // While booting (or just after a fast-forwarded boot script, when a
         // slower machine is still catching up) the long limit applies
         bool Booting = !m_HeardInputs || (m_BootScriptEnd != 0 && m_LiveTick < m_BootScriptEnd + 600);
+        if (!Booting && WaitedMs > GroupDropMs && m_Session->IsHost() && m_Peers.size() > 1)
+        {
+            // 3-4 players: the joiner everyone is waiting for is dropped
+            // (its link is up but no inputs come: a hung game) and the
+            // others play on
+            int Slow = m_Inputs.SlowestRemotePort();
+            size_t Stuck = m_Peers.size();
+            for (size_t i = 0; i < m_Peers.size(); i++)
+            {
+                if (m_Session->PeerPort(i) == Slow)
+                {
+                    Stuck = i;
+                }
+            }
+            if (CanDrop(Stuck))
+            {
+                DropPeer(Stuck, Format("no inputs for %d seconds", (int)(WaitedMs / 1000)), "the game went on without you: your game stopped answering");
+                continue;
+            }
+        }
         if (WaitedMs > (Booting ? BootStallLimitMs : StallLimitMs))
         {
             EndSession(Format("Netplay ended: nothing heard from %s for %d seconds.", Who.c_str(), (int)(WaitedMs / 1000)));
@@ -481,7 +601,7 @@ void CNetplayLoop::TimeSyncUpdate()
     for (size_t p = 0; p < m_Peers.size(); p++)
     {
         PEER & Peer = m_Peers[p];
-        if (Peer.SampleCount < TimeSamples / 2)
+        if (Peer.Dropped || Peer.SampleCount < TimeSamples / 2)
         {
             continue;
         }
@@ -679,6 +799,10 @@ void CNetplayLoop::OnTickStart(uint32_t Buttons[4])
         Log("bootscript-done,%llu,,,,players' controllers count from here", (unsigned long long)m_LiveTick);
     }
     Receive();
+    if (m_DroppedPlayers != 0)
+    {
+        FillDropped();
+    }
     if (!WaitForRemote())
     {
         m_Inputs.InputsForTick(m_Tick, Buttons);
@@ -863,6 +987,10 @@ void CNetplayLoop::CompareHashes()
 {
     for (size_t p = 0; p < m_Peers.size() && !m_Ended; p++)
     {
+        if (m_Peers[p].Dropped)
+        {
+            continue;
+        }
         std::map<uint64_t, uint64_t> & RemoteHashes = m_Peers[p].Hashes;
         for (std::map<uint64_t, uint64_t>::iterator Remote = RemoteHashes.begin(); Remote != RemoteHashes.end();)
         {

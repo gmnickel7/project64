@@ -1,6 +1,7 @@
 #include "stdafx.h"
 
 #include "CartridgeDomain2Address2Handler.h"
+#include <Project64-core/N64System/Rollback/ResearchTrace.h>
 #include <Project64-core\N64System\N64System.h>
 
 CartridgeDomain2Address2Handler::CartridgeDomain2Address2Handler(CN64System & System, CRegisters & Reg, CMipsMemoryVM & MMU, bool SavesReadOnly) :
@@ -129,6 +130,7 @@ void CartridgeDomain2Address2Handler::DMAWrite()
     }
     else if (m_System.m_SaveUsing == SaveChip_FlashRam)
     {
+        ResearchTrace::OnFlashRead(m_Reg.PI_CART_ADDR_REG - 0x08000000, m_Reg.PI_DRAM_ADDR_REG, PI_WR_LEN_REG);
         m_FlashRam.DmaFromFlashram(m_MMU.Rdram() + m_Reg.PI_DRAM_ADDR_REG, m_Reg.PI_CART_ADDR_REG - 0x08000000, PI_WR_LEN_REG);
         m_Reg.PI_STATUS_REG &= ~PI_STATUS_DMA_BUSY;
         m_Reg.MI_INTR_REG |= MI_INTR_PI;

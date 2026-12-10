@@ -122,6 +122,10 @@ public:
     enum
     {
         MaxRollbackTicks = 7, // Slippi's ROLLBACK_MAX_FRAMES
+        // 3-4 players: joiner-to-joiner inputs take two hops (through the
+        // host), so the window is longer. Linux, 4 players, 80 ms + 10%
+        // loss into everyone, delay 6: stalls ~155 -> ~5 per player.
+        MaxRollbackTicksGroup = 10,
         HashIntervalTicks = 30,
         SaveChunkSize = 1024,
         MaxPlayers = 4,
@@ -188,6 +192,17 @@ public:
     uint32_t InputDelay() const
     {
         return m_InputDelay;
+    }
+    // Set by the lobby on every player when the game has a boot script
+    // (Pokemon Stadium 2, US): the first ticks press through the intro to
+    // the mode menu, the same on every machine, and run fast-forwarded
+    void SetBootSkip(bool On)
+    {
+        m_BootSkip = On;
+    }
+    bool BootSkip() const
+    {
+        return m_BootSkip;
     }
     // The other player's nickname; with more than two players, everyone
     // else's, joined with ", "
@@ -296,6 +311,7 @@ private:
     bool m_Started;
     uint32_t m_Seed;
     uint32_t m_InputDelay;
+    bool m_BootSkip = false;
     bool m_LocalReady;
     bool m_HaveLocalInfo;
     NetplayPeerInfo m_LocalInfo;

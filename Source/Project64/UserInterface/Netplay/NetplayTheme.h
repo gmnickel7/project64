@@ -50,7 +50,7 @@ enum FontKind
 };
 
 // Player colours for cards, by player index (0-3): blue and green for
-// players 1 and 2 as in Pokemon Stadium 2, then red and yellow.
+// players 1 and 2 as in Pokemon Stadium 2, then yellow and red (guess).
 COLORREF PlayerColour(int Player);
 COLORREF Get(Colour Which);
 

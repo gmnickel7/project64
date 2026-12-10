@@ -24,6 +24,14 @@ void CProject64Input::DevicesChanged(void)
     if (m_Input.get() != nullptr)
     {
         m_Input->DevicesChanged();
+        // The device list was rebuilt: point every mapped button at the new
+        // entries, so a reconnected controller works again (the old ones are gone)
+        for (uint32_t i = 0, n = sizeof(m_Controllers) / sizeof(m_Controllers[0]); i < n; i++)
+        {
+            m_Input->MapControllerDevice(m_Controllers[i]);
+        }
+        m_Input->MapControllerDevice(m_N64Mouse);
+        m_Input->MapShortcutDevice(m_Shortcuts);
     }
 }
 

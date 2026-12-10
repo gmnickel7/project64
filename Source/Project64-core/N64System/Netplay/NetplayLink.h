@@ -60,7 +60,9 @@ public:
     // Through the connect-code server (NetplayMatch.h). The host still takes
     // direct joins by address; ConnectCode() is empty until the server
     // answers, and ServerProblem() says why when it can't.
-    bool HostWithCode(uint16_t Port, const NetAddress & Server);
+    // PreferredCode asks the server for that code again (the lobby reopening
+    // after Player 2 left); it hands out a new one if it is taken.
+    bool HostWithCode(uint16_t Port, const NetAddress & Server, const std::string & PreferredCode = "");
     bool JoinWithCode(const NetAddress & Server, const std::string & Code);
     // "Hide my IP": with a connect code, neither player learns the other's
     // address; everything goes through the server's relay. Set before
@@ -198,8 +200,8 @@ private:
     std::thread m_Thread;
     std::atomic<bool> m_StopThread;
     CUdpSocket m_Socket;
-    CUdpSocket * m_Sock;                   // m_Socket, or a child's hub's socket
-    CNetplayLink * m_Hub;                  // set for a child link
+    CUdpSocket * m_Sock;                    // m_Socket, or a child's hub's socket
+    CNetplayLink * m_Hub;                   // set for a child link
     std::vector<CNetplayLink *> m_Children; // hub: one per joiner slot
     bool m_CodeOpen;
     State m_State;

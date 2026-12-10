@@ -63,7 +63,8 @@ CNetplayLink::CNetplayLink() :
     m_SpikeEveryUs(0),
     m_SpikeHoldUs(0),
     m_SpikeDropUs(0),
-    m_SimStartUs(NowUs())
+    m_SimStartUs(NowUs()),
+    m_SimMute(false)
 {
     const char * Force = getenv("PJ64_NETPLAY_FORCE_RELAY");
     m_ForceRelay = Force != nullptr && Force[0] == '1';
@@ -86,6 +87,16 @@ void CNetplayLink::SetSpikes(double EverySec, double HoldMs, double DropMs)
     m_SpikeHoldUs = HoldMs > 0 ? HoldMs * 1000.0 : 0;
     m_SpikeDropUs = DropMs > 0 ? DropMs * 1000.0 : 0;
     m_SimStartUs = NowUs();
+}
+
+void CNetplayLink::SetMute(bool Mute)
+{
+    m_SimMute = Mute;
+}
+
+bool CNetplayLink::Muted() const
+{
+    return m_SimMute || (m_Hub != nullptr && m_Hub->m_SimMute);
 }
 
 void CNetplayLink::SetSimulation(double LagMs, double JitterMs, double LossPercent)
@@ -852,6 +863,10 @@ bool CNetplayLink::WaitForMessage(int TimeoutMs)
 
 void CNetplayLink::SendDatagram(const uint8_t * Data, size_t Size)
 {
+    if (Muted())
+    {
+        return;
+    }
     if (m_Relay)
     {
         SendViaRelay(Data, Size);
@@ -862,6 +877,10 @@ void CNetplayLink::SendDatagram(const uint8_t * Data, size_t Size)
 
 void CNetplayLink::ReplyTo(const NetAddress & From, const std::vector<uint8_t> & Packet)
 {
+    if (Muted())
+    {
+        return;
+    }
     // A packet that came through the relay is answered the same way
     if (m_InRelay)
     {
@@ -893,6 +912,10 @@ bool CNetplayLink::Relayed()
 
 void CNetplayLink::SendDatagramTo(const NetAddress & To, const uint8_t * Data, size_t Size)
 {
+    if (Muted())
+    {
+        return;
+    }
     m_Sock->SendTo(To, Data, Size);
 }
 
@@ -1077,6 +1100,10 @@ void CNetplayLink::PollLocked(double Now)
     }
     while (m_State != State_Closed && m_Hub == nullptr && (Got = m_Socket.RecvFrom(From, Buffer, sizeof(Buffer))) >= 0)
     {
+        if (m_SimMute)
+        {
+            continue;
+        }
         if (!Simulating)
         {
             HandlePacket(From, Buffer, (size_t)Got);

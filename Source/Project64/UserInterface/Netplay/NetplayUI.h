@@ -355,6 +355,10 @@ private:
     std::vector<NetplayRosterEntry> m_Roster;
     Netplay::SessionOverrides m_Overrides;
     int m_InputDelay;
+    // Host: the input delay follows the suggestion from the joiners' pings
+    // until the host picks a value by hand (off in unattended test runs, or
+    // with PJ64_NETPLAY_DELAY_AUTO=0)
+    bool m_DelayAuto = true;
     std::shared_ptr<CNetplaySession> m_Session;
     bool m_NetworkFailed = false;
     bool m_PopupOpen = false;

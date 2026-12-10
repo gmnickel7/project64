@@ -93,6 +93,12 @@ public:
         return m_Ended;
     }
 
+    // Players dropped from a 3-4 player game so far (host)
+    int DroppedPlayers() const
+    {
+        return m_DroppedPlayers;
+    }
+
     // Stats, for logs and tests
     uint64_t Tick() const
     {
@@ -122,6 +128,22 @@ public:
     uint64_t Stalls() const
     {
         return m_Stalls;
+    }
+    // Smoothness, as the player sees it: a live tick that started more than
+    // two tick periods after the one before (a pause for inputs, a long
+    // replay or a hitch), how much time those cost beyond one period each,
+    // and the longest
+    uint64_t LateTicks() const
+    {
+        return m_LateTicks;
+    }
+    double FrozenMs() const
+    {
+        return m_FrozenMs;
+    }
+    double LongestGapMs() const
+    {
+        return m_LongestGapMs;
     }
     uint64_t HashesMatched() const
     {
@@ -188,7 +210,9 @@ private:
     {
         uint64_t Ack[NetplayInputPacket::MaxPorts]; // the peer has each port's inputs up to here
         bool Heard;                                 // any input packet received yet
+        bool Dropped;                               // host, 3-4 players: out of the game, the others play on
         double HeardUs;                             // when the last input packet came
+        double InputUs;                             // when this player's newest input came (or play resumed after a drop)
         double Samples[TimeSamples];                // ticks we are ahead (negative: behind)
         uint32_t SampleCount;
         double Advantage;
@@ -209,6 +233,12 @@ private:
     void ShowStatus();
     void Log(const char * Format, ...);
     void FillBootScript();
+    // Host, 3-4 players: a joiner who leaves, loses the connection or hangs
+    // is dropped and the others play on with that controller left alone
+    bool CanDrop(size_t Peer) const;
+    void DropPeer(size_t Peer, const std::string & Why, const std::string & TellThem);
+    void FillDropped();
+    void CheckPeers();
 
     INetplayMachine & m_Machine;
     std::shared_ptr<CNetplaySession> m_Session;
@@ -234,6 +264,7 @@ private:
     std::vector<PEER> m_Peers;
     bool m_HeardInputs;    // input packets received from every peer (false while booting)
     bool m_ForwardPending; // host: inputs arrived that the other joiners don't have yet
+    int m_DroppedPlayers = 0;
     double m_LastSendUs;
 
     // Pacing and time sync
@@ -258,6 +289,9 @@ private:
     uint64_t m_Snapshots;
     uint64_t m_RollbackTicks;
     uint64_t m_Stalls;
+    uint64_t m_LateTicks = 0;
+    double m_FrozenMs = 0;
+    double m_LongestGapMs = 0;
     uint64_t m_HashesMatched;
     uint32_t m_RollbacksThisSecond;
     bool m_WaitShown = true; // a startup or "waiting for..." message is on screen

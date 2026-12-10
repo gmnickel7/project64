@@ -815,6 +815,15 @@ void CNetplaySession::HandleGameReliable(const std::vector<uint8_t> & Message)
             m_SaveDone = true;
         }
         break;
+    case Msg_PlayerLeft:
+    {
+        int Port = r.U8();
+        if (!r.Bad() && Port > 0 && Port < m_Players)
+        {
+            m_PlayersLeft.push_back(Port);
+        }
+        break;
+    }
     default:
         break; // lobby messages that arrived late are ignored
     }
@@ -913,6 +922,47 @@ bool CNetplaySession::WaitForMessage(int TimeoutMs)
         }
         std::this_thread::sleep_for(std::chrono::microseconds(500));
     }
+}
+
+bool CNetplaySession::PeerLinkClosed(size_t Peer, std::string & Why)
+{
+    if (Peer >= m_GamePeers.size() || m_GamePeers[Peer].Link->GetState() != CNetplayLink::State_Closed)
+    {
+        return false;
+    }
+    Why = m_GamePeers[Peer].Link->CloseReason();
+    return true;
+}
+
+void CNetplaySession::DropPeer(size_t Peer, const std::string & Reason)
+{
+    if (m_Role != Role_Host || Peer >= m_GamePeers.size())
+    {
+        return;
+    }
+    m_GamePeers[Peer].Link->Close(Reason);
+    std::vector<uint8_t> Message;
+    CNetWriter w(Message);
+    w.U8(Msg_PlayerLeft);
+    w.U8((uint8_t)m_GamePeers[Peer].Port);
+    for (size_t i = 0; i < m_GamePeers.size(); i++)
+    {
+        if (i != Peer && m_GamePeers[i].Link->GetState() == CNetplayLink::State_Connected)
+        {
+            m_GamePeers[i].Link->SendReliable(Message);
+        }
+    }
+}
+
+bool CNetplaySession::TakePlayerLeft(int & Port)
+{
+    if (m_PlayersLeft.empty())
+    {
+        return false;
+    }
+    Port = m_PlayersLeft.front();
+    m_PlayersLeft.erase(m_PlayersLeft.begin());
+    return true;
 }
 
 bool CNetplaySession::PeerClosed(std::string & Why)

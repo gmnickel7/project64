@@ -24,8 +24,21 @@ Branch `netplay-v2-4p`. Everything in `netplay.md` still holds; this file lists 
 - Logs: joiners in a 3-4 player game write `netplay-p2.csv` to `netplay-p4.csv`. The host's `timesync` rows add where it stands against each joiner (`P2 0.50 P3 -0.20 ...`). Every side logs `slowtick` when more than 150 ms passed between two tick starts (a hitch, replay or stall on that side), so a freeze can be traced to the side that caused it.
 - First Windows run (test PC, 4 copies on one machine, 3 min, idle joiners): 0 desyncs, every hash matched. Two joiners briefly ran up to 8 ticks ahead of the host three times (worst stall 0.5 s); cause not yet known (one CPU for 4 emulators is the likely suspect). The logging above is there to find it.
 
+## A player goes away mid-game
+- A joiner who leaves, whose connection dies, or whose game hangs no longer ends the game for the others. The host drops them: a closed link at once, a link silent for 5 s (`GroupDropMs`), or a joiner everyone has waited 5 s for (link up, no inputs: a hung game). 5 s keeps it ahead of the joiners' own 7 s limit.
+- The dropped player's last input that reached the host stands; every later tick is a blank pad. The host fills those in as that port's confirmed inputs (30 ticks ahead) and forwards them like any other, so no new input wire format is needed and every game agrees on the tick the controller went quiet. The controller stays plugged in.
+- `Msg_PlayerLeft` (reliable, host to the remaining joiners) names the port, for the status line and the log (`player-left`). The dropped player's own game ends with "the game went on without you".
+- The host skips a dropped player in time sync and the desync check. When the last joiner goes, or the host itself, the game ends as before.
+
+## Smoothness
+- Every side counts what the player notices: live ticks that start more than two periods after the one before (`LateTicks`), the time those cost (`FrozenMs`) and the longest gap. They are in the log's `smooth` row at the end of a game.
+- `netplay_test smooth [players] [delay] [ticks]` runs real-time games in ordinary homes (good internet; one player on Wi-Fi and one far away; everyone on Wi-Fi with 120 ms hiccups) and prints hitches, time lost, rollbacks and pauses per player per minute. One-minute runs, 4 players, delay 2, everyone on Wi-Fi: about 8 pauses for inputs a minute with a 10-tick window, none with 14; so `MaxRollbackTicksGroup` is 14. Delay 4 instead of 2 roughly halves the rollbacks there (about 930 to 500 a minute), and on good internet takes them from about 350 to under 10.
+- The lobby sets the input delay itself: the host's delay follows `SuggestedInputDelay` (from the joiners' pings) until the host picks a value by hand ("frames (auto)"). Delay is felt on every press and a short rollback mostly isn't, so the suggestion is the lowest that stays smooth: the first three frames of lag are left to rollback, and it never goes above 4 (5 with 3-4 players). Most homes get the default 2. Unattended test hosts (`PJ64_NETPLAY_AUTO`) and `PJ64_NETPLAY_DELAY_AUTO=0` keep the saved delay.
+
 ## Tests without Windows
 `run_tests.sh` adds 3 and 4 player sessions (by address, through a connect code with one joiner on the relay, real time with 40 ms lag) and a diverging joiner. All end with identical history on every player.
+
+`netplay_test chaos` (or `chaos-long`, six times the length) runs only the chaos cases: every player gets a different connection (lag, jitter, loss, hiccups), PC (hitches) and way of playing (idle, mashing, holding, stick wiggling), and in some a joiner leaves, its PC dies (`CNetplayLink::SetMute`), its game hangs, two joiners go one after the other, or the host dies. The players who stay must finish with identical history.
 
 ## Known costs and next steps
 - Joiner-to-joiner inputs take two hops (through the host), so joiners roll back deeper than the host: in the 4-player real-time test (40 ms each way) joiners re-ran about 4 ticks per rollback, the host about 1.6. Direct joiner-to-joiner links (mesh, as Slippi does for doubles) would cut that if real matches need it.

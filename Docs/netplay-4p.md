@@ -1,0 +1,30 @@
+# Rollback netplay for up to 4 players (v2)
+
+Branch `netplay-v2-4p`. Everything in `netplay.md` still holds; this file lists what changes with 3 or 4 players. With 2 players a game runs exactly as in the first version.
+
+## Layout
+- Star: the host is player 1 and the hub. Each joiner (players 2-4) has one link, to the host. Joiners never talk to each other.
+- The host's links share its one UDP port. `CNetplayLink` has a hub mode: the hub owns the socket and the connect code and never connects itself; one child link per joiner slot (`AttachToHub`) gets the packets of its joiner (by address, relay token, or the joiner's session id for a hello down the other path). New hellos go to the first free slot; when none is free the joiner gets "This lobby is full." Every child uses the hub's DTLS key (`CNetplayDtls::PrepareLike`), so joiners see the fingerprint the connect-code server named.
+- The connect-code server needs no change: it already introduces any number of joiners to one code. The hub keeps the code registered while a slot is free and gives it up when the lobby is full or the game starts (`SetCodeOpen`).
+
+## Lobby
+- `CNetplaySession` events carry `Slot` (host side: joiner slot 1-3). A joiner leaving the lobby is `Ev_PeerLeft`; the slot opens again and the other joiners stay. `SetMaxJoiners(1..3)` limits the lobby (default 3).
+- The host sends its info, ready state and input delay to every joiner when they arrive, and a roster (`Msg_Roster`, `Ev_Roster` on joiners) whenever someone joins, leaves, names themselves or changes Ready.
+- Start: joiners become players 2, 3, 4 in slot order. `Msg_Start` carries seed, input delay, player count, the joiner's own port and every player's nickname. Free slots close.
+- Save: the host sends its frozen save to every joiner.
+- Controllers: one plain controller per player (ports 1 to N), the rest unplugged (`CControl_Plugin::SetNetplayLayout(true, Players)`).
+
+## Game loop
+- `CNetplayInputs` predicts and confirms each remote port on its own; a tick is final once every port has arrived. A rollback starts at the earliest wrong guess over all ports.
+- Input packets carry several ports (`NetplayPortInputs`) and an ack per port. A joiner sends its own port to the host; the host sends its own and every other joiner's confirmed inputs to each joiner, and forwards a joiner's inputs as soon as they arrive (not at its next tick).
+- Stall: past 7 ticks beyond the slowest remote port. The message names whoever is slowest.
+- Time sync: joiners time themselves against the host only; the host goes by the joiner it is furthest ahead of.
+- Desync check: the host compares hashes with every joiner, each joiner with the host. A mismatch names the player.
+- Logs: joiners in a 3-4 player game write `netplay-p2.csv` to `netplay-p4.csv`.
+
+## Tests without Windows
+`run_tests.sh` adds 3 and 4 player sessions (by address, through a connect code with one joiner on the relay, real time with 40 ms lag) and a diverging joiner. All end with identical history on every player.
+
+## Known costs and next steps
+- Joiner-to-joiner inputs take two hops (through the host), so joiners roll back deeper than the host: in the 4-player real-time test (40 ms each way) joiners re-ran about 4 ticks per rollback, the host about 1.6. Direct joiner-to-joiner links (mesh, as Slippi does for doubles) would cut that if real matches need it.
+- The lobby window still shows two players (it limits the session to one joiner) until the 4-player lobby lands.

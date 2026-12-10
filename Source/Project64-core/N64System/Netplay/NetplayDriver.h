@@ -83,4 +83,7 @@ private:
     // A once-a-minute summary in the events log
     uint64_t m_SummaryTick, m_SummaryRollbacks, m_SummaryStalls, m_SummaryRollbackTicks;
     void KeepMatchLog();
+    std::string LogName() const;
+    bool AnyRelayed();
+    double WorstRttMs();
 };

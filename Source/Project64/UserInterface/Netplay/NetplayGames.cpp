@@ -104,7 +104,7 @@ NetplayGameList NetplayScanGameFolder(const std::string & Folder)
             continue;
         }
         NetplayGameFile Game;
-        if (NetplayReadGameFile(Base + stdstr().FromUTF16(FindData.cFileName), Game) && Netplay::IsNetplayGame(Game.Game))
+        if (NetplayReadGameFile(Base + stdstr().FromUTF16(FindData.cFileName), Game) && Netplay::IsNetplayGame(Game.Header))
         {
             Games.push_back(Game);
         }
@@ -518,23 +518,46 @@ void NetplayApplyLockedGfxPlugin()
 
 void NetplayApplyPictureSetting()
 {
-    // Stadium 2 draws its menu buttons from strips; above the N64's own
-    // resolution GLideN64 leaves a 1-pixel dark seam under each one (none of
-    // its texrect fixes help, checked 2026-12-10). Rendering at N64 resolution
-    // removes it but is softer. Each player picks (lobby "Picture"); it only
-    // changes the picture, not the game, so the players needn't match.
+    // GLideN64's per-game settings for the netplay games, kept in the
+    // GLideN64.custom.ini shipped next to the plugin.
+    //
+    // Picture: Stadium 2 draws its menu buttons from strips; above the N64's
+    // own resolution GLideN64 leaves a 1-pixel dark seam under each one (none
+    // of its texrect fixes help, checked 2026-12-10). Rendering at N64
+    // resolution removes it but is softer. Each player picks (lobby
+    // "Picture"); it only changes the picture, not the game, so the players
+    // needn't match. The same choice is used for Stadium 1.
+    //
+    // Frame buffer copies: GLideN64's own entry for Stadium 1 only turns off
+    // depth copies, and the lobby (GfxSync) blocks netplay while color copies
+    // are on, so they are turned off here, as GLideN64 already does for
+    // Stadium 2.
     std::string CustomIni = GlidenFolder() + "GLideN64.custom.ini";
     if (!CPath(CustomIni).Exists())
     {
         return;
     }
-    const char * Section = "POKEMON%20STADIUM%202";
-    const char * Want = UISettingsLoadBool(Netplay_NativeResolution) ? "1" : "0";
-    char Value[16] = {0};
-    GetPrivateProfileStringA(Section, "frameBufferEmulation\\nativeResFactor", "", Value, sizeof(Value), CustomIni.c_str());
-    if (strcmp(Value, Want) != 0 && WritePrivateProfileStringA(Section, "frameBufferEmulation\\nativeResFactor", Want, CustomIni.c_str()))
+    struct VALUE
     {
-        NetplayLog("picture: %s", Want[0] == '1' ? "N64 resolution" : "sharp");
+        const char * Section;
+        const char * Key;
+        const char * Want;
+    };
+    const char * Picture = UISettingsLoadBool(Netplay_NativeResolution) ? "1" : "0";
+    const VALUE Values[] = {
+        {"POKEMON%20STADIUM%202", "frameBufferEmulation\\nativeResFactor", Picture},
+        {"POKEMON%20STADIUM", "frameBufferEmulation\\nativeResFactor", Picture},
+        {"POKEMON%20STADIUM", "frameBufferEmulation\\copyToRDRAM", "0"},
+        {"POKEMON%20STADIUM", "frameBufferEmulation\\copyDepthToRDRAM", "0"},
+    };
+    for (size_t i = 0; i < sizeof(Values) / sizeof(Values[0]); i++)
+    {
+        char Value[16] = {0};
+        GetPrivateProfileStringA(Values[i].Section, Values[i].Key, "", Value, sizeof(Value), CustomIni.c_str());
+        if (strcmp(Value, Values[i].Want) != 0 && WritePrivateProfileStringA(Values[i].Section, Values[i].Key, Values[i].Want, CustomIni.c_str()))
+        {
+            NetplayLog("GLideN64 per-game: [%s] %s=%s", Values[i].Section, Values[i].Key, Values[i].Want);
+        }
     }
 }
 

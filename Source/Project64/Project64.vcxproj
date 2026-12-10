@@ -153,6 +153,7 @@
     <ClCompile Include="UserInterface\Netplay\NetplayModel.cpp" />
     <ClCompile Include="UserInterface\Netplay\NetplaySettingsDlg.cpp" />
     <ClCompile Include="UserInterface\Netplay\NetplayStartScreen.cpp" />
+    <ClCompile Include="UserInterface\Netplay\NetplayTheme.cpp" />
     <ClCompile Include="UserInterface\WTLControls\EditNumber32.cpp" />
     <ClCompile Include="UserInterface\WTLControls\GetCWindowText.cpp" />
     <ClCompile Include="UserInterface\WTLControls\HexEditCtrl.cpp" />
@@ -240,6 +241,7 @@
     <ClInclude Include="UserInterface\Netplay\NetplayGames.h" />
     <ClInclude Include="UserInterface\Netplay\NetplayModel.h" />
     <ClInclude Include="UserInterface\Netplay\NetplayResource.h" />
+    <ClInclude Include="UserInterface\Netplay\NetplayTheme.h" />
     <ClInclude Include="UserInterface\Netplay\NetplayUI.h" />
     <ClInclude Include="UserInterface\WTLControls\DisplayMode.h" />
     <ClInclude Include="UserInterface\WTLControls\EditConInput.h" />

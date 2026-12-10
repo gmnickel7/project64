@@ -93,6 +93,7 @@ BOOL CNetplayStartScreen::OnInitDialog(CWindow /*Focus*/, LPARAM /*InitParam*/)
         NetplayOpenEventLog(stdstr_f("version %s, %s, %s", VER_FILE_VERSION_STR, sizeof(void *) == 8 ? "64-bit" : "32-bit", WindowsVersion().c_str()));
     }
     RefreshPlayingAs();
+    LoadRememberedFile();
     RescanFolder();
 
     std::string Auto = NetplayAutoMode();
@@ -196,6 +197,8 @@ void CNetplayStartScreen::FillGameList()
 {
     CComboBox Combo(GetDlgItem(IDC_NP_GAME_COMBO));
     Combo.ResetContent();
+    // The last game picked comes back if its file is unchanged (same hash);
+    // otherwise the first game found is picked.
     std::string LastGame = UISettingsLoadStringVal(Netplay_LastGameFile);
     int Select = 0;
     if (m_HasSingleFile)
@@ -206,13 +209,67 @@ void CNetplayStartScreen::FillGameList()
     {
         int Index = Combo.AddString(stdstr(m_FolderGames[i].DisplayName).ToUTF16().c_str());
         Combo.SetItemData(Index, (DWORD_PTR)i);
-        if (!m_HasSingleFile && _stricmp(m_FolderGames[i].Path.c_str(), LastGame.c_str()) == 0)
+        if (!m_HasSingleFile && _stricmp(m_FolderGames[i].Path.c_str(), LastGame.c_str()) == 0 &&
+            NetplayGameFileHash(LastGame) == UISettingsLoadStringVal(Netplay_LastGameHash))
         {
             Select = Index;
         }
     }
     Combo.SetCurSel(Combo.GetCount() > 0 ? Select : -1);
     Combo.EnableWindow(Combo.GetCount() > 0);
+    RememberSelectedGame();
+    UpdatePlayButtons();
+}
+
+void CNetplayStartScreen::LoadRememberedFile()
+{
+    // A game opened as a single file comes back next launch if it is still
+    // there and unchanged
+    std::string Path = UISettingsLoadStringVal(Netplay_LastOpenedFile);
+    NetplayGameFile Game;
+    if (Path.empty() || _stricmp(Path.c_str(), UISettingsLoadStringVal(Netplay_LastGameFile).c_str()) != 0 ||
+        !NetplayReadGameFile(Path, Game) || !Netplay::IsNetplayGame(Game.Game) ||
+        NetplayGameFileHash(Path) != UISettingsLoadStringVal(Netplay_LastGameHash))
+    {
+        if (!Path.empty())
+        {
+            NetplayLog("start: the last opened game file is gone or changed, not loading it");
+            UISettingsSaveString(Netplay_LastOpenedFile, "");
+        }
+        return;
+    }
+    m_SingleFile = Game;
+    m_HasSingleFile = true;
+}
+
+void CNetplayStartScreen::RememberSelectedGame()
+{
+    const NetplayGameFile * Game = SelectedGame();
+    if (Game == nullptr)
+    {
+        return;
+    }
+    if (_stricmp(Game->Path.c_str(), UISettingsLoadStringVal(Netplay_LastGameFile).c_str()) != 0 ||
+        UISettingsLoadStringVal(Netplay_LastGameHash).empty())
+    {
+        UISettingsSaveString(Netplay_LastGameFile, Game->Path);
+        UISettingsSaveString(Netplay_LastGameHash, NetplayGameFileHash(Game->Path));
+    }
+    UISettingsSaveString(Netplay_LastOpenedFile, Game == &m_SingleFile ? Game->Path : "");
+}
+
+void CNetplayStartScreen::UpdatePlayButtons()
+{
+    // No hosting or joining without a game picked
+    bool HaveGame = SelectedGame() != nullptr;
+    GetDlgItem(IDC_NP_HOST).EnableWindow(HaveGame);
+    GetDlgItem(IDC_NP_JOIN).EnableWindow(HaveGame);
+}
+
+void CNetplayStartScreen::OnGameChange(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)
+{
+    RememberSelectedGame();
+    UpdatePlayButtons();
 }
 
 const NetplayGameFile * CNetplayStartScreen::SelectedGame()
@@ -279,7 +336,7 @@ void CNetplayStartScreen::OnOpenFile(UINT /*Code*/, int /*Id*/, CWindow /*Contro
         return;
     }
 
-    // The file itself is not remembered, only the folder it came from
+    // Its folder is where the file picker starts next time
     UISettingsSaveString(Netplay_LastFileDir, Netplay::FolderOfFile(Chosen));
     NetplayGameFile Game;
     if (!NetplayReadGameFile(Chosen, Game))
@@ -312,10 +369,6 @@ void CNetplayStartScreen::RunLobby(bool IsHost, const std::string & Code)
     if (Selected != nullptr)
     {
         Game = *Selected;
-        if (Selected != &m_SingleFile)
-        {
-            UISettingsSaveString(Netplay_LastGameFile, Game.Path);
-        }
     }
     NetplayGameList AllGames = m_FolderGames;
     if (m_HasSingleFile)
@@ -333,6 +386,8 @@ void CNetplayStartScreen::RunLobby(bool IsHost, const std::string & Code)
         EndDialog(IDOK);
         return;
     }
+    // Why the lobby closed by itself (host left, code not found), if it did
+    SetStatus(Lobby.LeaveMessage());
     if (NetplayTestOffscreen())
     {
         ShowWindow(SW_SHOWNOACTIVATE);
@@ -364,7 +419,21 @@ void CNetplayStartScreen::OnHost(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)
     {
         return;
     }
-    if (SelectedGame() != nullptr && !EnsureControllerSetUp())
+    if (SelectedGame() == nullptr)
+    {
+        SetStatus("Pick Pokemon Stadium 2 first: choose your games folder or open a game file.");
+        return;
+    }
+    if (!EnsureControllerSetUp())
+    {
+        return;
+    }
+    RunLobby(true, "");
+}
+
+void CNetplayStartScreen::OnJoin(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)
+{
+    if (!SaveNickname())
     {
         return;
     }
@@ -373,12 +442,7 @@ void CNetplayStartScreen::OnHost(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)
         SetStatus("Pick Pokemon Stadium 2 first: choose your games folder or open a game file.");
         return;
     }
-    RunLobby(true, "");
-}
-
-void CNetplayStartScreen::OnJoin(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)
-{
-    if (!SaveNickname() || !EnsureControllerSetUp())
+    if (!EnsureControllerSetUp())
     {
         return;
     }
@@ -474,7 +538,7 @@ void CNetplayJoinDlg::OnOk(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)
     Netplay::JoinTarget Target = Netplay::ParseJoinText(Typed);
     if (Target.What == Netplay::JoinTarget::Invalid)
     {
-        GetDlgItem(IDC_NP_JOIN_HINT).SetWindowText(L"Type a code like PKMN-4821 or an address.");
+        GetDlgItem(IDC_NP_JOIN_HINT).SetWindowText(L"That isn't a code. Codes look like PKMN-4821.");
         GetDlgItem(IDC_NP_JOIN_CODE).SetFocus();
         return;
     }

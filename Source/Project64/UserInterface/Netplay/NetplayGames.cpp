@@ -6,6 +6,7 @@
 #include <shobjidl.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <vector>
 
 bool NetplayTestOffscreen()
 {
@@ -48,6 +49,28 @@ bool NetplayReadGameFile(const std::string & Path, NetplayGameFile & Game)
     Game.Game = Netplay::ClassifyStadium(Info.InternalName);
     Game.DisplayName = Netplay::RomDisplayName(Info);
     return true;
+}
+
+std::string NetplayGameFileHash(const std::string & Path)
+{
+    FILE * File = _wfopen(stdstr(Path).ToUTF16().c_str(), L"rb");
+    if (File == nullptr)
+    {
+        return "";
+    }
+    uint64_t Hash = 14695981039346656037ULL, Size = 0;
+    std::vector<uint8_t> Buffer(1 << 20);
+    size_t Read;
+    while ((Read = fread(Buffer.data(), 1, Buffer.size(), File)) > 0)
+    {
+        for (size_t i = 0; i < Read; i++)
+        {
+            Hash = (Hash ^ Buffer[i]) * 1099511628211ULL;
+        }
+        Size += Read;
+    }
+    fclose(File);
+    return stdstr_f("%016llX-%llu", (unsigned long long)Hash, (unsigned long long)Size);
 }
 
 static std::string WithTrailingSlash(const std::string & Folder)

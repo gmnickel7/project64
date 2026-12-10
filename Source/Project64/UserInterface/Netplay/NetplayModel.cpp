@@ -127,6 +127,17 @@ JoinTarget ParseJoinText(const std::string & Text)
     {
         return Target;
     }
+    // An address has a dot (192.168.1.20, my-pc.local) or is localhost; a
+    // mistyped code like PKMN-482 is neither
+    std::string Lower = Host;
+    for (size_t i = 0; i < Lower.size(); i++)
+    {
+        Lower[i] = (char)tolower((unsigned char)Lower[i]);
+    }
+    if (Host.find('.') == std::string::npos && Lower != "localhost")
+    {
+        return Target;
+    }
     for (size_t i = 0; i < Host.size(); i++)
     {
         char c = Host[i];
@@ -752,6 +763,7 @@ LobbyLayout ComputeLobbyLayout(int ClientWidth, int ClientHeight, const DialogUn
     int FooterTop = H - MarginY - ButtonH;
     L.Start = MakeRect(Right - u.X(70), FooterTop, u.X(70), ButtonH);
     L.Ready = MakeRect(L.Start.Left - GapX - u.X(70), FooterTop, u.X(70), ButtonH);
+    L.Controller = MakeRect(L.Ready.Left - GapX - u.X(70), FooterTop, u.X(70), ButtonH);
     L.DelayLabel = MakeRect(Left, FooterTop + TextOffset, u.X(62), TextH);
     L.DelayCombo = MakeRect(L.DelayLabel.Right + GapX, FooterTop, u.X(32), ButtonH);
     L.DelaySuffix = MakeRect(L.DelayCombo.Right + GapX, FooterTop + TextOffset, u.X(100), TextH);
@@ -790,6 +802,7 @@ std::vector<NamedRect> LobbyLeafControls(const LobbyLayout & L)
         {"DelayLabel", L.DelayLabel, -1},
         {"DelayCombo", L.DelayCombo, -1},
         {"DelaySuffix", L.DelaySuffix, -1},
+        {"Controller", L.Controller, -1},
         {"Ready", L.Ready, -1},
         {"Start", L.Start, -1},
     };

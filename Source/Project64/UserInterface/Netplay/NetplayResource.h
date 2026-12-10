@@ -93,6 +93,7 @@
 #define IDC_NP_LOBBY_DELAY_SUFFIX 3142
 #define IDC_NP_LOBBY_READY 3143
 #define IDC_NP_LOBBY_START 3144
+#define IDC_NP_LOBBY_CONTROLLER 3145
 
 // Match host settings popup
 #define IDC_NP_MATCH_PHOTO 3150

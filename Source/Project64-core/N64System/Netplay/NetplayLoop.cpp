@@ -83,6 +83,7 @@ CNetplayLoop::CNetplayLoop(INetplayMachine & Machine, const std::shared_ptr<CNet
         Peer.Heard = false;
         Peer.Dropped = false;
         Peer.HeardUs = 0;
+        Peer.InputUs = 0;
         memset(Peer.Samples, 0, sizeof(Peer.Samples));
         Peer.SampleCount = 0;
         Peer.Advantage = 0;
@@ -240,6 +241,10 @@ void CNetplayLoop::Receive()
             if (m_Inputs.RemoteConfirmed(Run.Port) != Before)
             {
                 m_ForwardPending = true;
+                if (Run.Port == From)
+                {
+                    Peer.InputUs = Peer.HeardUs;
+                }
             }
         }
         for (int Port = 0; Port < NetplayInputPacket::MaxPorts; Port++)
@@ -322,10 +327,14 @@ void CNetplayLoop::DropPeer(size_t PeerIndex, const std::string & Why, const std
     Log("player-left,%llu,%d,%llu,,port / last tick with their input: %s", (unsigned long long)m_LiveTick, Port, (unsigned long long)m_Inputs.RemoteConfirmed(Port), Why.c_str());
     m_Session->DropPeer(PeerIndex, TellThem.empty() ? std::string("the game went on without you") : TellThem);
     FillDropped();
+    // Everyone was held up by this player: the others get the full time
+    // again before anyone thinks they are stuck too
+    double Now = CNetplayLink::NowUs();
     bool All = true;
     for (size_t i = 0; i < m_Peers.size(); i++)
     {
         All = All && (m_Peers[i].Heard || m_Peers[i].Dropped);
+        m_Peers[i].InputUs = Now;
     }
     m_HeardInputs = m_HeardInputs || All;
     m_ForwardPending = true;
@@ -453,8 +462,13 @@ bool CNetplayLoop::WaitForRemote()
             return false;
         }
         m_Session->WaitForMessage(2);
+        int DroppedBefore = m_DroppedPlayers;
         Receive();
         double Now = CNetplayLink::NowUs();
+        if (m_DroppedPlayers != DroppedBefore)
+        {
+            StartUs = Now; // a player was dropped: the wait for the others starts over
+        }
         if (Now - m_LastSendUs >= ResendWhileStalledUs)
         {
             SendInputs();
@@ -488,9 +502,10 @@ bool CNetplayLoop::WaitForRemote()
                     Stuck = i;
                 }
             }
-            if (CanDrop(Stuck))
+            if (CanDrop(Stuck) && Now - m_Peers[Stuck].InputUs > GroupDropMs * 1000.0)
             {
                 DropPeer(Stuck, Format("no inputs for %d seconds", (int)(WaitedMs / 1000)), "the game went on without you: your game stopped answering");
+                StartUs = CNetplayLink::NowUs();
                 continue;
             }
         }

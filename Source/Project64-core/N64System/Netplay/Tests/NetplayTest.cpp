@@ -1354,7 +1354,7 @@ static void RunChaos(const ChaosCase & c)
     }
 }
 
-static void TestChaos(bool Long)
+static void TestChaos(bool Long, const char * Only = getenv("NETPLAY_TEST_ONLY"))
 {
     const ChaosPlayer Good = {15, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     const ChaosPlayer Wifi = {45, 25, 4, 5, 350, 200, 2, 0, 0, 0, 0};
@@ -1378,6 +1378,9 @@ static void TestChaos(bool Long)
     LongBlackout.QuitKind = 5;
     EarlyLeaver.QuitTick = 4;
     EarlyLeaver.QuitKind = 1;
+    const ChaosPlayer BadHost = {122, 46, 11, 6, 312, 48, 2, 0, 0, 0, 0};
+    const ChaosPlayer DiesQuiet = {0, 11, 1, 3, 59, 218, 1, 0, 0, 700, 2};
+    const ChaosPlayer Wiggler = {0, 15, 5, 0, 0, 0, 4, 0, 0, 0, 0};
     uint64_t n = Long ? 6 : 1;
     const ChaosCase Cases[] = {
         {"everyone different, as fast as possible", 4, 2, 6000 * n, false, {Good, Wifi, Far, SlowPc}, 0},
@@ -1394,8 +1397,10 @@ static void TestChaos(bool Long)
         {"real time: a joiner's internet is gone for 6.5 s", 4, 3, 1500, true, {Good, Far, LongBlackout, Wifi}, 0},
         {"real time: a joiner leaves in the first ticks", 3, 2, 900, true, {Good, EarlyLeaver, Wifi}, 0},
         {"a joiner leaves, as fast as possible", 4, 2, 4000, false, {Wifi, Leaver, Far, SlowPc}, 0},
+        // Found by fuzz seed 9: when the dead player was dropped, a healthy
+        // joiner still catching up was dropped with it
+        {"a joiner's PC dies while the host's own link is bad", 4, 5, 2500, false, {BadHost, DiesQuiet, Wiggler, SlowPc}, 0},
     };
-    const char * Only = getenv("NETPLAY_TEST_ONLY");
     for (size_t i = 0; i < sizeof(Cases) / sizeof(Cases[0]); i++)
     {
         if (Only != nullptr && strstr(Cases[i].Name, Only) == nullptr && strstr("chaos", Only) == nullptr)
@@ -1642,6 +1647,7 @@ static void TestDeadLinkEnds()
 int main(int argc, char ** argv)
 {
     bool Quick = argc > 1 && strcmp(argv[1], "quick") == 0;
+    setvbuf(stdout, nullptr, _IOLBF, 0); // results show as they come, also into a file
     if (argc > 1 && strcmp(argv[1], "fuzz") == 0)
     {
         // "fuzz [first seed] [count]": random chaos cases
@@ -1722,6 +1728,12 @@ int main(int argc, char ** argv)
     TestGroupDesync();
     TestGroupFreeze(0);
     TestGroupFreeze(2);
+    if (!Quick && getenv("NETPLAY_TEST_ONLY") == nullptr)
+    {
+        // Two of the chaos cases; "netplay_test chaos" runs them all
+        TestChaos(false, "PC dies mid-match");
+        TestChaos(false, "two joiners go");
+    }
     TestDesyncDetected();
     printf(g_Failures == 0 ? "All netplay tests passed\n" : "%d netplay check(s) FAILED\n", g_Failures);
     return g_Failures == 0 ? 0 : 1;

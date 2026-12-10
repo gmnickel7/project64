@@ -196,6 +196,7 @@ private:
         bool Heard;                                 // any input packet received yet
         bool Dropped;                               // host, 3-4 players: out of the game, the others play on
         double HeardUs;                             // when the last input packet came
+        double InputUs;                             // when this player's newest input came (or play resumed after a drop)
         double Samples[TimeSamples];                // ticks we are ahead (negative: behind)
         uint32_t SampleCount;
         double Advantage;

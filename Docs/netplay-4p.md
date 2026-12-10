@@ -21,7 +21,8 @@ Branch `netplay-v2-4p`. Everything in `netplay.md` still holds; this file lists 
 - Stall: past 7 ticks beyond the slowest remote port. The message names whoever is slowest.
 - Time sync: joiners time themselves against the host only; the host goes by the joiner it is furthest ahead of.
 - Desync check: the host compares hashes with every joiner, each joiner with the host. A mismatch names the player.
-- Logs: joiners in a 3-4 player game write `netplay-p2.csv` to `netplay-p4.csv`.
+- Logs: joiners in a 3-4 player game write `netplay-p2.csv` to `netplay-p4.csv`. The host's `timesync` rows add where it stands against each joiner (`P2 0.50 P3 -0.20 ...`). Every side logs `slowtick` when more than 150 ms passed between two tick starts (a hitch, replay or stall on that side), so a freeze can be traced to the side that caused it.
+- First Windows run (test PC, 4 copies on one machine, 3 min, idle joiners): 0 desyncs, every hash matched. Two joiners briefly ran up to 8 ticks ahead of the host three times (worst stall 0.5 s); cause not yet known (one CPU for 4 emulators is the likely suspect). The logging above is there to find it.
 
 ## Tests without Windows
 `run_tests.sh` adds 3 and 4 player sessions (by address, through a connect code with one joiner on the relay, real time with 40 ms lag) and a diverging joiner. All end with identical history on every player.

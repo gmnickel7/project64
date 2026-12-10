@@ -242,9 +242,14 @@ StadiumGame ClassifyStadium(const std::string & InternalName)
     return Game_NotStadium;
 }
 
-bool IsNetplayGame(StadiumGame Game)
+bool IsNetplayGame(const RomHeaderInfo & Info)
 {
-    return Game == Game_Stadium2;
+    switch (ClassifyStadium(Info.InternalName))
+    {
+    case Game_Stadium2: return true;
+    case Game_Stadium1: return Info.CountryCode != 'J';
+    default: return false;
+    }
 }
 
 const char * StadiumGameName(StadiumGame Game)

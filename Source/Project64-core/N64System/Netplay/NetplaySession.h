@@ -128,8 +128,11 @@ public:
         MaxRollbackTicks = 7, // Slippi's ROLLBACK_MAX_FRAMES
         // 3-4 players: joiner-to-joiner inputs take two hops (through the
         // host), so the window is longer. Linux, 4 players, 80 ms + 10%
-        // loss into everyone, delay 6: stalls ~155 -> ~5 per player.
-        MaxRollbackTicksGroup = 10,
+        // loss into everyone, delay 6: stalls ~155 -> ~5 per player at 10.
+        // 14 since the smoothness benchmark (netplay_test smooth): 4
+        // players on Wi-Fi with 120 ms hiccups, delay 2, paused for inputs
+        // 8 times a minute at 10 and not at all at 14.
+        MaxRollbackTicksGroup = 14,
         HashIntervalTicks = 30,
         SaveChunkSize = 1024,
         MaxPlayers = 4,

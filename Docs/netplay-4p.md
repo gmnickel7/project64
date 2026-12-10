@@ -30,6 +30,11 @@ Branch `netplay-v2-4p`. Everything in `netplay.md` still holds; this file lists 
 - `Msg_PlayerLeft` (reliable, host to the remaining joiners) names the port, for the status line and the log (`player-left`). The dropped player's own game ends with "the game went on without you".
 - The host skips a dropped player in time sync and the desync check. When the last joiner goes, or the host itself, the game ends as before.
 
+## Smoothness
+- Every side counts what the player notices: live ticks that start more than two periods after the one before (`LateTicks`), the time those cost (`FrozenMs`) and the longest gap. They are in the log's `smooth` row at the end of a game.
+- `netplay_test smooth [players] [delay] [ticks]` runs real-time games in ordinary homes (good internet; one player on Wi-Fi and one far away; everyone on Wi-Fi with 120 ms hiccups) and prints hitches, time lost, rollbacks and pauses per player per minute. One-minute runs, 4 players, delay 2, everyone on Wi-Fi: about 8 pauses for inputs a minute with a 10-tick window, none with 14; so `MaxRollbackTicksGroup` is 14. Delay 4 instead of 2 roughly halves the rollbacks there (about 930 to 500 a minute), and on good internet takes them from about 350 to under 10.
+- So the lobby sets the input delay itself: the host's delay follows `SuggestedInputDelay` (from the joiners' pings) until the host picks a value by hand ("frames (auto)"). Unattended test hosts (`PJ64_NETPLAY_AUTO`) and `PJ64_NETPLAY_DELAY_AUTO=0` keep the saved delay.
+
 ## Tests without Windows
 `run_tests.sh` adds 3 and 4 player sessions (by address, through a connect code with one joiner on the relay, real time with 40 ms lag) and a diverging joiner. All end with identical history on every player.
 

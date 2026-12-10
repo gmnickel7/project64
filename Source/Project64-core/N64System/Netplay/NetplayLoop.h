@@ -129,6 +129,22 @@ public:
     {
         return m_Stalls;
     }
+    // Smoothness, as the player sees it: a live tick that started more than
+    // two tick periods after the one before (a pause for inputs, a long
+    // replay or a hitch), how much time those cost beyond one period each,
+    // and the longest
+    uint64_t LateTicks() const
+    {
+        return m_LateTicks;
+    }
+    double FrozenMs() const
+    {
+        return m_FrozenMs;
+    }
+    double LongestGapMs() const
+    {
+        return m_LongestGapMs;
+    }
     uint64_t HashesMatched() const
     {
         return m_HashesMatched;
@@ -273,6 +289,9 @@ private:
     uint64_t m_Snapshots;
     uint64_t m_RollbackTicks;
     uint64_t m_Stalls;
+    uint64_t m_LateTicks = 0;
+    double m_FrozenMs = 0;
+    double m_LongestGapMs = 0;
     uint64_t m_HashesMatched;
     uint32_t m_RollbacksThisSecond;
     bool m_WaitShown = true; // a startup or "waiting for..." message is on screen

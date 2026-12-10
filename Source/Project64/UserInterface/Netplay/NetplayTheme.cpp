@@ -37,10 +37,10 @@ const COLORREF Palette[NetplayTheme::Colour_Count] = {
 };
 
 const COLORREF Players[4] = {
-    RGB(59, 130, 246), // blue
-    RGB(239, 68, 68),  // red
-    RGB(34, 197, 94),  // green
-    RGB(234, 179, 8),  // yellow
+    RGB(59, 130, 246), // blue (Player 1, as in Pokemon Stadium 2)
+    RGB(34, 197, 94),  // green (Player 2, as in Pokemon Stadium 2)
+    RGB(234, 179, 8),  // yellow (Player 3, guess)
+    RGB(239, 68, 68),  // red (Player 4, guess)
 };
 
 struct DialogState

@@ -662,6 +662,30 @@ int ClampInputDelay(int Frames)
     return Frames;
 }
 
+void CombineJoiners(const LobbyJoiner * Joiners, int Count, LobbyState & State)
+{
+    State.PeerPresent = false;
+    State.CompatChecked = true;
+    State.Blocked = false;
+    State.PeerReady = true;
+    for (int i = 0; i < Count; i++)
+    {
+        if (!Joiners[i].Present)
+        {
+            continue;
+        }
+        State.PeerPresent = true;
+        State.CompatChecked = State.CompatChecked && Joiners[i].CompatChecked;
+        State.Blocked = State.Blocked || Joiners[i].Blocked;
+        State.PeerReady = State.PeerReady && Joiners[i].Ready;
+    }
+    if (!State.PeerPresent)
+    {
+        State.CompatChecked = false;
+        State.PeerReady = false;
+    }
+}
+
 bool CanToggleReady(const LobbyState & State)
 {
     if (!State.PeerPresent || !State.CompatChecked || State.Blocked || State.Starting)
@@ -726,21 +750,22 @@ LobbyLayout ComputeLobbyLayout(int ClientWidth, int ClientHeight, const DialogUn
     L.Banner = MakeRect(Left, y, Right - Left, u.Y(10));
     y = L.Banner.Bottom + GapY;
 
-    // Player cards, 50/50 split
+    // Player cards, 2 x 2, each column 50/50
     const int CardW = (Right - Left - GapX) / 2;
     const int CardH = u.Y(54);
-    for (int i = 0; i < 2; i++)
+    for (int i = 0; i < MaxPlayers; i++)
     {
-        int CardLeft = i == 0 ? Left : Right - CardW;
-        L.Card[i] = MakeRect(CardLeft, y, CardW, CardH);
+        int CardLeft = (i % 2) == 0 ? Left : Right - CardW;
+        int CardTop = y + (i / 2) * (CardH + GapY);
+        L.Card[i] = MakeRect(CardLeft, CardTop, CardW, CardH);
         int InLeft = CardLeft + u.X(8), InRight = CardLeft + CardW - u.X(8);
-        int Row = y + u.Y(12);
+        int Row = CardTop + u.Y(12);
         L.Name[i] = MakeRect(InLeft, Row, InRight - InLeft, TextH);
         L.Pak[i] = MakeRect(InLeft, Row + u.Y(12), InRight - InLeft, TextH);
         L.Progress[i] = MakeRect(InRight - u.X(70), Row + u.Y(24), u.X(70), TextH);
         L.Status[i] = MakeRect(InLeft, Row + u.Y(24), L.Progress[i].Left - GapX - InLeft, TextH);
     }
-    y += CardH + GapY;
+    y += 2 * (CardH + GapY);
 
     // Game strip: GAME  Pokemon Stadium 2 (U)        ROM check: Match
     L.GameLabel = MakeRect(Left, y, u.X(30), TextH);
@@ -782,6 +807,14 @@ std::vector<NamedRect> LobbyLeafControls(const LobbyLayout & L)
         {"Pak2", L.Pak[1], 1},
         {"Status2", L.Status[1], 1},
         {"Progress2", L.Progress[1], 1},
+        {"Name3", L.Name[2], 2},
+        {"Pak3", L.Pak[2], 2},
+        {"Status3", L.Status[2], 2},
+        {"Progress3", L.Progress[2], 2},
+        {"Name4", L.Name[3], 3},
+        {"Pak4", L.Pak[3], 3},
+        {"Status4", L.Status[3], 3},
+        {"Progress4", L.Progress[3], 3},
         {"GameLabel", L.GameLabel, -1},
         {"GameName", L.GameName, -1},
         {"RomCheck", L.RomCheck, -1},

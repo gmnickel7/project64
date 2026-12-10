@@ -12,6 +12,7 @@ Branch `netplay-v2-4p`. Everything in `netplay.md` still holds; this file lists 
 - The host sends its info, ready state and input delay to every joiner when they arrive, and a roster (`Msg_Roster`, `Ev_Roster` on joiners) whenever someone joins, leaves, names themselves or changes Ready.
 - Start: joiners become players 2, 3, 4 in slot order. `Msg_Start` carries seed, input delay, player count, the joiner's own port and every player's nickname. Free slots close.
 - Save: the host sends its frozen save to every joiner.
+- Lobby window: four player cards in a 2 x 2 grid (host top left, then players 2-4 in the order they will play). The host checks each joiner on its own and can start once at least one joiner is here and everyone is ready (`Netplay::CombineJoiners`). Joiners see everyone from the host's roster. The connect code stays on screen while there is room. The host shows the worst ping of its links, and a security code only while one joiner is here (each link has its own). Test switch `PJ64_NETPLAY_PLAYERS=3|4`: an unattended host (`PJ64_NETPLAY_AUTO=host`) waits for that many players before it starts.
 - Controllers: one plain controller per player (ports 1 to N), the rest unplugged (`CControl_Plugin::SetNetplayLayout(true, Players)`).
 
 ## Game loop
@@ -27,4 +28,4 @@ Branch `netplay-v2-4p`. Everything in `netplay.md` still holds; this file lists 
 
 ## Known costs and next steps
 - Joiner-to-joiner inputs take two hops (through the host), so joiners roll back deeper than the host: in the 4-player real-time test (40 ms each way) joiners re-ran about 4 ticks per rollback, the host about 1.6. Direct joiner-to-joiner links (mesh, as Slippi does for doubles) would cut that if real matches need it.
-- The lobby window still shows two players (it limits the session to one joiner) until the 4-player lobby lands.
+- The host has no button to remove a joiner; one who can't play (wrong ROM or version) blocks Start until they leave.

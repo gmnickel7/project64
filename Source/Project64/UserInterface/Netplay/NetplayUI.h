@@ -301,11 +301,15 @@ private:
     void FillSaveList(const char * Status);
     void StartNetwork();
     void NetTick();
-    void PeerConnected();
-    void PeerInfoArrived(const NetplayPeerInfo & Info);
+    void PeerConnected(int Slot);
+    void PeerInfoArrived(int Slot, const NetplayPeerInfo & Info);
     void PeerLeft(const std::string & Reason);
+    void JoinerLeft(int Slot, const std::string & Reason);
     void SendLocalInfo();
     void RunCompatibilityCheck();
+    void CheckJoiner(int Slot);
+    void CombineJoiners();
+    int AutoPlayers();
     void Launch();
     void ShowConnectCode();
 
@@ -317,7 +321,19 @@ private:
     std::string m_DirectAddress; // host: shown until the server gives a code
     std::string m_ServerNote;    // host: last connect-code problem shown
     Netplay::LobbyState m_State;
-    Netplay::CompatInfo m_Local, m_Peer;
+    Netplay::CompatInfo m_Local;
+    Netplay::CompatInfo m_Peer; // joiner: the host
+    // Host: each joiner by lobby slot (1 to 3; 0 unused)
+    struct JOINER
+    {
+        Netplay::LobbyJoiner State;
+        Netplay::CompatInfo Info;
+        bool HaveInfo = false;
+        bool RomMatches = true;
+    };
+    JOINER m_Joiners[Netplay::MaxPlayers];
+    // Joiner: who is in the lobby, from the host
+    std::vector<NetplayRosterEntry> m_Roster;
     Netplay::SessionOverrides m_Overrides;
     int m_InputDelay;
     std::shared_ptr<CNetplaySession> m_Session;

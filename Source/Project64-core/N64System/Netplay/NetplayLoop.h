@@ -222,5 +222,6 @@ private:
     uint64_t m_Stalls;
     uint64_t m_HashesMatched;
     uint32_t m_RollbacksThisSecond;
+    bool m_WaitShown = true; // a startup or "waiting for..." message is on screen
     double m_ResimStartUs;
 };

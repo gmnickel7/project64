@@ -27,8 +27,12 @@ Good to know
   use the network. Click "Allow access".
 - Both players need the same version of the game (for example both the US
   release). The lobby says so if they differ.
-- The host is Player 1 and the joiner is Player 2. The host's save file is
-  used for the match and is never changed by playing online.
+- Up to 4 can play: the host is Player 1, and the others become Players 2,
+  3 and 4 in the order they joined. Everyone uses the same code. The host
+  can start as soon as everyone in the lobby is ready. The host's save file
+  is used for the match and is never changed by playing online.
+- With 3 or 4 players the host's lobby shows each player's link separately,
+  so it shows a security code only while one other player is there.
 - Settings > Netplay has "Hide my IP address from the other player". With it
   on, the match goes through the connect-code server instead of straight
   between you, which adds a little lag.

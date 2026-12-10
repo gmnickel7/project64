@@ -1164,6 +1164,72 @@ static void TestDesyncDetected()
     printf("  host: %s\n  joiner: %s\n", HostMachine.m_EndText.c_str(), JoinMachine.m_EndText.c_str());
 }
 
+// One player's game freezes mid-match (its link stays up). Everyone else must
+// end within the stall limit and name the frozen player: a frozen host stops
+// every joiner's inputs at once, so "whoever lags furthest" can't tell
+static void TestGroupFreeze(int Frozen)
+{
+    const int Players = 3;
+    printf("Session, %d players: %s freezes mid-match\n", Players, Frozen == 0 ? "the host" : "a joiner");
+    Group g;
+    if (!ConnectGroup(g, Players, 2, 5, 0, 0))
+    {
+        CHECK(!"connect group");
+        return;
+    }
+    static const char * const Names[] = {"host", "P2", "P3"};
+    std::vector<std::unique_ptr<CFakeMachine>> Machines;
+    std::vector<SIDE> Sides(Players);
+    for (int p = 0; p < Players; p++)
+    {
+        Machines.emplace_back(new CFakeMachine(Names[p], 0x1111u * (p + 1)));
+        SIDE Side = {Machines[p].get(), p == 0 ? g.Host : g.Joiners[p - 1], 100000, true, nullptr, true, 0, 0, 0};
+        Sides[p] = Side;
+    }
+    std::atomic<bool> Release(false);
+    std::vector<std::thread> Threads;
+    for (int p = 0; p < Players; p++)
+    {
+        Threads.emplace_back([&, p]() {
+            if (p != Frozen)
+            {
+                PlaySide(&Sides[p]);
+                return;
+            }
+            CNetplayLoop Loop(*Machines[p], Sides[p].Session);
+            Machines[p]->m_Loop = &Loop;
+            while (Loop.LiveTick() < 200 && !Loop.Ended())
+            {
+                Machines[p]->RunOneTick();
+            }
+            while (!Release)
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds(20)); // hung, but the link still answers
+            }
+            Machines[p]->m_Loop = nullptr;
+        });
+    }
+    for (int p = 0; p < Players; p++)
+    {
+        if (p != Frozen)
+        {
+            Threads[p].join();
+        }
+    }
+    Release = true;
+    Threads[Frozen].join();
+    std::string Expected = Frozen == 0 ? "HostPlayer" : "Joiner" + std::to_string(Frozen);
+    for (int p = 0; p < Players; p++)
+    {
+        if (p == Frozen)
+        {
+            continue;
+        }
+        printf("  %s: %s\n", Names[p], Machines[p]->m_EndText.c_str());
+        CHECK(Machines[p]->m_EndText.find("nothing heard from " + Expected) != std::string::npos);
+    }
+}
+
 int main(int argc, char ** argv)
 {
     bool Quick = argc > 1 && strcmp(argv[1], "quick") == 0;
@@ -1222,6 +1288,8 @@ int main(int argc, char ** argv)
     }
     TestGroupWithCode(Quick);
     TestGroupDesync();
+    TestGroupFreeze(0);
+    TestGroupFreeze(2);
     TestDesyncDetected();
     printf(g_Failures == 0 ? "All netplay tests passed\n" : "%d netplay check(s) FAILED\n", g_Failures);
     return g_Failures == 0 ? 0 : 1;

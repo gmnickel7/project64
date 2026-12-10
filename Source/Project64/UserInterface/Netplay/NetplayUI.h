@@ -277,6 +277,9 @@ public:
         COMMAND_ID_HANDLER_EX(IDC_NP_LOBBY_READY, OnReady);
         COMMAND_ID_HANDLER_EX(IDC_NP_LOBBY_START, OnStart);
         COMMAND_ID_HANDLER_EX(IDC_NP_LOBBY_CONTROLLER, OnController);
+        COMMAND_HANDLER_EX(IDC_NP_P2_NAME, STN_CLICKED, OnPlayerNameClick);
+        COMMAND_HANDLER_EX(IDC_NP_P3_NAME, STN_CLICKED, OnPlayerNameClick);
+        COMMAND_HANDLER_EX(IDC_NP_P4_NAME, STN_CLICKED, OnPlayerNameClick);
         COMMAND_HANDLER_EX(IDC_NP_LOBBY_DELAY_COMBO, CBN_SELCHANGE, OnDelayChange);
         COMMAND_HANDLER_EX(IDC_NP_LOBBY_PICTURE_COMBO, CBN_SELCHANGE, OnPictureChange);
     }
@@ -303,6 +306,7 @@ private:
     void OnReady(UINT Code, int Id, CWindow Control);
     void OnStart(UINT Code, int Id, CWindow Control);
     void OnController(UINT Code, int Id, CWindow Control);
+    void OnPlayerNameClick(UINT Code, int Id, CWindow Control);
     void ReturnToStart(const std::string & Message);
     void OnDelayChange(UINT Code, int Id, CWindow Control);
     void OnPictureChange(UINT Code, int Id, CWindow Control);

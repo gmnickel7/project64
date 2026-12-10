@@ -687,7 +687,10 @@ int SuggestedInputDelay(const std::vector<double> & JoinerPingsMs)
     {
         Frames = InputDelayDefault;
     }
-    return Frames > 6 ? 6 : Frames;
+    // 3-4 players: inputs between joiners cross two links, and on very rough
+    // links (80 ms each way, 10% loss) only 8 frames stopped the stalls
+    int Cap = Pings.size() >= 2 ? InputDelayMax : 6;
+    return Frames > Cap ? Cap : Frames;
 }
 
 int ClampInputDelay(int Frames)

@@ -869,6 +869,32 @@ static void TestDesyncDetected()
     printf("  host: %s\n  joiner: %s\n", HostMachine.m_EndText.c_str(), JoinMachine.m_EndText.c_str());
 }
 
+static void TestDeadLinkEnds()
+{
+    // The connection goes away for good mid-game (every packet lost after the
+    // first second): both sides must end with a message, not wait forever
+    printf("Session: the connection dies mid-game\n");
+    SessionPair Pair;
+    if (!Connect(Pair, 2, 0, 0, 0))
+    {
+        CHECK(!"connect");
+        return;
+    }
+    Pair.Host->Link().SetSpikes(1, 0, 1200);
+    Pair.Joiner->Link().SetSpikes(1, 0, 1200);
+    CFakeMachine HostMachine("host", 1), JoinMachine("joiner", 1);
+    SIDE Host = {&HostMachine, Pair.Host, 100000000, true, nullptr, true, 0, 0};
+    SIDE Joiner = {&JoinMachine, Pair.Joiner, 100000000, true, nullptr, true, 0, 0};
+    std::chrono::steady_clock::time_point Start = std::chrono::steady_clock::now();
+    std::thread JoinThread(PlaySide, &Joiner);
+    PlaySide(&Host);
+    JoinThread.join();
+    double Seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - Start).count();
+    printf("  ended after %.1f s\n  host: %s\n  joiner: %s\n", Seconds, HostMachine.m_EndText.c_str(), JoinMachine.m_EndText.c_str());
+    CHECK(!HostMachine.m_EndText.empty() && !JoinMachine.m_EndText.empty());
+    CHECK(Seconds < 20);
+}
+
 int main(int argc, char ** argv)
 {
     bool Quick = argc > 1 && strcmp(argv[1], "quick") == 0;
@@ -877,6 +903,7 @@ int main(int argc, char ** argv)
     TestDtls();
     TestLinkAndLobby();
     TestConnectCode();
+    TestDeadLinkEnds();
     const Scenario Scenarios[] = {
         {"LAN", 2, 1, 0, 0, 3000, false},
         {"no delay, 30 ms lag", 0, 30, 0, 0, 3000, false},

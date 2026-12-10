@@ -400,6 +400,14 @@ static void TestLinkAndLobby()
     Again.Join(Address);
     CHECK(WaitEvent(Again, CNetplaySession::Ev_Connected, e));
     CHECK(WaitEvent(Small, CNetplaySession::Ev_Connected, e) && e.Slot == 1);
+    // The host removes a joiner: the joiner hears why, the slot opens again
+    Small.Kick(1, "The host removed you from the lobby.");
+    CHECK(WaitEvent(Again, CNetplaySession::Ev_Closed, e) && e.Text.find("The host removed you from the lobby.") != std::string::npos);
+    CHECK(WaitEvent(Small, CNetplaySession::Ev_PeerLeft, e) && e.Slot == 1 && e.Text.find("removed you") != std::string::npos);
+    CNetplaySession AfterKick(CNetplaySession::Role_Joiner);
+    AfterKick.Join(Address);
+    CHECK(WaitEvent(AfterKick, CNetplaySession::Ev_Connected, e));
+    CHECK(WaitEvent(Small, CNetplaySession::Ev_Connected, e) && e.Slot == 1);
 
     // Nobody at the address
     CNetplaySession Nobody(CNetplaySession::Role_Joiner);

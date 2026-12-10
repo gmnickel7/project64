@@ -178,6 +178,8 @@ void CNetplayLoop::EndSession(const std::string & Message, const char * LeaveRea
     m_Ended = true;
     Log("ended,%llu,%llu,%llu,%llu,%s", (unsigned long long)m_LiveTick, (unsigned long long)m_Rollbacks, (unsigned long long)m_RollbackTicks,
         (unsigned long long)m_Stalls, Message.c_str());
+    Log("smooth,%llu,%llu,%.0f,%.0f,late ticks (over 33 ms since the one before) / ms lost to them / longest gap ms", (unsigned long long)m_LiveTick, (unsigned long long)m_LateTicks,
+        m_FrozenMs, m_LongestGapMs);
     m_Session->Leave(LeaveReason);
     m_Machine.SessionEnded(Message);
 }
@@ -829,6 +831,19 @@ void CNetplayLoop::OnTickStart(uint32_t Buttons[4])
         // A long gap since the last tick started (a hitch in this game, a
         // replay or a stall): logged so a freeze can be traced to one side
         Log("slowtick,%llu,%.1f,,,ms since the last tick started", (unsigned long long)m_LiveTick, (StartUs - m_StartedTickUs) / 1000.0);
+    }
+    if (m_StartedTick != 0 && !Booting && !m_Unpaced)
+    {
+        double GapUs = StartUs - m_StartedTickUs;
+        if (GapUs > 2 * m_PeriodUs)
+        {
+            m_LateTicks += 1;
+            m_FrozenMs += (GapUs - m_PeriodUs) / 1000.0;
+        }
+        if (GapUs / 1000.0 > m_LongestGapMs)
+        {
+            m_LongestGapMs = GapUs / 1000.0;
+        }
     }
     m_StartedTick = m_LiveTick;
     m_StartedTickUs = StartUs;

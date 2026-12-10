@@ -814,6 +814,14 @@ struct SIDE
     uint64_t Reached;
     uint64_t Stalls;
     uint64_t RollbackTicks;
+    // Chaos: how many players have finished, and how many must. A player who
+    // is done plays on until everyone is, so the slower ones still get its
+    // last inputs (a real player doesn't vanish at the final tick)
+    std::atomic<int> * Done;
+    int DoneNeeded;
+    uint64_t LateTicks;
+    double FrozenMs, LongestGapMs;
+    uint64_t RollbackCount;
 };
 
 static void PlaySide(SIDE * Side)
@@ -899,11 +907,23 @@ static void PlaySide(SIDE * Side)
     Side->Rollbacks = Loop.Rollbacks();
     Side->HashesMatched = Loop.HashesMatched();
     Side->Ahead = Settled;
+    Side->Reached = Loop.LiveTick();
+    Side->LateTicks = Loop.LateTicks();
+    Side->FrozenMs = Loop.FrozenMs();
+    Side->LongestGapMs = Loop.LongestGapMs();
+    Side->RollbackCount = Loop.Rollbacks();
+    Side->RollbackTicks = Loop.RollbackTicks();
+    Side->Stalls = Loop.Stalls();
+    if (Side->Done != nullptr && !Quit && !Loop.Ended())
+    {
+        *Side->Done += 1;
+        while (*Side->Done < Side->DoneNeeded && !Loop.Ended() && Loop.LiveTick() < Side->Ticks + 3000)
+        {
+            Side->Machine->RunOneTick();
+        }
+    }
     WatchStop = true;
     Watch.join();
-    Side->Reached = Loop.LiveTick();
-    Side->Stalls = Loop.Stalls();
-    Side->RollbackTicks = Loop.RollbackTicks();
     if (Quit && Side->QuitKind != 1)
     {
         // Dead or hung: stays that way while the others play on
@@ -1228,6 +1248,12 @@ static void RunChaos(const ChaosCase & c)
     std::vector<uint8_t> Save(0x20000, 0x5A);
     bool HostQuits = c.P[0].QuitTick != 0;
     bool Gone[4] = {false, false, false, false};
+    std::atomic<int> Done(0);
+    int Staying = 0;
+    for (int p = 0; p < c.Players; p++)
+    {
+        Staying += c.P[p].QuitTick != 0 && c.P[p].QuitKind != 4 ? 0 : 1;
+    }
     for (int p = 0; p < c.Players; p++)
     {
         const ChaosPlayer & cp = c.P[p];
@@ -1241,11 +1267,15 @@ static void RunChaos(const ChaosCase & c)
         {
             Machines[p]->m_ResimCostUs = 2400;
         }
-        SIDE Side = {Machines[p].get(), p == 0 ? g.Host : g.Joiners[p - 1], c.Ticks, c.Paced, p == 0 ? nullptr : &Save, true, 0, 0, 0, cp.HitchEvery, cp.HitchMs, cp.QuitTick, cp.QuitKind, 0, 0, 0};
+        SIDE Side = {Machines[p].get(), p == 0 ? g.Host : g.Joiners[p - 1], c.Ticks, c.Paced, p == 0 ? nullptr : &Save, true, 0, 0, 0, cp.HitchEvery, cp.HitchMs, cp.QuitTick, cp.QuitKind, 0, 0, 0, &Done, 0, 0, 0, 0, 0};
         Sides[p] = Side;
         printf("  %-4s  lag %.0f+%.0f ms, loss %.0f%%, hiccup %.0f s/%.0f/%.0f ms, style %d, hitch %d ms every %llu%s\n", Names[p], cp.LagMs, cp.JitterMs, cp.LossPercent, cp.EverySec,
                cp.HoldMs, cp.DropMs, cp.Style, cp.HitchMs, (unsigned long long)cp.HitchEvery,
                cp.QuitTick == 0 ? "" : (cp.QuitKind == 1 ? ", leaves" : (cp.QuitKind == 2 ? ", PC dies" : (cp.QuitKind == 3 ? ", game hangs" : (cp.QuitKind == 4 ? ", internet gone 3 s" : ", internet gone 6.5 s")))));
+    }
+    for (int p = 0; p < c.Players; p++)
+    {
+        Sides[p].DoneNeeded = HostQuits ? 0 : Staying;
     }
     g.Host->SendSave(Save);
     std::vector<std::thread> Threads;
@@ -1257,6 +1287,30 @@ static void RunChaos(const ChaosCase & c)
     for (size_t i = 0; i < Threads.size(); i++)
     {
         Threads[i].join();
+    }
+    if (c.Paced)
+    {
+        // What the players saw, per minute of play
+        double Minutes = c.Ticks / 3600.0;
+        double Late = 0, Frozen = 0, Longest = 0, Rollbacks = 0, Depth = 0, Stalls = 0;
+        int n = 0;
+        for (int p = 0; p < c.Players; p++)
+        {
+            if (Gone[p])
+            {
+                continue;
+            }
+            n++;
+            Late += Sides[p].LateTicks;
+            Frozen += Sides[p].FrozenMs;
+            Longest = (std::max)(Longest, Sides[p].LongestGapMs);
+            Rollbacks += Sides[p].RollbackCount;
+            Depth += Sides[p].RollbackTicks;
+            Stalls += Sides[p].Stalls;
+        }
+        n = n == 0 ? 1 : n;
+        printf("  SMOOTH per player per minute: %.1f hitches, %.0f ms lost (%.2f%%), longest gap %.0f ms, %.0f rollbacks (depth %.1f), %.1f pauses for inputs\n", Late / n / Minutes,
+               Frozen / n / Minutes, Frozen / n / Minutes / 600.0, Longest, Rollbacks / n / Minutes, Rollbacks > 0 ? Depth / Rollbacks : 0.0, Stalls / n / Minutes);
     }
     int Survivors = 0;
     for (int p = 0; p < c.Players; p++)
@@ -1408,6 +1462,32 @@ static void TestChaos(bool Long, const char * Only = getenv("NETPLAY_TEST_ONLY")
             continue;
         }
         RunChaos(Cases[i]);
+    }
+}
+
+// Smoothness benchmark: ordinary and mildly bad homes, real time. Prints what
+// each player would notice; nothing is checked beyond the usual sync checks.
+static void TestSmooth(int OnlyPlayers, uint32_t OnlyDelay, uint64_t Ticks)
+{
+    const ChaosPlayer Fibre = {12, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    const ChaosPlayer Cable = {25, 5, 0.5, 0, 0, 0, 0, 0, 0, 0, 0};
+    const ChaosPlayer Wifi = {35, 12, 2, 6, 120, 60, 0, 0, 0, 0, 0};
+    const ChaosPlayer Away = {60, 8, 1, 0, 0, 0, 0, 0, 0, 0, 0};
+    for (int Players = 2; Players <= 4; Players++)
+    {
+        for (uint32_t Delay = 2; Delay <= 6; Delay += 2)
+        {
+            if ((OnlyPlayers != 0 && Players != OnlyPlayers) || (OnlyDelay != 99 && Delay != OnlyDelay))
+            {
+                continue;
+            }
+            ChaosCase Good = {"smooth: everyone on good internet", Players, Delay, Ticks, true, {Fibre, Cable, Fibre, Cable}, 0};
+            ChaosCase Mixed = {"smooth: one on Wi-Fi, one far away", Players, Delay, Ticks, true, {Cable, Wifi, Away, Fibre}, 0};
+            ChaosCase AllWifi = {"smooth: everyone on Wi-Fi", Players, Delay, Ticks, true, {Wifi, Wifi, Wifi, Wifi}, 0};
+            RunChaos(Good);
+            RunChaos(Mixed);
+            RunChaos(AllWifi);
+        }
     }
 }
 
@@ -1648,6 +1728,13 @@ int main(int argc, char ** argv)
 {
     bool Quick = argc > 1 && strcmp(argv[1], "quick") == 0;
     setvbuf(stdout, nullptr, _IOLBF, 0); // results show as they come, also into a file
+    if (argc > 1 && strcmp(argv[1], "smooth") == 0)
+    {
+        // "smooth [players] [delay] [ticks]": the smoothness benchmark
+        setvbuf(stdout, nullptr, _IOLBF, 0);
+        TestSmooth(argc > 2 ? atoi(argv[2]) : 0, argc > 3 ? (uint32_t)atoi(argv[3]) : 99, argc > 4 ? (uint64_t)atoi(argv[4]) : 1800);
+        return g_Failures == 0 ? 0 : 1;
+    }
     if (argc > 1 && strcmp(argv[1], "fuzz") == 0)
     {
         // "fuzz [first seed] [count]": random chaos cases

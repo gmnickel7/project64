@@ -380,6 +380,21 @@ void CNetplayLobbyDlg::Refresh()
     GetDlgItem(IDC_NP_LOBBY_START).ShowWindow(m_IsHost ? SW_SHOW : SW_HIDE);
     GetDlgItem(IDC_NP_LOBBY_DELAY_COMBO).EnableWindow(m_IsHost && !s.Starting);
     GetDlgItem(IDC_NP_LOBBY_PICTURE_COMBO).EnableWindow(!s.Starting);
+    // Automatic input delay: the host's delay follows the suggestion for the
+    // measured pings (fewer rollbacks than a fixed 2 on slower links) until
+    // the host picks a value by hand
+    const int Suggested = Netplay::SuggestedInputDelay(JoinerPings);
+    const char * AutoOverride = getenv("PJ64_NETPLAY_DELAY_AUTO");
+    const bool AutoDelay = m_IsHost && m_DelayAuto && NetplayAutoMode().empty() && !(AutoOverride != nullptr && AutoOverride[0] == '0');
+    if (AutoDelay && !s.Starting && !JoinerPings.empty() && Suggested != m_InputDelay)
+    {
+        m_InputDelay = Suggested;
+        NetplayLog("lobby: input delay set to %d from the players' pings", m_InputDelay);
+        if (m_Session)
+        {
+            m_Session->SendInputDelay((uint32_t)m_InputDelay);
+        }
+    }
     // Never reset the input delay list while it is open: that made the
     // highlighted number jump back and forth under the mouse.
     CComboBox Delay(GetDlgItem(IDC_NP_LOBBY_DELAY_COMBO));
@@ -387,7 +402,7 @@ void CNetplayLobbyDlg::Refresh()
     {
         Delay.SetCurSel(m_InputDelay - Netplay::InputDelayMin);
     }
-    SetText(IDC_NP_LOBBY_DELAY_SUFFIX, m_IsHost ? std::string(stdstr_f("frames  (suggested %d)", Netplay::SuggestedInputDelay(JoinerPings))) : std::string("frames  (set by host)"));
+    SetText(IDC_NP_LOBBY_DELAY_SUFFIX, m_IsHost ? (AutoDelay ? std::string("frames  (auto)") : std::string(stdstr_f("frames  (suggested %d)", Suggested))) : std::string("frames  (set by host)"));
 }
 
 static Netplay::CompatInfo FromPeerInfo(const NetplayPeerInfo & Info)
@@ -1035,6 +1050,7 @@ void CNetplayLobbyDlg::OnDelayChange(UINT /*Code*/, int /*Id*/, CWindow Control)
         return;
     }
     m_InputDelay = Netplay::ClampInputDelay(CComboBox(Control).GetCurSel() + Netplay::InputDelayMin);
+    m_DelayAuto = false; // picked by hand: stays until the lobby closes
     UISettingsSaveDword(Netplay_InputDelay, (uint32_t)m_InputDelay);
     if (m_Session)
     {

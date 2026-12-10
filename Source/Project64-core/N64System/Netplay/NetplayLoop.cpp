@@ -641,6 +641,8 @@ void CNetplayLoop::ShowStatus()
 {
     uint32_t Rollbacks = m_RollbacksThisSecond;
     m_RollbacksThisSecond = 0;
-    m_Machine.ShowStatus(Format("Netplay vs %s | ping %.0f ms | delay %u | rollbacks %u/s | ahead %.1f", m_Session->PeerNickname().c_str(),
-                                m_Session->Link().RttMs(), m_Session->InputDelay(), Rollbacks, m_LastAdvantage));
+    (void)Rollbacks;
+    // Players see only who they play; ping, delay and rollbacks go to the
+    // netplay log (decided 2026-12-10: no debug numbers on screen)
+    m_Machine.ShowStatus(Format("Playing online vs %s", m_Session->PeerNickname().c_str()));
 }

@@ -124,6 +124,16 @@ static void TestRomHeader()
     Other.InternalName = "SUPER MARIO 64";
     Other.CountryCode = 'E';
     CHECK(!IsNetplayGame(Other));
+    // v2.1: Pokemon Puzzle League (U), CRC 19C553A7-A70F4B52, two players
+    Other.InternalName = "PUZZLE LEAGUE N64";
+    Other.Crc1 = 0x19C553A7u;
+    Other.Crc2 = 0xA70F4B52u;
+    CHECK(ClassifyStadium(Other.InternalName) == Game_PuzzleLeague);
+    CHECK(IsNetplayGame(Other));
+    CHECK(RomDisplayName(Other) == "Pokemon Puzzle League (U)");
+    CHECK(RomIniKey(Other) == "19C553A7-A70F4B52-C:45");
+    CHECK(MaxPlayersForGame(Game_PuzzleLeague) == 2);
+    CHECK(MaxPlayersForGame(Game_Stadium2) == 4 && MaxPlayersForGame(Game_Stadium1) == 4);
     CHECK(HasRomExtension("Stadium 2.Z64"));
     CHECK(HasRomExtension("a.v64"));
     CHECK(!HasRomExtension("a.sav"));

@@ -239,6 +239,10 @@ StadiumGame ClassifyStadium(const std::string & InternalName)
     {
         return Game_Stadium1;
     }
+    if (InternalName == "PUZZLE LEAGUE N64")
+    {
+        return Game_PuzzleLeague;
+    }
     return Game_NotStadium;
 }
 
@@ -248,6 +252,7 @@ bool IsNetplayGame(const RomHeaderInfo & Info)
     {
     case Game_Stadium2: return true;
     case Game_Stadium1: return Info.CountryCode != 'J';
+    case Game_PuzzleLeague: return true;
     default: return false;
     }
 }
@@ -258,8 +263,14 @@ const char * StadiumGameName(StadiumGame Game)
     {
     case Game_Stadium1: return "Pokemon Stadium";
     case Game_Stadium2: return "Pokemon Stadium 2";
+    case Game_PuzzleLeague: return "Pokemon Puzzle League";
     default: return "";
     }
+}
+
+int MaxPlayersForGame(StadiumGame Game)
+{
+    return Game == Game_PuzzleLeague ? 2 : (int)MaxPlayers;
 }
 
 bool HasRomExtension(const std::string & FileName)

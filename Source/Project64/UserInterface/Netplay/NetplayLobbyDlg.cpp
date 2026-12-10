@@ -267,10 +267,18 @@ void CNetplayLobbyDlg::Refresh()
     CProgressBarCtrl(GetDlgItem(IDC_NP_P1_PROGRESS)).SetPos(s.Starting ? 100 : 0);
     CProgressBarCtrl(GetDlgItem(IDC_NP_P2_PROGRESS)).SetPos(0);
 
-    double Rtt = s.PeerPresent && m_Session ? m_Session->Link().RttMs() : 0;
+    // The host's link to the joiner is the joiner's slot link (the main link
+    // is the hub that owns the port)
+    CNetplayLink * PeerLink = nullptr;
+    if (s.PeerPresent && m_Session)
+    {
+        std::vector<int> Slots = m_IsHost ? m_Session->ConnectedSlots() : std::vector<int>(1, 0);
+        PeerLink = Slots.empty() ? nullptr : m_Session->SlotLink(Slots[0]);
+    }
+    double Rtt = PeerLink != nullptr ? PeerLink->RttMs() : 0;
     // Both players see the same code; if the codes differ, someone is in
     // between
-    std::string Code = s.PeerPresent && m_Session ? m_Session->Link().SecurityCode() : std::string();
+    std::string Code = PeerLink != nullptr ? PeerLink->SecurityCode() : std::string();
     SetText(IDC_NP_LOBBY_SECURE, Code.empty() ? std::string() : "Encrypted, code " + Code);
     SetText(IDC_NP_LOBBY_PING, Rtt > 0 ? std::string(stdstr_f("Ping %d ms", (int)(Rtt + 0.5))) : std::string("Ping -"));
     SetButtonText(IDC_NP_LOBBY_READY, Netplay::ReadyButtonLabel(s));
@@ -356,9 +364,11 @@ void CNetplayLobbyDlg::StartNetwork()
     if (m_IsHost)
     {
         m_Session.reset(new CNetplaySession(CNetplaySession::Role_Host));
+        // This lobby window shows two players; the 4-player lobby comes next
+        m_Session->SetMaxJoiners(1);
         m_Session->Link().SetHideAddress(Hide);
         m_ServerNote.clear();
-        if (!(HaveServer ? m_Session->Link().HostWithCode(Port, Server) : m_Session->Host(Port)))
+        if (!(HaveServer ? m_Session->HostWithCode(Port, Server) : m_Session->Host(Port)))
         {
             m_NetworkFailed = true;
             m_Code = "-";
@@ -583,10 +593,13 @@ void CNetplayLobbyDlg::NetTick()
             m_Session->Leave("Player 2 can't start this game");
             break;
         case CNetplaySession::Ev_Closed:
+        case CNetplaySession::Ev_PeerLeft:
             if (m_State.PeerPresent || !m_NetworkFailed)
             {
                 PeerLeft(Event.Text);
             }
+            break;
+        case CNetplaySession::Ev_Roster:
             break;
         }
     }

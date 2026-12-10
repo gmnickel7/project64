@@ -2,6 +2,7 @@
 
 #include "NetplaySession.h"
 #include "NetplayWire.h"
+#include <algorithm>
 #include <chrono>
 #include <random>
 #include <stdlib.h>
@@ -14,28 +15,54 @@ std::shared_ptr<CNetplaySession> g_Active;
 
 enum
 {
-    MaxInputsPerPacket = 120,
+    MaxInputsPerPacket = 120,    // one port
+    MaxInputsPerPacketAll = 240, // all ports of one packet together
     MaxSaveSize = 16 * 1024 * 1024,
 };
 } // namespace
 
 CNetplaySession::CNetplaySession(Role SessionRole) :
     m_Role(SessionRole),
+    m_Slots(MaxJoiners + 1),
+    m_MaxJoiners(MaxJoiners),
+    m_SlotsOpen(false),
     m_SentConnected(false),
     m_SentClosed(false),
     m_Started(false),
     m_Seed(0),
     m_InputDelay(2),
+    m_LocalReady(false),
+    m_HaveLocalInfo(false),
+    m_Players(2),
+    m_LocalPort(SessionRole == Role_Host ? 0 : 1),
+    m_NextPeer(0),
     m_SaveBegun(false),
     m_SaveDone(false),
     m_SaveSize(0),
     m_SaveHash(0)
 {
+    if (m_Role == Role_Joiner)
+    {
+        GAME_PEER Peer = {&m_Link, 0};
+        m_GamePeers.push_back(Peer);
+    }
 }
 
 CNetplaySession::~CNetplaySession()
 {
+    for (size_t i = 0; i < m_Slots.size(); i++)
+    {
+        if (m_Slots[i].Link)
+        {
+            m_Slots[i].Link->Close("left");
+        }
+    }
     m_Link.Close("left");
+    m_GamePeers.clear();
+    for (size_t i = 0; i < m_Slots.size(); i++)
+    {
+        m_Slots[i].Link.reset();
+    }
 }
 
 void CNetplaySession::SetActive(const std::shared_ptr<CNetplaySession> & Session)
@@ -50,9 +77,29 @@ std::shared_ptr<CNetplaySession> CNetplaySession::Active()
     return g_Active;
 }
 
+void CNetplaySession::SetMaxJoiners(int Joiners)
+{
+    m_MaxJoiners = Joiners < 1 ? 1 : (Joiners > MaxJoiners ? (int)MaxJoiners : Joiners);
+}
+
 bool CNetplaySession::Host(uint16_t Port)
 {
-    return m_Link.Host(Port);
+    if (!m_Link.Host(Port))
+    {
+        return false;
+    }
+    OpenSlots();
+    return true;
+}
+
+bool CNetplaySession::HostWithCode(uint16_t Port, const NetAddress & Server)
+{
+    if (!m_Link.HostWithCode(Port, Server))
+    {
+        return false;
+    }
+    OpenSlots();
+    return true;
 }
 
 bool CNetplaySession::Join(const NetAddress & HostAddress)
@@ -62,7 +109,119 @@ bool CNetplaySession::Join(const NetAddress & HostAddress)
 
 void CNetplaySession::Leave(const std::string & Reason)
 {
+    for (size_t i = 0; i < m_Slots.size(); i++)
+    {
+        if (m_Slots[i].Link)
+        {
+            m_Slots[i].Link->Close(Reason);
+        }
+    }
     m_Link.Close(Reason);
+}
+
+void CNetplaySession::OpenSlots()
+{
+    // Host: one child link per free slot, waiting on the hub's port
+    if (m_Role != Role_Host || m_Started || m_Link.GetState() != CNetplayLink::State_Listening)
+    {
+        return;
+    }
+    m_SlotsOpen = true;
+    for (int Slot = 1; Slot <= m_MaxJoiners; Slot++)
+    {
+        SLOT & s = m_Slots[Slot];
+        if (s.Link && !s.Gone)
+        {
+            continue;
+        }
+        s = SLOT();
+        s.Link.reset(new CNetplayLink);
+        s.Link->AttachToHub(m_Link);
+    }
+    UpdateCodeOpen();
+}
+
+void CNetplaySession::UpdateCodeOpen()
+{
+    bool Free = false;
+    for (int Slot = 1; Slot <= m_MaxJoiners; Slot++)
+    {
+        if (m_Slots[Slot].Link && m_Slots[Slot].Link->GetState() == CNetplayLink::State_Listening)
+        {
+            Free = true;
+        }
+    }
+    m_Link.SetCodeOpen(Free && !m_Started);
+}
+
+std::vector<int> CNetplaySession::ConnectedSlots()
+{
+    std::vector<int> Slots;
+    for (int Slot = 1; Slot <= m_MaxJoiners && m_Role == Role_Host; Slot++)
+    {
+        SLOT & s = m_Slots[Slot];
+        if (s.Link && !s.Gone && s.SentConnected && s.Link->GetState() == CNetplayLink::State_Connected)
+        {
+            Slots.push_back(Slot);
+        }
+    }
+    return Slots;
+}
+
+CNetplayLink * CNetplaySession::SlotLink(int Slot)
+{
+    if (m_Role == Role_Joiner)
+    {
+        return Slot == 0 ? &m_Link : nullptr;
+    }
+    if (Slot < 1 || Slot > MaxJoiners || !m_Slots[Slot].Link)
+    {
+        return nullptr;
+    }
+    return m_Slots[Slot].Link.get();
+}
+
+void CNetplaySession::Kick(int Slot, const std::string & Reason)
+{
+    CNetplayLink * Link = m_Role == Role_Host ? SlotLink(Slot) : nullptr;
+    if (Link != nullptr)
+    {
+        Link->Close(Reason);
+    }
+}
+
+std::string CNetplaySession::PeerNickname() const
+{
+    if (m_Role == Role_Joiner)
+    {
+        return m_HostNickname;
+    }
+    std::string Names;
+    if (m_Started)
+    {
+        for (size_t Port = 1; Port < m_PlayerNames.size(); Port++)
+        {
+            Names += (Names.empty() ? "" : ", ") + m_PlayerNames[Port];
+        }
+        return Names;
+    }
+    for (int Slot = 1; Slot <= MaxJoiners; Slot++)
+    {
+        if (m_Slots[Slot].Link && !m_Slots[Slot].Gone && !m_Slots[Slot].Nickname.empty())
+        {
+            Names += (Names.empty() ? "" : ", ") + m_Slots[Slot].Nickname;
+        }
+    }
+    return Names;
+}
+
+std::string CNetplaySession::PlayerName(int Port) const
+{
+    if (Port >= 0 && (size_t)Port < m_PlayerNames.size() && !m_PlayerNames[Port].empty())
+    {
+        return m_PlayerNames[Port];
+    }
+    return "Player " + std::to_string(Port + 1);
 }
 
 // ---------------------------------------------------------------------------
@@ -103,14 +262,40 @@ void CNetplaySession::EncodeInputPacket(const NetplayInputPacket & Packet, std::
     Out.clear();
     CNetWriter w(Out);
     w.U8(Msg_Input);
-    w.U64(Packet.FirstTick);
-    size_t Count = Packet.Inputs.size() > (size_t)MaxInputsPerPacket ? (size_t)MaxInputsPerPacket : Packet.Inputs.size();
-    w.U8((uint8_t)Count);
-    for (size_t i = 0; i < Count; i++)
+    // Inputs per packet are capped (each port, and all ports together) so a
+    // packet stays under the link's payload limit
+    size_t PortCount = Packet.Ports.size() > (size_t)NetplayInputPacket::MaxPorts ? (size_t)NetplayInputPacket::MaxPorts : Packet.Ports.size();
+    size_t PerPort = PortCount > 1 ? (size_t)MaxInputsPerPacketAll / PortCount : (size_t)MaxInputsPerPacket;
+    if (PerPort > (size_t)MaxInputsPerPacket)
     {
-        w.U32(Packet.Inputs[i]);
+        PerPort = MaxInputsPerPacket;
     }
-    w.U64(Packet.AckTick);
+    w.U8((uint8_t)PortCount);
+    for (size_t p = 0; p < PortCount; p++)
+    {
+        const NetplayPortInputs & Port = Packet.Ports[p];
+        w.U8((uint8_t)Port.Port);
+        w.U64(Port.FirstTick);
+        size_t Count = Port.Inputs.size() > PerPort ? PerPort : Port.Inputs.size();
+        w.U8((uint8_t)Count);
+        for (size_t i = 0; i < Count; i++)
+        {
+            w.U32(Port.Inputs[i]);
+        }
+    }
+    uint8_t AckMask = 0;
+    for (int Port = 0; Port < NetplayInputPacket::MaxPorts; Port++)
+    {
+        AckMask |= Packet.AckTick[Port] != 0 ? (uint8_t)(1 << Port) : 0;
+    }
+    w.U8(AckMask);
+    for (int Port = 0; Port < NetplayInputPacket::MaxPorts; Port++)
+    {
+        if ((AckMask & (1 << Port)) != 0)
+        {
+            w.U64(Packet.AckTick[Port]);
+        }
+    }
     w.U64(Packet.LiveTick);
     w.U64(Packet.PositionMilli);
     w.U64((uint64_t)Packet.SentUs);
@@ -125,14 +310,33 @@ bool CNetplaySession::DecodeInputPacket(const std::vector<uint8_t> & Data, Netpl
     {
         return false;
     }
-    Packet.FirstTick = r.U64();
-    size_t Count = r.U8();
-    Packet.Inputs.resize(Count);
-    for (size_t i = 0; i < Count; i++)
+    size_t PortCount = r.U8();
+    if (PortCount > (size_t)NetplayInputPacket::MaxPorts)
     {
-        Packet.Inputs[i] = r.U32();
+        return false;
     }
-    Packet.AckTick = r.U64();
+    Packet.Ports.resize(PortCount);
+    for (size_t p = 0; p < PortCount; p++)
+    {
+        NetplayPortInputs & Port = Packet.Ports[p];
+        Port.Port = r.U8();
+        Port.FirstTick = r.U64();
+        size_t Count = r.U8();
+        Port.Inputs.resize(Count);
+        for (size_t i = 0; i < Count; i++)
+        {
+            Port.Inputs[i] = r.U32();
+        }
+        if (Port.Port >= NetplayInputPacket::MaxPorts)
+        {
+            return false;
+        }
+    }
+    uint8_t AckMask = r.U8();
+    for (int Port = 0; Port < NetplayInputPacket::MaxPorts; Port++)
+    {
+        Packet.AckTick[Port] = (AckMask & (1 << Port)) != 0 ? r.U64() : 0;
+    }
     Packet.LiveTick = r.U64();
     Packet.PositionMilli = r.U64();
     Packet.SentUs = (double)r.U64();
@@ -194,6 +398,11 @@ bool CNetplaySession::DecodeInfo(const std::vector<uint8_t> & Data, NetplayPeerI
 
 bool CNetplaySession::PollEvent(Event & Out)
 {
+    return m_Role == Role_Host ? PollHostEvent(Out) : PollJoinerEvent(Out);
+}
+
+bool CNetplaySession::PollJoinerEvent(Event & Out)
+{
     CNetplayLink::State State = m_Link.GetState();
     if (State == CNetplayLink::State_Connected && !m_SentConnected)
     {
@@ -202,7 +411,6 @@ bool CNetplaySession::PollEvent(Event & Out)
         Out.Kind = Ev_Connected;
         return true;
     }
-
     std::vector<uint8_t> Message;
     while (m_Link.PopReliable(Message))
     {
@@ -214,7 +422,7 @@ bool CNetplaySession::PollEvent(Event & Out)
         case Msg_Info:
             if (DecodeInfo(Message, Out.Info))
             {
-                m_PeerNickname = Out.Info.Nickname;
+                m_HostNickname = Out.Info.Nickname;
                 Out.Kind = Ev_PeerInfo;
                 return true;
             }
@@ -224,35 +432,63 @@ bool CNetplaySession::PollEvent(Event & Out)
             Out.Flag = r.U8() != 0;
             return true;
         case Msg_InputDelay:
-            if (m_Role == Role_Joiner)
+            m_InputDelay = r.U8();
+            Out.Kind = Ev_InputDelay;
+            Out.Value = m_InputDelay;
+            return true;
+        case Msg_Roster:
+        {
+            size_t Count = r.U8();
+            std::vector<NetplayRosterEntry> Roster;
+            for (size_t i = 0; i < Count && !r.Bad(); i++)
             {
-                m_InputDelay = r.U8();
-                Out.Kind = Ev_InputDelay;
-                Out.Value = m_InputDelay;
+                NetplayRosterEntry Entry;
+                Entry.Player = r.U8();
+                Entry.Nickname = r.Str();
+                Entry.Ready = r.U8() != 0;
+                Entry.You = r.U8() != 0;
+                Roster.push_back(Entry);
+            }
+            if (!r.Bad())
+            {
+                m_Roster = Roster;
+                Out.Kind = Ev_Roster;
+                Out.Roster = Roster;
                 return true;
             }
             break;
+        }
         case Msg_Start:
-            if (m_Role == Role_Joiner)
+        {
+            uint32_t Seed = r.U32();
+            uint32_t Delay = r.U8();
+            int Players = r.U8();
+            int Port = r.U8();
+            std::vector<std::string> Names;
+            for (int i = 0; i < Players && !r.Bad(); i++)
             {
-                m_Seed = r.U32();
-                m_InputDelay = r.U8();
-                if (!r.Bad())
-                {
-                    m_Started = true;
-                    Out.Kind = Ev_Start;
-                    Out.Value = m_InputDelay;
-                    Out.Seed = m_Seed;
-                    return true;
-                }
+                Names.push_back(r.Str());
+            }
+            if (!r.Bad() && Players >= 2 && Players <= MaxPlayers && Port >= 1 && Port < Players)
+            {
+                m_Seed = Seed;
+                m_InputDelay = Delay;
+                m_Players = Players;
+                m_LocalPort = Port;
+                m_PlayerNames = Names;
+                m_Started = true;
+                Out.Kind = Ev_Start;
+                Out.Value = m_InputDelay;
+                Out.Seed = m_Seed;
+                return true;
             }
             break;
+        }
         default:
             HandleGameReliable(Message); // the host's save can follow Start closely
             break;
         }
     }
-
     if (State == CNetplayLink::State_Closed && !m_SentClosed)
     {
         m_SentClosed = true;
@@ -264,11 +500,159 @@ bool CNetplaySession::PollEvent(Event & Out)
     return false;
 }
 
+bool CNetplaySession::PollHostEvent(Event & Out)
+{
+    if (!m_SlotsOpen)
+    {
+        OpenSlots(); // the lobby called Link().Host... itself
+    }
+    bool Reopen = false;
+    for (int Slot = 1; Slot <= m_MaxJoiners; Slot++)
+    {
+        SLOT & s = m_Slots[Slot];
+        if (!s.Link || s.Gone)
+        {
+            continue;
+        }
+        CNetplayLink::State State = s.Link->GetState();
+        if (State == CNetplayLink::State_Connected && !s.SentConnected && !m_Started)
+        {
+            s.SentConnected = true;
+            // Catch the new joiner up on the host's side of the lobby
+            std::vector<uint8_t> Message;
+            if (m_HaveLocalInfo)
+            {
+                EncodeInfo(m_LocalInfo, Message);
+                s.Link->SendReliable(Message);
+            }
+            Message.clear();
+            CNetWriter w(Message);
+            w.U8(Msg_InputDelay);
+            w.U8((uint8_t)m_InputDelay);
+            s.Link->SendReliable(Message);
+            if (m_LocalReady)
+            {
+                Message.clear();
+                CNetWriter Ready(Message);
+                Ready.U8(Msg_Ready);
+                Ready.U8(1);
+                s.Link->SendReliable(Message);
+            }
+            SendRoster();
+            UpdateCodeOpen();
+            Out = Event();
+            Out.Kind = Ev_Connected;
+            Out.Slot = Slot;
+            return true;
+        }
+        std::vector<uint8_t> Message;
+        while (s.SentConnected && s.Link->PopReliable(Message))
+        {
+            CNetReader r(Message);
+            uint8_t Type = r.U8();
+            Out = Event();
+            Out.Slot = Slot;
+            if (Type == Msg_Info && DecodeInfo(Message, Out.Info))
+            {
+                s.Nickname = Out.Info.Nickname;
+                SendRoster();
+                Out.Kind = Ev_PeerInfo;
+                return true;
+            }
+            if (Type == Msg_Ready)
+            {
+                s.Ready = r.U8() != 0;
+                SendRoster();
+                Out.Kind = Ev_PeerReady;
+                Out.Flag = s.Ready;
+                return true;
+            }
+        }
+        if (State == CNetplayLink::State_Closed)
+        {
+            s.Gone = true;
+            Reopen = !m_Started;
+            if (s.SentConnected)
+            {
+                SendRoster();
+                Out = Event();
+                Out.Kind = Ev_PeerLeft;
+                Out.Slot = Slot;
+                Out.Text = s.Link->CloseReason();
+                if (Reopen && m_Link.GetState() == CNetplayLink::State_Listening)
+                {
+                    OpenSlots();
+                }
+                return true;
+            }
+        }
+    }
+    if (Reopen && m_Link.GetState() == CNetplayLink::State_Listening)
+    {
+        OpenSlots(); // a joiner that never finished connecting: free the slot again
+    }
+    if (m_Link.GetState() == CNetplayLink::State_Closed && !m_SentClosed)
+    {
+        m_SentClosed = true;
+        Out = Event();
+        Out.Kind = Ev_Closed;
+        Out.Text = m_Link.CloseReason();
+        return true;
+    }
+    return false;
+}
+
+void CNetplaySession::SendToJoiners(const std::vector<uint8_t> & Message)
+{
+    std::vector<int> Slots = ConnectedSlots();
+    for (size_t i = 0; i < Slots.size(); i++)
+    {
+        m_Slots[Slots[i]].Link->SendReliable(Message);
+    }
+}
+
+void CNetplaySession::SendRoster()
+{
+    if (m_Role != Role_Host || m_Started)
+    {
+        return;
+    }
+    std::vector<int> Slots = ConnectedSlots();
+    for (size_t To = 0; To < Slots.size(); To++)
+    {
+        std::vector<uint8_t> Message;
+        CNetWriter w(Message);
+        w.U8(Msg_Roster);
+        w.U8((uint8_t)(Slots.size() + 1));
+        w.U8(1);
+        w.Str(m_LocalInfo.Nickname);
+        w.U8(m_LocalReady ? 1 : 0);
+        w.U8(0);
+        for (size_t i = 0; i < Slots.size(); i++)
+        {
+            const SLOT & s = m_Slots[Slots[i]];
+            w.U8((uint8_t)(i + 2));
+            w.Str(s.Nickname);
+            w.U8(s.Ready ? 1 : 0);
+            w.U8(i == To ? 1 : 0);
+        }
+        m_Slots[Slots[To]].Link->SendReliable(Message);
+    }
+}
+
 void CNetplaySession::SendInfo(const NetplayPeerInfo & Info)
 {
     std::vector<uint8_t> Message;
     EncodeInfo(Info, Message);
-    m_Link.SendReliable(Message);
+    if (m_Role == Role_Joiner)
+    {
+        m_Link.SendReliable(Message);
+        return;
+    }
+    m_LocalInfo = Info;
+    m_HaveLocalInfo = true;
+    SendToJoiners(Message);
+    SendRoster();
 }
 
 void CNetplaySession::SendReady(bool Ready)
@@ -277,7 +661,14 @@ void CNetplaySession::SendReady(bool Ready)
     CNetWriter w(Message);
     w.U8(Msg_Ready);
     w.U8(Ready ? 1 : 0);
-    m_Link.SendReliable(Message);
+    if (m_Role == Role_Joiner)
+    {
+        m_Link.SendReliable(Message);
+        return;
+    }
+    m_LocalReady = Ready;
+    SendToJoiners(Message);
+    SendRoster();
 }
 
 void CNetplaySession::SendInputDelay(uint32_t Ticks)
@@ -291,7 +682,7 @@ void CNetplaySession::SendInputDelay(uint32_t Ticks)
     CNetWriter w(Message);
     w.U8(Msg_InputDelay);
     w.U8((uint8_t)Ticks);
-    m_Link.SendReliable(Message);
+    SendToJoiners(Message);
 }
 
 void CNetplaySession::SendStart(uint32_t InputDelay)
@@ -310,13 +701,43 @@ void CNetplaySession::SendStart(uint32_t InputDelay)
         m_Seed = (uint32_t)strtoul(FixedSeed, nullptr, 0);
     }
     m_InputDelay = InputDelay;
+
+    // Joiners become players 2, 3, 4 in slot order; free slots close
+    std::vector<int> Slots = ConnectedSlots();
+    m_Players = (int)Slots.size() + 1;
+    m_LocalPort = 0;
+    m_PlayerNames.assign(1, m_LocalInfo.Nickname);
+    m_GamePeers.clear();
+    for (size_t i = 0; i < Slots.size(); i++)
+    {
+        m_PlayerNames.push_back(m_Slots[Slots[i]].Nickname);
+        GAME_PEER Peer = {m_Slots[Slots[i]].Link.get(), (int)i + 1};
+        m_GamePeers.push_back(Peer);
+    }
     m_Started = true;
-    std::vector<uint8_t> Message;
-    CNetWriter w(Message);
-    w.U8(Msg_Start);
-    w.U32(m_Seed);
-    w.U8((uint8_t)m_InputDelay);
-    m_Link.SendReliable(Message);
+    for (int Slot = 1; Slot <= MaxJoiners; Slot++)
+    {
+        if (m_Slots[Slot].Link && std::find(Slots.begin(), Slots.end(), Slot) == Slots.end())
+        {
+            m_Slots[Slot].Link->Close("the game started");
+        }
+    }
+    m_Link.SetCodeOpen(false);
+    for (size_t i = 0; i < m_GamePeers.size(); i++)
+    {
+        std::vector<uint8_t> Message;
+        CNetWriter w(Message);
+        w.U8(Msg_Start);
+        w.U32(m_Seed);
+        w.U8((uint8_t)m_InputDelay);
+        w.U8((uint8_t)m_Players);
+        w.U8((uint8_t)m_GamePeers[i].Port);
+        for (int Port = 0; Port < m_Players; Port++)
+        {
+            w.Str(m_PlayerNames[Port]);
+        }
+        m_GamePeers[i].Link->SendReliable(Message);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -325,32 +746,46 @@ void CNetplaySession::SendStart(uint32_t InputDelay)
 
 void CNetplaySession::SendSave(const std::vector<uint8_t> & Image)
 {
-    std::vector<uint8_t> Message;
+    std::vector<std::vector<uint8_t>> Messages;
     {
+        std::vector<uint8_t> Message;
         CNetWriter w(Message);
         w.U8(Msg_SaveBegin);
         w.U32((uint32_t)Image.size());
         w.U64(HashBytes(Image.data(), Image.size()));
+        Messages.push_back(Message);
     }
-    m_Link.SendReliable(Message);
     for (size_t Offset = 0; Offset < Image.size(); Offset += SaveChunkSize)
     {
         size_t Size = Image.size() - Offset < (size_t)SaveChunkSize ? Image.size() - Offset : (size_t)SaveChunkSize;
-        Message.clear();
+        std::vector<uint8_t> Message;
         CNetWriter w(Message);
         w.U8(Msg_SaveChunk);
         w.U32((uint32_t)Offset);
         w.Bytes(&Image[Offset], Size);
-        m_Link.SendReliable(Message);
+        Messages.push_back(Message);
     }
-    Message.clear();
-    CNetWriter w(Message);
-    w.U8(Msg_SaveEnd);
-    m_Link.SendReliable(Message);
+    {
+        std::vector<uint8_t> Message;
+        CNetWriter w(Message);
+        w.U8(Msg_SaveEnd);
+        Messages.push_back(Message);
+    }
+    for (size_t Peer = 0; Peer < m_GamePeers.size(); Peer++)
+    {
+        for (size_t i = 0; i < Messages.size(); i++)
+        {
+            m_GamePeers[Peer].Link->SendReliable(Messages[i]);
+        }
+    }
 }
 
 void CNetplaySession::HandleGameReliable(const std::vector<uint8_t> & Message)
 {
+    if (m_Role != Role_Joiner)
+    {
+        return;
+    }
     CNetReader r(Message);
     switch (r.U8())
     {
@@ -420,24 +855,77 @@ bool CNetplaySession::ReceiveSave(std::vector<uint8_t> & Image, int TimeoutMs, s
     return true;
 }
 
-void CNetplaySession::SendInputPacket(const NetplayInputPacket & Packet)
+void CNetplaySession::SendInputPacket(size_t Peer, const NetplayInputPacket & Packet)
 {
+    if (Peer >= m_GamePeers.size())
+    {
+        return;
+    }
     std::vector<uint8_t> Message;
     EncodeInputPacket(Packet, Message);
-    m_Link.SendUnreliable(Message);
+    m_GamePeers[Peer].Link->SendUnreliable(Message);
 }
 
-bool CNetplaySession::ReceiveInputPacket(NetplayInputPacket & Packet)
+bool CNetplaySession::ReceiveInputPacket(size_t & Peer, NetplayInputPacket & Packet)
 {
     std::vector<uint8_t> Message;
-    while (m_Link.PopReliable(Message))
+    size_t Count = m_GamePeers.size();
+    for (size_t k = 0; k < Count; k++)
     {
-        HandleGameReliable(Message);
-    }
-    while (m_Link.PopUnreliable(Message))
-    {
-        if (DecodeInputPacket(Message, Packet))
+        size_t Index = (m_NextPeer + k) % Count;
+        CNetplayLink & Link = *m_GamePeers[Index].Link;
+        while (Link.PopReliable(Message))
         {
+            HandleGameReliable(Message);
+        }
+        while (Link.PopUnreliable(Message))
+        {
+            if (DecodeInputPacket(Message, Packet))
+            {
+                Peer = Index;
+                m_NextPeer = Index + 1;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+bool CNetplaySession::WaitForMessage(int TimeoutMs)
+{
+    if (m_GamePeers.size() == 1)
+    {
+        return m_GamePeers[0].Link->WaitForMessage(TimeoutMs);
+    }
+    double Deadline = CNetplayLink::NowUs() + TimeoutMs * 1000.0;
+    for (;;)
+    {
+        for (size_t i = 0; i < m_GamePeers.size(); i++)
+        {
+            if (m_GamePeers[i].Link->WaitForMessage(0))
+            {
+                return true;
+            }
+        }
+        if (CNetplayLink::NowUs() >= Deadline)
+        {
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::microseconds(500));
+    }
+}
+
+bool CNetplaySession::PeerClosed(std::string & Why)
+{
+    for (size_t i = 0; i < m_GamePeers.size(); i++)
+    {
+        if (m_GamePeers[i].Link->GetState() == CNetplayLink::State_Closed)
+        {
+            Why = m_GamePeers[i].Link->CloseReason();
+            if (m_Players > 2)
+            {
+                Why = PlayerName(m_GamePeers[i].Port) + ": " + Why;
+            }
             return true;
         }
     }

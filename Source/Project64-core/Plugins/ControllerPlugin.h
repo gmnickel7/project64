@@ -63,12 +63,16 @@ public:
         return m_PluginControllers;
     }
 
-    // Netplay: ports 1 and 2 are plain controllers with no pak, ports 3 and 4
-    // are unplugged, on both machines, whatever the plugin was set up with.
+    // Netplay: one plain controller with no pak per player (ports 1 to 4 in
+    // player order), the other ports unplugged, on every machine, whatever
+    // the plugin was set up with.
     // The local player's own controller is still read from the plugin's port 1.
-    static void SetNetplayLayout(bool Enabled)
+    // Players (2 to 4) is how many ports get a plain controller; the rest
+    // are unplugged.
+    static void SetNetplayLayout(bool Enabled, int32_t Players = 2)
     {
         m_NetplayLayout = Enabled;
+        m_NetplayPlayers = Players < 2 ? 2 : (Players > 4 ? 4 : Players);
     }
     void ApplyNetplayLayout(void);
 
@@ -93,6 +97,7 @@ private:
 
     bool m_AllocatedControllers;
     static bool m_NetplayLayout;
+    static int32_t m_NetplayPlayers;
 
     CONTROL m_PluginControllers[4];
     CCONTROL * m_Controllers[4];

@@ -74,6 +74,23 @@ public:
     // Sends a goodbye (best effort) and closes the socket
     void Close(const std::string & Reason);
 
+    // ---- More than one joiner (4-player lobbies) ----
+    // The host's lobby is a hub: one link that owns the UDP port (and the
+    // connect code) and never connects itself, plus one child link per
+    // joiner slot. The hub hands each child the packets of its joiner, so
+    // every joiner reaches the same address and code, and the
+    // connect-code server needs no change. A child is a normal connected
+    // link for everything else.
+    //
+    // Makes this link a child of Hub (which must be listening, through
+    // Host or HostWithCode) that waits for the next joiner. Close it before
+    // the hub; a child that closes leaves the hub and other children alone.
+    bool AttachToHub(CNetplayLink & Hub);
+    // Hub: keep the connect code registered (true) or give it up when every
+    // slot is taken or the game starts (false). Open by default.
+    void SetCodeOpen(bool Open);
+    bool IsHub();
+
     // Waits up to TimeoutMs for a message (reliable or unreliable) to be
     // waiting, or the link to close. Returns true if one is waiting.
     bool WaitForMessage(int TimeoutMs);
@@ -143,6 +160,11 @@ private:
     };
 
     void ThreadMain();
+    void WaitForPackets();
+    // Hub: hands a packet to the child that owns it (or a free one); true
+    // when handled here
+    bool DispatchToChild(const NetAddress & From, const uint8_t * Data, size_t Size);
+    void Inject(const NetAddress & From, const uint8_t * Data, size_t Size);
     void Start();
     void Stop();
     void PollLocked(double Now);
@@ -176,6 +198,10 @@ private:
     std::thread m_Thread;
     std::atomic<bool> m_StopThread;
     CUdpSocket m_Socket;
+    CUdpSocket * m_Sock;                   // m_Socket, or a child's hub's socket
+    CNetplayLink * m_Hub;                  // set for a child link
+    std::vector<CNetplayLink *> m_Children; // hub: one per joiner slot
+    bool m_CodeOpen;
     State m_State;
     std::string m_CloseReason;
     NetAddress m_Peer;

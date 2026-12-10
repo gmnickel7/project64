@@ -773,7 +773,7 @@ void CNetplayLobbyDlg::ShowConnectCode()
                 fclose(File);
             }
         }
-        SetBanner("Send the other players (up to 3) the code " + m_Code + ". (Someone on your own home network can also use " + m_DirectAddress + ".)");
+        SetBanner(std::string(Netplay::MaxPlayersForGame(m_Game.Game) == 2 ? "Send the other player the code " : "Send the other players (up to 3) the code ") + m_Code + ". (Someone on your own home network can also use " + m_DirectAddress + ".)");
     }
     std::string Problem = m_Session->Link().ServerProblem();
     if (!Problem.empty() && Problem != m_ServerNote)

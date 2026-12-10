@@ -106,12 +106,20 @@ static void TestWire()
 {
     printf("Wire: input packets and player info round trip\n");
     NetplayInputPacket In;
-    In.FirstTick = 1234567890123ULL;
+    NetplayPortInputs Run;
+    Run.Port = 1;
+    Run.FirstTick = 1234567890123ULL;
     for (uint32_t i = 0; i < 10; i++)
     {
-        In.Inputs.push_back(0x01020304u * i);
+        Run.Inputs.push_back(0x01020304u * i);
     }
-    In.AckTick = 42;
+    In.Ports.push_back(Run);
+    Run.Port = 3;
+    Run.FirstTick = 77;
+    Run.Inputs.assign(3, 0xABCD);
+    In.Ports.push_back(Run);
+    In.AckTick[0] = 42;
+    In.AckTick[2] = 41;
     In.LiveTick = 99;
     In.PositionMilli = 98500;
     In.SentUs = 5555;
@@ -121,10 +129,28 @@ static void TestWire()
     CNetplaySession::EncodeInputPacket(In, Data);
     NetplayInputPacket Out;
     CHECK(CNetplaySession::DecodeInputPacket(Data, Out));
-    CHECK(Out.FirstTick == In.FirstTick && Out.Inputs == In.Inputs && Out.AckTick == 42 && Out.LiveTick == 99 && Out.PositionMilli == 98500);
+    CHECK(Out.Ports.size() == 2 && Out.Ports[0].Port == 1 && Out.Ports[0].FirstTick == In.Ports[0].FirstTick && Out.Ports[0].Inputs == In.Ports[0].Inputs);
+    CHECK(Out.Ports[1].Port == 3 && Out.Ports[1].FirstTick == 77 && Out.Ports[1].Inputs == In.Ports[1].Inputs);
+    CHECK(Out.AckTick[0] == 42 && Out.AckTick[1] == 0 && Out.AckTick[2] == 41 && Out.AckTick[3] == 0 && Out.LiveTick == 99 && Out.PositionMilli == 98500);
     CHECK(Out.HashTick == 90 && Out.Hash == In.Hash);
     Data.resize(Data.size() - 3);
     CHECK(!CNetplaySession::DecodeInputPacket(Data, Out));
+    NetplayInputPacket Big;
+    for (int Port = 0; Port < 3; Port++)
+    {
+        NetplayPortInputs Many;
+        Many.Port = Port;
+        Many.FirstTick = 1;
+        Many.Inputs.assign(200, 0x12345678);
+        Big.Ports.push_back(Many);
+    }
+    for (int Port = 0; Port < 4; Port++)
+    {
+        Big.AckTick[Port] = 1000;
+    }
+    CNetplaySession::EncodeInputPacket(Big, Data);
+    CHECK(Data.size() <= (size_t)CNetplayLink::MaxPayload);
+    CHECK(CNetplaySession::DecodeInputPacket(Data, Out) && Out.Ports.size() == 3 && Out.Ports[2].Inputs.size() == 80);
 
     NetplayPeerInfo Info;
     Info.Nickname = "Player64";
@@ -316,7 +342,7 @@ static void TestLinkAndLobby()
     {
         return;
     }
-    std::string Code = Pair.Host->Link().SecurityCode();
+    std::string Code = Pair.Host->SlotLink(1)->SecurityCode();
     CHECK(Code.size() == 14 && Code == Pair.Joiner->Link().SecurityCode());
     CHECK(!Pair.Joiner->Link().CipherSuite().empty());
     // A 128 KB save, as Stadium 2's FlashRAM
@@ -335,13 +361,17 @@ static void TestLinkAndLobby()
         printf("  %s\n", Error.c_str());
     }
 
-    // Leaving is noticed
+    // Leaving is noticed (the game is running, so the link is closed)
     Pair.Joiner->Leave("test over");
+    std::string Why;
+    for (int i = 0; i < 300 && !Pair.Host->PeerClosed(Why); i++)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    CHECK(Why.find("test over") != std::string::npos);
     CNetplaySession::Event e;
-    CHECK(WaitEvent(*Pair.Host, CNetplaySession::Ev_Closed, e));
-    CHECK(e.Text.find("test over") != std::string::npos);
 
-    // A second joiner is turned away while the lobby is full
+    // A second joiner is turned away once the game has started
     SessionPair Full;
     CHECK(Connect(Full, 2, 0, 0, 0));
     CNetplaySession Third(CNetplaySession::Role_Joiner);
@@ -350,6 +380,26 @@ static void TestLinkAndLobby()
     Third.Join(Address);
     CHECK(WaitEvent(Third, CNetplaySession::Ev_Closed, e));
     CHECK(e.Text.find("full") != std::string::npos);
+
+    // A host that takes one joiner only turns the second away in the lobby
+    CNetplaySession Small(CNetplaySession::Role_Host);
+    Small.SetMaxJoiners(1);
+    CHECK(Small.Host(0));
+    NetParseAddress("127.0.0.1", Small.Link().LocalPort(), Address);
+    CNetplaySession First(CNetplaySession::Role_Joiner), Second(CNetplaySession::Role_Joiner);
+    First.Join(Address);
+    CHECK(WaitEvent(First, CNetplaySession::Ev_Connected, e));
+    CHECK(WaitEvent(Small, CNetplaySession::Ev_Connected, e) && e.Slot == 1);
+    Second.Join(Address);
+    CHECK(WaitEvent(Second, CNetplaySession::Ev_Closed, e));
+    CHECK(e.Text.find("full") != std::string::npos);
+    // In the lobby, a joiner leaving frees the slot and the host stays
+    First.Leave("changed my mind");
+    CHECK(WaitEvent(Small, CNetplaySession::Ev_PeerLeft, e) && e.Slot == 1 && e.Text.find("changed my mind") != std::string::npos);
+    CNetplaySession Again(CNetplaySession::Role_Joiner);
+    Again.Join(Address);
+    CHECK(WaitEvent(Again, CNetplaySession::Ev_Connected, e));
+    CHECK(WaitEvent(Small, CNetplaySession::Ev_Connected, e) && e.Slot == 1);
 
     // Nobody at the address
     CNetplaySession Nobody(CNetplaySession::Role_Joiner);
@@ -396,7 +446,8 @@ static void TestConnectCode()
     NetParseAddress("127.0.0.1", Server.LocalPort(), ServerAddress);
 
     CNetplaySession Host(CNetplaySession::Role_Host);
-    CHECK(Host.Link().HostWithCode(0, ServerAddress));
+    Host.SetMaxJoiners(1);
+    CHECK(Host.HostWithCode(0, ServerAddress));
     std::string Code;
     for (int i = 0; i < 500 && Code.empty(); i++)
     {
@@ -417,7 +468,7 @@ static void TestConnectCode()
     CHECK(Joiner.Link().JoinWithCode(ServerAddress, Code));
     CHECK(WaitEvent(Joiner, CNetplaySession::Ev_Connected, e));
     CHECK(WaitEvent(Host, CNetplaySession::Ev_Connected, e));
-    CHECK(!Host.Link().SecurityCode().empty() && Host.Link().SecurityCode() == Joiner.Link().SecurityCode());
+    CHECK(!Host.SlotLink(1)->SecurityCode().empty() && Host.SlotLink(1)->SecurityCode() == Joiner.Link().SecurityCode());
     // The lobby is full, so the code stops working
     for (int i = 0; i < 100 && Server.HostCount() != 0; i++)
     {
@@ -433,7 +484,7 @@ static void TestConnectCode()
     CNetplaySession RelayJoiner(CNetplaySession::Role_Joiner);
     unsetenv("PJ64_NETPLAY_FORCE_RELAY");
     CNetplaySession RelayHost(CNetplaySession::Role_Host);
-    CHECK(RelayHost.Link().HostWithCode(0, ServerAddress));
+    CHECK(RelayHost.HostWithCode(0, ServerAddress));
     std::string RelayCode;
     for (int i = 0; i < 500 && RelayCode.empty(); i++)
     {
@@ -443,15 +494,15 @@ static void TestConnectCode()
     CHECK(RelayJoiner.Link().JoinWithCode(ServerAddress, RelayCode));
     CHECK(WaitEvent(RelayJoiner, CNetplaySession::Ev_Connected, e));
     CHECK(WaitEvent(RelayHost, CNetplaySession::Ev_Connected, e));
-    CHECK(RelayJoiner.Link().Relayed() && RelayHost.Link().Relayed());
-    CHECK(!RelayHost.Link().SecurityCode().empty() && RelayHost.Link().SecurityCode() == RelayJoiner.Link().SecurityCode());
+    CHECK(RelayJoiner.Link().Relayed() && RelayHost.SlotLink(1)->Relayed());
+    CHECK(!RelayHost.SlotLink(1)->SecurityCode().empty() && RelayHost.SlotLink(1)->SecurityCode() == RelayJoiner.Link().SecurityCode());
     NetplayPeerInfo Info;
     Info.Nickname = "ThroughRelay";
     RelayJoiner.SendInfo(Info);
     CHECK(WaitEvent(RelayHost, CNetplaySession::Ev_PeerInfo, e) && e.Info.Nickname == "ThroughRelay");
     CHECK(Server.RelayCount() >= 1);
     RelayJoiner.Leave("test over");
-    CHECK(WaitEvent(RelayHost, CNetplaySession::Ev_Closed, e));
+    CHECK(WaitEvent(RelayHost, CNetplaySession::Ev_PeerLeft, e));
 
     // "Hide my IP" on one side: the server shares no addresses, both go
     // through the relay, and neither link holds the other's real address
@@ -459,7 +510,7 @@ static void TestConnectCode()
     {
         CNetplaySession HideHost(CNetplaySession::Role_Host);
         HideHost.Link().SetHideAddress(HideSide == 0);
-        CHECK(HideHost.Link().HostWithCode(0, ServerAddress));
+        CHECK(HideHost.HostWithCode(0, ServerAddress));
         std::string HideCode;
         for (int i = 0; i < 500 && HideCode.empty(); i++)
         {
@@ -471,15 +522,15 @@ static void TestConnectCode()
         CHECK(HideJoiner.Link().JoinWithCode(ServerAddress, HideCode));
         CHECK(WaitEvent(HideJoiner, CNetplaySession::Ev_Connected, e));
         CHECK(WaitEvent(HideHost, CNetplaySession::Ev_Connected, e));
-        CHECK(HideJoiner.Link().Relayed() && HideHost.Link().Relayed());
-        CHECK(NetplayMatch::IsHiddenPeerAddress(HideHost.Link().PeerAddress()));
+        CHECK(HideJoiner.Link().Relayed() && HideHost.SlotLink(1)->Relayed());
+        CHECK(NetplayMatch::IsHiddenPeerAddress(HideHost.SlotLink(1)->PeerAddress()));
         CHECK(NetplayMatch::IsHiddenPeerAddress(HideJoiner.Link().PeerAddress()));
-        CHECK(!HideHost.Link().SecurityCode().empty() && HideHost.Link().SecurityCode() == HideJoiner.Link().SecurityCode());
+        CHECK(!HideHost.SlotLink(1)->SecurityCode().empty() && HideHost.SlotLink(1)->SecurityCode() == HideJoiner.Link().SecurityCode());
         Info.Nickname = "Hidden";
         HideJoiner.SendInfo(Info);
         CHECK(WaitEvent(HideHost, CNetplaySession::Ev_PeerInfo, e) && e.Info.Nickname == "Hidden");
         HideJoiner.Leave("test over");
-        CHECK(WaitEvent(HideHost, CNetplaySession::Ev_Closed, e));
+        CHECK(WaitEvent(HideHost, CNetplaySession::Ev_PeerLeft, e));
     }
 
     // A server (or someone in between) that hands out the wrong key: the
@@ -680,6 +731,7 @@ public:
             m_PadRead = true;
             m_State.Acc = (m_State.Acc ^ m_State.Latched[0]) * 0x100000001B3ULL;
             m_State.Acc = (m_State.Acc ^ ((uint64_t)m_State.Latched[1] << 17)) * 0x100000001B3ULL;
+            m_State.Acc = (m_State.Acc ^ ((uint64_t)m_State.Latched[2] << 29) ^ ((uint64_t)m_State.Latched[3] << 41)) * 0x100000001B3ULL;
         }
         else
         {
@@ -849,6 +901,241 @@ static void RunScenario(const Scenario & s)
     CHECK(Different == 0);
 }
 
+// ---------------------------------------------------------------------------
+// 3 and 4 players: the host and two or three joiners
+// ---------------------------------------------------------------------------
+
+struct Group
+{
+    std::shared_ptr<CNetplaySession> Host;
+    std::vector<std::shared_ptr<CNetplaySession>> Joiners;
+};
+
+// Everyone joins by address (or by code through Server), sends info and
+// Ready; the host starts. Lag is simulated on every receiving side.
+static bool ConnectGroup(Group & g, int Players, uint32_t Delay, double LagMs, double JitterMs, double LossPercent, const NetAddress * Server = nullptr)
+{
+    g.Host.reset(new CNetplaySession(CNetplaySession::Role_Host));
+    if (!(Server != nullptr ? g.Host->HostWithCode(0, *Server) : g.Host->Host(0)))
+    {
+        return false;
+    }
+    g.Host->Link().SetSimulation(LagMs, JitterMs, LossPercent);
+    NetplayPeerInfo HostInfo;
+    HostInfo.Nickname = "HostPlayer";
+    g.Host->SendInfo(HostInfo);
+    std::string Code;
+    for (int i = 0; i < 500 && Server != nullptr && Code.empty(); i++)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        Code = g.Host->Link().ConnectCode();
+    }
+    NetAddress Address;
+    NetParseAddress("127.0.0.1", g.Host->Link().LocalPort(), Address);
+    CNetplaySession::Event e;
+    for (int j = 1; j < Players; j++)
+    {
+        // The third joiner goes through the relay when there is a server
+        if (Server != nullptr && j == 3)
+        {
+            setenv("PJ64_NETPLAY_FORCE_RELAY", "1", 1);
+        }
+        std::shared_ptr<CNetplaySession> Joiner(new CNetplaySession(CNetplaySession::Role_Joiner));
+        unsetenv("PJ64_NETPLAY_FORCE_RELAY");
+        Joiner->Link().SetSimulation(LagMs, JitterMs, LossPercent);
+        if (!(Server != nullptr ? Joiner->Link().JoinWithCode(*Server, Code) : Joiner->Join(Address)))
+        {
+            return false;
+        }
+        if (!WaitEvent(*Joiner, CNetplaySession::Ev_Connected, e) || !WaitEvent(*g.Host, CNetplaySession::Ev_Connected, e) || e.Slot != j)
+        {
+            printf("  joiner %d did not connect\n", j);
+            return false;
+        }
+        NetplayPeerInfo Info;
+        Info.Nickname = "Joiner" + std::to_string(j);
+        Joiner->SendInfo(Info);
+        if (!WaitEvent(*g.Host, CNetplaySession::Ev_PeerInfo, e) || e.Slot != j || e.Info.Nickname != Info.Nickname)
+        {
+            return false;
+        }
+        if (!WaitEvent(*Joiner, CNetplaySession::Ev_PeerInfo, e) || e.Info.Nickname != "HostPlayer")
+        {
+            return false;
+        }
+        Joiner->SendReady(true);
+        if (!WaitEvent(*g.Host, CNetplaySession::Ev_PeerReady, e) || e.Slot != j || !e.Flag)
+        {
+            return false;
+        }
+        g.Joiners.push_back(Joiner);
+    }
+    // Every joiner's roster lists everyone, and marks itself
+    for (size_t j = 0; j < g.Joiners.size(); j++)
+    {
+        bool Complete = false;
+        for (int Wait = 0; Wait < 300 && !Complete; Wait++)
+        {
+            while (g.Joiners[j]->PollEvent(e))
+            {
+            }
+            const std::vector<NetplayRosterEntry> & Roster = g.Joiners[j]->Roster();
+            Complete = (int)Roster.size() == Players && Roster[j + 1].You && Roster[j + 1].Ready && Roster[0].Nickname == "HostPlayer";
+            if (!Complete)
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+        }
+        if (!Complete)
+        {
+            printf("  joiner %d has no complete roster\n", (int)j + 1);
+            return false;
+        }
+    }
+    g.Host->SendStart(Delay);
+    for (size_t j = 0; j < g.Joiners.size(); j++)
+    {
+        if (!WaitEvent(*g.Joiners[j], CNetplaySession::Ev_Start, e) || e.Seed != g.Host->Seed() || e.Value != Delay)
+        {
+            return false;
+        }
+        if (g.Joiners[j]->Players() != Players || g.Joiners[j]->LocalPort() != (int)j + 1 || g.Joiners[j]->PlayerName(0) != "HostPlayer" ||
+            g.Joiners[j]->PlayerName(Players - 1) != "Joiner" + std::to_string(Players - 1))
+        {
+            printf("  joiner %d got the wrong players or port\n", (int)j + 1);
+            return false;
+        }
+    }
+    return g.Host->Players() == Players && (int)g.Host->PeerCount() == Players - 1;
+}
+
+static void RunGroupScenario(const char * Name, int Players, uint32_t Delay, double LagMs, double JitterMs, double LossPercent, uint64_t Ticks, bool Paced,
+                             const NetAddress * Server = nullptr)
+{
+    printf("Session, %d players: %s (delay %u, lag %.0f ms into every player, jitter %.0f, loss %.0f%%, %llu ticks%s)\n", Players, Name, Delay, LagMs, JitterMs, LossPercent,
+           (unsigned long long)Ticks, Paced ? ", real time" : "");
+    Group g;
+    if (!ConnectGroup(g, Players, Delay, LagMs, JitterMs, LossPercent, Server))
+    {
+        CHECK(!"connect group");
+        return;
+    }
+    static const char * const Names[] = {"host", "P2", "P3", "P4"};
+    std::vector<std::unique_ptr<CFakeMachine>> Machines;
+    std::vector<SIDE> Sides(Players);
+    std::vector<uint8_t> Save(4096, 0xCD);
+    for (int p = 0; p < Players; p++)
+    {
+        Machines.emplace_back(new CFakeMachine(Names[p], 0x1111u * (p + 1)));
+        if (Paced)
+        {
+            Machines[p]->m_ResimCostUs = 2400; // the 32-bit build on the test PC
+        }
+        SIDE Side = {Machines[p].get(), p == 0 ? g.Host : g.Joiners[p - 1], Ticks, Paced, p == 0 ? nullptr : &Save, true, 0, 0, 0};
+        Sides[p] = Side;
+    }
+    g.Host->SendSave(Save);
+    std::vector<std::thread> Threads;
+    for (int p = 1; p < Players; p++)
+    {
+        Threads.emplace_back(PlaySide, &Sides[p]);
+    }
+    PlaySide(&Sides[0]);
+    for (size_t i = 0; i < Threads.size(); i++)
+    {
+        Threads[i].join();
+    }
+    for (int p = 0; p < Players; p++)
+    {
+        CHECK(Sides[p].SaveOk);
+        CHECK(Sides[p].HashesMatched > 0);
+        CHECK(Machines[p]->m_EndText.empty());
+        if (!Machines[p]->m_EndText.empty())
+        {
+            printf("  %s ended: %s\n", Names[p], Machines[p]->m_EndText.c_str());
+        }
+        if (Paced)
+        {
+            CHECK(Sides[p].Ahead > -3 && Sides[p].Ahead < 3);
+        }
+    }
+    uint64_t Compared = 0, Different = 0;
+    for (uint64_t Tick = 1; Tick + 10 < Ticks; Tick++)
+    {
+        std::map<uint64_t, uint64_t>::iterator h = Machines[0]->m_History.find(Tick);
+        if (h == Machines[0]->m_History.end())
+        {
+            continue;
+        }
+        bool All = true, Same = true;
+        for (int p = 1; p < Players; p++)
+        {
+            std::map<uint64_t, uint64_t>::iterator j = Machines[p]->m_History.find(Tick);
+            All = All && j != Machines[p]->m_History.end();
+            Same = Same && (j == Machines[p]->m_History.end() || j->second == h->second);
+        }
+        if (!All)
+        {
+            continue;
+        }
+        Compared++;
+        if (!Same)
+        {
+            if (Different == 0)
+            {
+                printf("  first difference at tick %llu\n", (unsigned long long)Tick);
+            }
+            Different++;
+        }
+    }
+    printf("  compared %llu ticks on all %d players, %llu different\n", (unsigned long long)Compared, Players, (unsigned long long)Different);
+    CHECK(Compared + 12 >= Ticks);
+    CHECK(Different == 0);
+}
+
+// 3 players, one of whom diverges: the host catches it and names them, and
+// everyone's game ends
+static void TestGroupDesync()
+{
+    printf("Session, 3 players: a joiner that diverges is caught and named\n");
+    Group g;
+    if (!ConnectGroup(g, 3, 2, 0, 0, 0))
+    {
+        CHECK(!"connect group");
+        return;
+    }
+    CFakeMachine Host("host", 1), P2("P2", 2), P3("P3", 3);
+    P3.m_State.Memory[7] = 1234;
+    SIDE Sides[3] = {{&Host, g.Host, 600, false, nullptr, true, 0, 0, 0}, {&P2, g.Joiners[0], 600, false, nullptr, true, 0, 0, 0}, {&P3, g.Joiners[1], 600, false, nullptr, true, 0, 0, 0}};
+    std::thread T2(PlaySide, &Sides[1]), T3(PlaySide, &Sides[2]);
+    PlaySide(&Sides[0]);
+    T2.join();
+    T3.join();
+    printf("  host: %s\n  P2: %s\n  P3: %s\n", Host.m_EndText.c_str(), P2.m_EndText.c_str(), P3.m_EndText.c_str());
+    CHECK(Host.m_EndText.find("Joiner2") != std::string::npos && Host.m_EndText.find("desync") != std::string::npos);
+    CHECK(!P2.m_EndText.empty() && !P3.m_EndText.empty());
+}
+
+// 4 players through a connect code (one joiner through the relay): the
+// code stays open until the lobby is full
+static void TestGroupWithCode(bool Quick)
+{
+    CMatchServer Server;
+    CHECK(Server.Open(0));
+    std::atomic<bool> Stop(false);
+    std::thread ServerThread([&]() {
+        while (!Stop)
+        {
+            Server.Poll(5);
+        }
+    });
+    NetAddress ServerAddress;
+    NetParseAddress("127.0.0.1", Server.LocalPort(), ServerAddress);
+    RunGroupScenario("connect code, one joiner through the relay", 4, 2, 20, 5, 1, Quick ? 900 : 1800, false, &ServerAddress);
+    Stop = true;
+    ServerThread.join();
+}
+
 static void TestDesyncDetected()
 {
     printf("Session: a machine that diverges is caught by the hash check\n");
@@ -901,6 +1188,32 @@ int main(int argc, char ** argv)
         }
         RunScenario(Scenarios[i]);
     }
+    struct GroupCase
+    {
+        const char * Name;
+        int Players;
+        uint32_t Delay;
+        double LagMs, JitterMs, LossPercent;
+        uint64_t Ticks;
+        bool Paced;
+    };
+    const GroupCase Groups[] = {
+        {"LAN", 3, 2, 1, 0, 0, 2000, false},
+        {"30 ms lag, jitter and loss", 4, 2, 30, 8, 3, 3000, false},
+        {"no delay, 50 ms lag", 4, 0, 50, 5, 1, 2000, false},
+        {"real time, 40 ms lag", 4, 2, 40, 8, 2, 900, true},
+    };
+    for (size_t i = 0; i < sizeof(Groups) / sizeof(Groups[0]); i++)
+    {
+        const char * Only = getenv("NETPLAY_TEST_ONLY");
+        if ((Quick && Groups[i].Paced) || (Only != nullptr && strstr(Groups[i].Name, Only) == nullptr && strstr("players", Only) == nullptr))
+        {
+            continue;
+        }
+        RunGroupScenario(Groups[i].Name, Groups[i].Players, Groups[i].Delay, Groups[i].LagMs, Groups[i].JitterMs, Groups[i].LossPercent, Groups[i].Ticks, Groups[i].Paced);
+    }
+    TestGroupWithCode(Quick);
+    TestGroupDesync();
     TestDesyncDetected();
     printf(g_Failures == 0 ? "All netplay tests passed\n" : "%d netplay check(s) FAILED\n", g_Failures);
     return g_Failures == 0 ? 0 : 1;

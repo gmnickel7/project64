@@ -29,7 +29,7 @@ std::string Format(const char * Text, ...)
 CNetplayLoop::CNetplayLoop(INetplayMachine & Machine, const std::shared_ptr<CNetplaySession> & Session) :
     m_Machine(Machine),
     m_Session(Session),
-    m_Inputs(Session->IsHost() ? 0 : 1, Session->InputDelay()),
+    m_Inputs(Session->LocalPort(), Session->InputDelay(), Session->Players()),
     m_Ended(false),
     m_Unpaced(false),
     m_Tick(0),
@@ -37,8 +37,9 @@ CNetplayLoop::CNetplayLoop(INetplayMachine & Machine, const std::shared_ptr<CNet
     m_SkipDraw(false),
     m_Ring(SnapshotSlots),
     m_LastSnapshotTick(0),
-    m_PeerAck(0),
+    m_Peers(Session->PeerCount()),
     m_HeardInputs(false),
+    m_ForwardPending(false),
     m_LastSendUs(0),
     m_PeriodUs(1000000.0 / 60.0),
     m_NextDeadlineUs(0),
@@ -46,7 +47,6 @@ CNetplayLoop::CNetplayLoop(INetplayMachine & Machine, const std::shared_ptr<CNet
     m_SyncStallTicks(0),
     m_StartedTick(0),
     m_StartedTickUs(0),
-    m_SampleCount(0),
     m_LastAdvantage(0),
     m_NextHashTick(CNetplaySession::HashIntervalTicks),
     m_LastHashTick(0),
@@ -69,10 +69,23 @@ CNetplayLoop::CNetplayLoop(INetplayMachine & Machine, const std::shared_ptr<CNet
         m_ReadTick[i] = UINT64_MAX;
         m_Read[i] = -1;
     }
-    memset(m_AdvantageSamples, 0, sizeof(m_AdvantageSamples));
-    m_Session->Link().SetTimeoutMs(BootStallLimitMs);
+    for (size_t i = 0; i < m_Peers.size(); i++)
+    {
+        PEER & Peer = m_Peers[i];
+        memset(Peer.Ack, 0, sizeof(Peer.Ack));
+        Peer.Heard = false;
+        memset(Peer.Samples, 0, sizeof(Peer.Samples));
+        Peer.SampleCount = 0;
+        Peer.Advantage = 0;
+        Peer.MatchedTick = 0;
+        m_Session->PeerLink(i).SetTimeoutMs(BootStallLimitMs);
+    }
     Log("start,0,%u,%u,%u,%s vs %s", m_Session->InputDelay(), m_Session->Seed(), (unsigned)CNetplaySession::MaxRollbackTicks,
         m_Session->IsHost() ? "host" : "joiner", m_Session->PeerNickname().c_str());
+    if (m_Session->Players() > 2)
+    {
+        Log("players,0,%d,%d,,players / local port", m_Session->Players(), m_Session->LocalPort());
+    }
 }
 
 void CNetplayLoop::Log(const char * Text, ...)
@@ -105,62 +118,136 @@ void CNetplayLoop::EndSession(const std::string & Message)
 void CNetplayLoop::Receive()
 {
     NetplayInputPacket Packet;
-    while (!m_Ended && m_Session->ReceiveInputPacket(Packet))
+    size_t PeerIndex = 0;
+    while (!m_Ended && m_Session->ReceiveInputPacket(PeerIndex, Packet))
     {
-        if (!m_HeardInputs)
+        if (PeerIndex >= m_Peers.size())
         {
-            m_HeardInputs = true;
-            m_Session->Link().SetTimeoutMs(StallLimitMs);
-            Log("connected,%llu,,,,first input packet", (unsigned long long)m_LiveTick);
+            continue;
         }
-        for (size_t i = 0; i < Packet.Inputs.size(); i++)
+        PEER & Peer = m_Peers[PeerIndex];
+        int From = m_Session->PeerPort(PeerIndex);
+        if (!Peer.Heard)
         {
-            if (!m_Inputs.AddRemoteInput(Packet.FirstTick + i, Packet.Inputs[i]))
+            Peer.Heard = true;
+            m_Session->PeerLink(PeerIndex).SetTimeoutMs(StallLimitMs);
+            bool All = true;
+            for (size_t i = 0; i < m_Peers.size(); i++)
             {
-                EndSession("Netplay stopped: the other player sent two different inputs for one moment.");
-                return;
+                All = All && m_Peers[i].Heard;
+            }
+            if (All && !m_HeardInputs)
+            {
+                m_HeardInputs = true;
+                Log("connected,%llu,,,,first input packet", (unsigned long long)m_LiveTick);
             }
         }
-        if (Packet.AckTick > m_PeerAck)
+        for (size_t p = 0; p < Packet.Ports.size(); p++)
         {
-            m_PeerAck = Packet.AckTick;
+            const NetplayPortInputs & Run = Packet.Ports[p];
+            // A joiner only sends its own inputs; the host sends everyone's
+            // but the receiver's
+            bool Allowed = m_Session->IsHost() ? Run.Port == From : (Run.Port != m_Inputs.LocalPort() && m_Inputs.IsRemotePort(Run.Port));
+            if (!Allowed)
+            {
+                continue;
+            }
+            uint64_t Before = m_Inputs.RemoteConfirmed(Run.Port);
+            for (size_t i = 0; i < Run.Inputs.size(); i++)
+            {
+                if (!m_Inputs.AddRemoteInput(Run.Port, Run.FirstTick + i, Run.Inputs[i]))
+                {
+                    EndSession(m_Session->Players() > 2 ? Format("Netplay stopped: %s's game sent two different inputs for one moment.", m_Session->PlayerName(Run.Port).c_str())
+                                                        : std::string("Netplay stopped: the other player sent two different inputs for one moment."));
+                    return;
+                }
+            }
+            if (m_Inputs.RemoteConfirmed(Run.Port) != Before)
+            {
+                m_ForwardPending = true;
+            }
         }
-        if (Packet.HashTick != 0)
+        for (int Port = 0; Port < NetplayInputPacket::MaxPorts; Port++)
         {
-            m_RemoteHashes[Packet.HashTick] = Packet.Hash;
+            if (Packet.AckTick[Port] > Peer.Ack[Port])
+            {
+                Peer.Ack[Port] = Packet.AckTick[Port];
+            }
         }
-        TimeSyncSample(Packet);
+        if (Packet.HashTick > Peer.MatchedTick)
+        {
+            Peer.Hashes[Packet.HashTick] = Packet.Hash;
+        }
+        TimeSyncSample(PeerIndex, Packet);
     }
-    if (!m_Ended && m_Session->Link().GetState() == CNetplayLink::State_Closed)
+    std::string Why;
+    if (!m_Ended && m_Session->PeerClosed(Why))
     {
-        EndSession("Netplay ended. " + m_Session->Link().CloseReason());
+        EndSession("Netplay ended. " + Why);
     }
 }
 
 void CNetplayLoop::SendInputs()
 {
-    NetplayInputPacket Packet;
-    uint64_t Latest = m_Inputs.LocalLatest();
-    uint64_t First = m_PeerAck + 1;
-    if (Latest >= 120 && First < Latest - 119)
+    int Players = m_Inputs.Players();
+    int Local = m_Inputs.LocalPort();
+    double Now = CNetplayLink::NowUs();
+    for (size_t PeerIndex = 0; PeerIndex < m_Peers.size(); PeerIndex++)
     {
-        First = Latest - 119; // the peer is far behind; it stalls until it catches up
+        PEER & Peer = m_Peers[PeerIndex];
+        int To = m_Session->PeerPort(PeerIndex);
+        NetplayInputPacket Packet;
+        for (int Port = 0; Port < Players; Port++)
+        {
+            // Our own inputs to everyone; the host also passes on each
+            // joiner's to the others
+            if (Port == To || (Port != Local && !m_Session->IsHost()))
+            {
+                continue;
+            }
+            uint64_t Latest = m_Inputs.RemoteConfirmed(Port); // the local port: LocalLatest
+            uint64_t First = Peer.Ack[Port] + 1;
+            if (Latest >= 120 && First < Latest - 119)
+            {
+                First = Latest - 119; // the peer is far behind; it stalls until it catches up
+            }
+            NetplayPortInputs Run;
+            Run.Port = Port;
+            Run.FirstTick = First;
+            for (uint64_t Tick = First; Tick <= Latest; Tick++)
+            {
+                uint32_t Buttons = 0;
+                m_Inputs.KnownInput(Port, Tick, Buttons);
+                Run.Inputs.push_back(Buttons);
+            }
+            if (Port == Local || !Run.Inputs.empty())
+            {
+                Packet.Ports.push_back(Run);
+            }
+        }
+        for (int Port = 0; Port < Players && Port < NetplayInputPacket::MaxPorts; Port++)
+        {
+            Packet.AckTick[Port] = m_Inputs.IsRemotePort(Port) ? m_Inputs.RemoteConfirmed(Port) : 0;
+        }
+        Packet.LiveTick = m_LiveTick;
+        Packet.SentUs = Now;
+        Packet.PositionMilli = (uint64_t)(Position(Packet.SentUs) * 1000.0);
+        Packet.HashTick = m_LastHashTick;
+        Packet.Hash = m_LastHash;
+        m_Session->SendInputPacket(PeerIndex, Packet);
     }
-    Packet.FirstTick = First;
-    for (uint64_t Tick = First; Tick <= Latest; Tick++)
+    m_LastSendUs = Now;
+    m_ForwardPending = false;
+}
+
+void CNetplayLoop::ForwardIfNeeded()
+{
+    // Host with more than one joiner: a joiner's inputs go on to the others
+    // at once rather than at our next tick
+    if (m_ForwardPending && m_Session->IsHost() && m_Peers.size() > 1 && !m_Ended)
     {
-        uint32_t Buttons = 0;
-        m_Inputs.LocalInput(Tick, Buttons);
-        Packet.Inputs.push_back(Buttons);
+        SendInputs();
     }
-    Packet.AckTick = m_Inputs.RemoteConfirmed();
-    Packet.LiveTick = m_LiveTick;
-    Packet.SentUs = CNetplayLink::NowUs();
-    Packet.PositionMilli = (uint64_t)(Position(Packet.SentUs) * 1000.0);
-    Packet.HashTick = m_LastHashTick;
-    Packet.Hash = m_LastHash;
-    m_Session->SendInputPacket(Packet);
-    m_LastSendUs = Packet.SentUs;
 }
 
 bool CNetplayLoop::WaitForRemote()
@@ -178,23 +265,29 @@ bool CNetplayLoop::WaitForRemote()
         {
             return false;
         }
-        m_Session->Link().WaitForMessage(2);
+        m_Session->WaitForMessage(2);
         Receive();
         double Now = CNetplayLink::NowUs();
         if (Now - m_LastSendUs >= ResendWhileStalledUs)
         {
             SendInputs();
         }
+        else
+        {
+            ForwardIfNeeded();
+        }
         double WaitedMs = (Now - StartUs) / 1000.0;
+        // The player we wait for: with two players the other one, else
+        // whoever's inputs lag furthest behind
+        std::string Who = m_Session->Players() > 2 ? m_Session->PlayerName(m_Inputs.SlowestRemotePort()) : m_Session->PeerNickname();
         if (!Shown && WaitedMs > 1000)
         {
             Shown = true;
-            const char * Who = m_Session->PeerNickname().c_str();
-            m_Machine.ShowStatus(m_HeardInputs ? Format("Netplay: waiting for %s...", Who) : Format("Netplay: waiting for %s's game to start...", Who));
+            m_Machine.ShowStatus(m_HeardInputs ? Format("Netplay: waiting for %s...", Who.c_str()) : Format("Netplay: waiting for %s's game to start...", Who.c_str()));
         }
         if (WaitedMs > (m_HeardInputs ? StallLimitMs : BootStallLimitMs))
         {
-            EndSession(Format("Netplay ended: nothing heard from %s for %d seconds.", m_Session->PeerNickname().c_str(), (int)(WaitedMs / 1000)));
+            EndSession(Format("Netplay ended: nothing heard from %s for %d seconds.", Who.c_str(), (int)(WaitedMs / 1000)));
             return false;
         }
     }
@@ -231,8 +324,9 @@ void CNetplayLoop::Pace()
     {
         if (Target - Now > 2500)
         {
-            m_Session->Link().WaitForMessage(1);
+            m_Session->WaitForMessage(1);
             Receive();
+            ForwardIfNeeded();
         }
         else
         {
@@ -253,7 +347,7 @@ void CNetplayLoop::Pace()
     m_NextDeadlineUs = Target + Period;
 }
 
-void CNetplayLoop::TimeSyncSample(const NetplayInputPacket & Packet)
+void CNetplayLoop::TimeSyncSample(size_t PeerIndex, const NetplayInputPacket & Packet)
 {
     if (m_StartedTick == 0 || Packet.PositionMilli == 0)
     {
@@ -261,11 +355,12 @@ void CNetplayLoop::TimeSyncSample(const NetplayInputPacket & Packet)
     }
     // Where each of us is right now, in ticks. The packet left the other side
     // half a round trip ago (guess: the same lag both ways).
+    PEER & Peer = m_Peers[PeerIndex];
     double Now = CNetplayLink::NowUs();
     double OurPos = Position(Now);
-    double TheirPos = Packet.PositionMilli / 1000.0 + (m_Session->Link().RttMs() * 500.0) / m_PeriodUs;
-    m_AdvantageSamples[m_SampleCount % TimeSamples] = OurPos - TheirPos;
-    m_SampleCount += 1;
+    double TheirPos = Packet.PositionMilli / 1000.0 + (m_Session->PeerLink(PeerIndex).RttMs() * 500.0) / m_PeriodUs;
+    Peer.Samples[Peer.SampleCount % TimeSamples] = OurPos - TheirPos;
+    Peer.SampleCount += 1;
 }
 
 double CNetplayLoop::Position(double NowUs) const
@@ -284,23 +379,41 @@ double CNetplayLoop::Position(double NowUs) const
 
 void CNetplayLoop::TimeSyncUpdate()
 {
-    if (m_SampleCount < TimeSamples / 2)
+    // Each peer: the middle third of the sorted samples, as Slippi does, to
+    // ignore jitter. With several joiners the host goes by the one it is
+    // furthest ahead of (it waits for the slowest); joiners only time
+    // themselves against the host.
+    bool Any = false;
+    double AheadTicks = 0;
+    for (size_t p = 0; p < m_Peers.size(); p++)
+    {
+        PEER & Peer = m_Peers[p];
+        if (Peer.SampleCount < TimeSamples / 2)
+        {
+            continue;
+        }
+        uint32_t Count = Peer.SampleCount < (uint32_t)TimeSamples ? Peer.SampleCount : (uint32_t)TimeSamples;
+        double Sorted[TimeSamples];
+        memcpy(Sorted, Peer.Samples, sizeof(double) * Count);
+        std::sort(Sorted, Sorted + Count);
+        double Sum = 0;
+        uint32_t Used = 0;
+        for (uint32_t i = Count / 3; i < Count - Count / 3; i++)
+        {
+            Sum += Sorted[i];
+            Used += 1;
+        }
+        Peer.Advantage = Used > 0 ? Sum / Used : 0;
+        if (!Any || Peer.Advantage > AheadTicks)
+        {
+            AheadTicks = Peer.Advantage;
+        }
+        Any = true;
+    }
+    if (!Any)
     {
         return;
     }
-    // Middle third of the sorted samples, as Slippi does, to ignore jitter
-    uint32_t Count = m_SampleCount < (uint32_t)TimeSamples ? m_SampleCount : (uint32_t)TimeSamples;
-    double Sorted[TimeSamples];
-    memcpy(Sorted, m_AdvantageSamples, sizeof(double) * Count);
-    std::sort(Sorted, Sorted + Count);
-    double Sum = 0;
-    uint32_t Used = 0;
-    for (uint32_t i = Count / 3; i < Count - Count / 3; i++)
-    {
-        Sum += Sorted[i];
-        Used += 1;
-    }
-    double AheadTicks = Used > 0 ? Sum / Used : 0;
     double AheadUs = AheadTicks * m_PeriodUs;
     m_LastAdvantage = AheadTicks;
 
@@ -602,38 +715,51 @@ void CNetplayLoop::HashConfirmedTicks()
 
 void CNetplayLoop::CompareHashes()
 {
-    for (std::map<uint64_t, uint64_t>::iterator Remote = m_RemoteHashes.begin(); Remote != m_RemoteHashes.end();)
+    for (size_t p = 0; p < m_Peers.size() && !m_Ended; p++)
     {
-        std::map<uint64_t, uint64_t>::iterator Local = m_LocalHashes.find(Remote->first);
-        if (Local == m_LocalHashes.end())
+        std::map<uint64_t, uint64_t> & RemoteHashes = m_Peers[p].Hashes;
+        for (std::map<uint64_t, uint64_t>::iterator Remote = RemoteHashes.begin(); Remote != RemoteHashes.end();)
         {
-            ++Remote;
-            continue;
-        }
-        if (Local->second != Remote->second)
-        {
-            uint64_t Tick = Remote->first;
-            Log("desync,%llu,%016llX,%016llX,,local / remote hash", (unsigned long long)Tick, (unsigned long long)Local->second, (unsigned long long)Remote->second);
-            if (Tick == m_LastHashTick && !m_LastHashedSnapshot.empty())
+            std::map<uint64_t, uint64_t>::iterator Local = m_LocalHashes.find(Remote->first);
+            if (Local == m_LocalHashes.end())
             {
-                m_Machine.DumpDesync(Tick, m_LastHashedSnapshot);
+                ++Remote;
+                continue;
             }
-            EndSession(Format("Netplay stopped: the two games went out of sync at tick %llu (desync). Details are in the netplay log.", (unsigned long long)Tick));
-            return;
+            if (Local->second != Remote->second)
+            {
+                uint64_t Tick = Remote->first;
+                Log("desync,%llu,%016llX,%016llX,%d,local / remote hash / remote port", (unsigned long long)Tick, (unsigned long long)Local->second, (unsigned long long)Remote->second,
+                    m_Session->PeerPort(p));
+                if (Tick == m_LastHashTick && !m_LastHashedSnapshot.empty())
+                {
+                    m_Machine.DumpDesync(Tick, m_LastHashedSnapshot);
+                }
+                if (m_Session->Players() > 2)
+                {
+                    EndSession(Format("Netplay stopped: this game and %s's went out of sync at tick %llu (desync). Details are in the netplay log.", m_Session->PlayerName(m_Session->PeerPort(p)).c_str(),
+                                      (unsigned long long)Tick));
+                }
+                else
+                {
+                    EndSession(Format("Netplay stopped: the two games went out of sync at tick %llu (desync). Details are in the netplay log.", (unsigned long long)Tick));
+                }
+                return;
+            }
+            Log("hash-ok,%llu,%016llX,%d,,remote port", (unsigned long long)Remote->first, (unsigned long long)Remote->second, m_Session->PeerPort(p));
+            m_HashesMatched += 1;
+            m_Peers[p].MatchedTick = (std::max)(m_Peers[p].MatchedTick, Remote->first);
+            RemoteHashes.erase(Remote++);
         }
-        Log("hash-ok,%llu,%016llX,,,", (unsigned long long)Remote->first, (unsigned long long)Remote->second);
-        m_HashesMatched += 1;
-        m_LocalHashes.erase(Local);
-        m_RemoteHashes.erase(Remote++);
+        // Forget hashes too old to ever be matched
+        while (RemoteHashes.size() > 16)
+        {
+            RemoteHashes.erase(RemoteHashes.begin());
+        }
     }
-    // Forget hashes too old to ever be matched
     while (m_LocalHashes.size() > 16)
     {
         m_LocalHashes.erase(m_LocalHashes.begin());
-    }
-    while (m_RemoteHashes.size() > 16)
-    {
-        m_RemoteHashes.erase(m_RemoteHashes.begin());
     }
 }
 
@@ -641,6 +767,12 @@ void CNetplayLoop::ShowStatus()
 {
     uint32_t Rollbacks = m_RollbacksThisSecond;
     m_RollbacksThisSecond = 0;
-    m_Machine.ShowStatus(Format("Netplay vs %s | ping %.0f ms | delay %u | rollbacks %u/s | ahead %.1f", m_Session->PeerNickname().c_str(),
-                                m_Session->Link().RttMs(), m_Session->InputDelay(), Rollbacks, m_LastAdvantage));
+    // The worst ping of the links we use
+    double Ping = 0;
+    for (size_t p = 0; p < m_Peers.size(); p++)
+    {
+        Ping = (std::max)(Ping, m_Session->PeerLink(p).RttMs());
+    }
+    m_Machine.ShowStatus(Format("Netplay vs %s | ping %.0f ms | delay %u | rollbacks %u/s | ahead %.1f", m_Session->PeerNickname().c_str(), Ping, m_Session->InputDelay(), Rollbacks,
+                                m_LastAdvantage));
 }

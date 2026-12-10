@@ -74,12 +74,15 @@ enum UISettingID
     Netplay_GameDir,
     Netplay_LastFileDir,
     Netplay_LastGameFile,
+    Netplay_LastGameHash,
+    Netplay_LastOpenedFile,
     Netplay_InputDelay,
     Netplay_ServerAddress,
     Netplay_DirectPort,
     Netplay_HideAddress,
     Netplay_RestoreSettings,
     Netplay_ControllerSetUp,
+    Netplay_NativeResolution,
 };
 
 float DPIScale(void);

@@ -83,7 +83,8 @@ public:
     void OnTickEnd();
 
     // Ends the session with a message (also used when the save didn't arrive)
-    void EndSession(const std::string & Message);
+    // LeaveReason is what the other players are told
+    void EndSession(const std::string & Message, const char * LeaveReason = "the game ended");
     bool Ended() const
     {
         return m_Ended;
@@ -208,7 +209,7 @@ private:
 
     // Network
     std::vector<PEER> m_Peers;
-    bool m_HeardInputs; // input packets received from every peer (false while booting)
+    bool m_HeardInputs;    // input packets received from every peer (false while booting)
     bool m_ForwardPending; // host: inputs arrived that the other joiners don't have yet
     double m_LastSendUs;
 
@@ -236,5 +237,6 @@ private:
     uint64_t m_Stalls;
     uint64_t m_HashesMatched;
     uint32_t m_RollbacksThisSecond;
+    bool m_WaitShown = true; // a startup or "waiting for..." message is on screen
     double m_ResimStartUs;
 };

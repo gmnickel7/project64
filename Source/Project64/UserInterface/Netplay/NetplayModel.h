@@ -298,11 +298,11 @@ struct LobbyLayout
     // 1 = port 2 (top right), 2 = port 3 (bottom left), 3 = port 4
     LayoutRect Card[MaxPlayers], Name[MaxPlayers], Pak[MaxPlayers], Status[MaxPlayers], Progress[MaxPlayers];
     // Game strip
-    LayoutRect GameLabel, GameName, RomCheck;
+    LayoutRect GameLabel, GameName, PictureLabel, PictureCombo, RomCheck;
     // Save sync region, the only one that grows
     LayoutRect SaveLabel, SaveList;
     // Footer
-    LayoutRect DelayLabel, DelayCombo, DelaySuffix, Ready, Start;
+    LayoutRect DelayLabel, DelayCombo, DelaySuffix, Controller, Ready, Start;
 };
 
 LobbyLayout ComputeLobbyLayout(int ClientWidth, int ClientHeight, const DialogUnits & Units);

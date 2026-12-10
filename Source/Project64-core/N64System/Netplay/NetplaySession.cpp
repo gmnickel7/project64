@@ -92,9 +92,9 @@ bool CNetplaySession::Host(uint16_t Port)
     return true;
 }
 
-bool CNetplaySession::HostWithCode(uint16_t Port, const NetAddress & Server)
+bool CNetplaySession::HostWithCode(uint16_t Port, const NetAddress & Server, const std::string & PreferredCode)
 {
-    if (!m_Link.HostWithCode(Port, Server))
+    if (!m_Link.HostWithCode(Port, Server, PreferredCode))
     {
         return false;
     }

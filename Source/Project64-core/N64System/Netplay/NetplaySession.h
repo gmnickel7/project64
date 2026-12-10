@@ -148,7 +148,7 @@ public:
     }
 
     bool Host(uint16_t Port);
-    bool HostWithCode(uint16_t Port, const NetAddress & Server);
+    bool HostWithCode(uint16_t Port, const NetAddress & Server, const std::string & PreferredCode = "");
     bool Join(const NetAddress & HostAddress);
     void Leave(const std::string & Reason);
     // Host: how many players may join (1 to 3; default 3, so up to 4
@@ -287,7 +287,7 @@ private:
     bool PollJoinerEvent(Event & Out);
 
     Role m_Role;
-    CNetplayLink m_Link; // host: the hub
+    CNetplayLink m_Link;       // host: the hub
     std::vector<SLOT> m_Slots; // host: index 0 unused, 1 to MaxJoiners
     int m_MaxJoiners;
     bool m_SlotsOpen;

@@ -220,7 +220,11 @@ static void TestInputDelay()
         Three.push_back(60);
         CHECK(SuggestedInputDelay(Three) == 5); // joiner to joiner: 60 ms one way
         Three.push_back(400);
-        CHECK(SuggestedInputDelay(Three) == 6); // capped
+        CHECK(SuggestedInputDelay(Three) == InputDelayMax); // capped higher for groups
+    }
+    {
+        std::vector<double> Two(1, 400);
+        CHECK(SuggestedInputDelay(Two) == 6); // two players: capped at 6
     }
 }
 

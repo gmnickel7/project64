@@ -40,3 +40,17 @@ jobs:
             --target "${GITHUB_SHA}" --prerelease \
             --title "Rollback N64 (latest build)" \
             --notes "Online 2-player Pokemon Stadium 2 for Windows. Unzip, start Project64.exe and read Read me.txt. Built from ${GITHUB_SHA::7}."
+      # Pushes to netplay-v2-4p (up to 4 players) replace the separate
+      # "netplay-v2-latest" release; the 2-player link above is untouched:
+      # https://github.com/gmnickel7/project64/releases/download/netplay-v2-latest/Project64-Netplay.zip
+      - name: Publish the 4-player build
+        if: github.event_name == 'push' && github.ref == 'refs/heads/netplay-v2-4p'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete netplay-v2-latest --cleanup-tag --yes || true
+          gh release create netplay-v2-latest Package/Project64-Netplay.zip \
+            --target "${GITHUB_SHA}" --prerelease \
+            --title "Rollback N64, up to 4 players (test build)" \
+            --notes "Online Pokemon Stadium 2 for up to 4 players on Windows (test build). Everyone in a match needs this same build. Unzip, start Project64.exe and read Read me.txt. Built from ${GITHUB_SHA::7}."

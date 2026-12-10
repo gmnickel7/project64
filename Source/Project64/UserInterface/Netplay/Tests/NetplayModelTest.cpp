@@ -235,6 +235,38 @@ static bool Overlap(const LayoutRect & a, const LayoutRect & b)
     return a.Left < b.Right && b.Left < a.Right && a.Top < b.Bottom && b.Top < a.Bottom;
 }
 
+static void TestCombineJoiners()
+{
+    LobbyJoiner J[3];
+    LobbyState s;
+    s.Role = Role_Host;
+    CombineJoiners(J, 3, s);
+    CHECK(!s.PeerPresent && !CanToggleReady(s));
+    // Two joiners here, one not checked yet
+    J[0].Present = J[2].Present = true;
+    J[0].CompatChecked = true;
+    CombineJoiners(J, 3, s);
+    CHECK(s.PeerPresent && !s.CompatChecked && !CanToggleReady(s));
+    J[2].CompatChecked = true;
+    CombineJoiners(J, 3, s);
+    CHECK(CanToggleReady(s));
+    s.LocalReady = true;
+    J[0].Ready = true;
+    CombineJoiners(J, 3, s);
+    CHECK(!CanStartGame(s)); // the third player isn't ready
+    J[2].Ready = true;
+    CombineJoiners(J, 3, s);
+    CHECK(CanStartGame(s));
+    // Anyone blocked stops everyone
+    J[2].Blocked = true;
+    CombineJoiners(J, 3, s);
+    CHECK(s.Blocked && !CanStartGame(s));
+    // The blocked one leaves: the other two can play
+    J[2] = LobbyJoiner();
+    CombineJoiners(J, 3, s);
+    CHECK(CanStartGame(s));
+}
+
 static void TestLobbyLayout()
 {
     // 100%, 125%, 150%, 200% Windows scaling for MS Shell Dlg 8
@@ -266,7 +298,10 @@ static void TestLobbyLayout()
                     }
                     else
                     {
-                        ok = ok && !Overlap(a.Rect, L.Card[0]) && !Overlap(a.Rect, L.Card[1]);
+                        for (int c = 0; c < MaxPlayers; c++)
+                        {
+                            ok = ok && !Overlap(a.Rect, L.Card[c]);
+                        }
                     }
                     for (size_t j = i + 1; j < Leaves.size(); j++)
                     {
@@ -284,12 +319,18 @@ static void TestLobbyLayout()
                         Problems++;
                     }
                 }
-                if (Overlap(L.Card[0], L.Card[1]) || !Inside(L.Card[1], Client))
+                for (int c = 0; c < MaxPlayers; c++)
                 {
-                    Problems++;
+                    for (int d = c + 1; d < MaxPlayers; d++)
+                    {
+                        Problems += Overlap(L.Card[c], L.Card[d]) ? 1 : 0;
+                    }
+                    Problems += Inside(L.Card[c], Client) ? 0 : 1;
+                    Problems += L.Card[c].Width() == L.Card[0].Width() && L.Card[c].Height() == L.Card[0].Height() ? 0 : 1;
                 }
-                // Cards split 50/50, port 1 on the left
-                if (L.Card[0].Width() != L.Card[1].Width() || L.Card[0].Left >= L.Card[1].Left)
+                // 2 x 2: port 1 top left, port 2 top right, ports 3 and 4 below
+                if (L.Card[0].Left >= L.Card[1].Left || L.Card[2].Left != L.Card[0].Left || L.Card[3].Left != L.Card[1].Left || L.Card[2].Top <= L.Card[0].Bottom ||
+                    L.Card[3].Top != L.Card[2].Top)
                 {
                     Problems++;
                 }
@@ -407,6 +448,7 @@ int main()
     TestOverrides();
     TestInputDelay();
     TestLobbyState();
+    TestCombineJoiners();
     TestLobbyLayout();
     printf("%d checks, %d failures\n", g_Checks, g_Failures);
     return g_Failures == 0 ? 0 : 1;

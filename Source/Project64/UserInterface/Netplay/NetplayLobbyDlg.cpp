@@ -3,6 +3,7 @@
 #include "NetplayUI.h"
 #include <Project64-core/N64System/Netplay/NetplayMatch.h>
 #include <Project64/Settings/UISettings.h>
+#include <algorithm>
 
 enum
 {
@@ -60,16 +61,17 @@ BOOL CNetplayLobbyDlg::OnInitDialog(CWindow /*Focus*/, LPARAM /*InitParam*/)
     Delay.SetCurSel(m_InputDelay - Netplay::InputDelayMin);
     Delay.EnableWindow(m_IsHost);
 
-    for (int p = 0; p < 2; p++)
+    const int Progress[Netplay::MaxPlayers] = {IDC_NP_P1_PROGRESS, IDC_NP_P2_PROGRESS, IDC_NP_P3_PROGRESS, IDC_NP_P4_PROGRESS};
+    for (int p = 0; p < Netplay::MaxPlayers; p++)
     {
-        CProgressBarCtrl(GetDlgItem(p == 0 ? IDC_NP_P1_PROGRESS : IDC_NP_P2_PROGRESS)).SetRange(0, 100);
+        CProgressBarCtrl(GetDlgItem(Progress[p])).SetRange(0, 100);
     }
 
     if (m_IsHost)
     {
         m_Local = NetplayLocalCompatInfo(m_Game);
         SetText(IDC_NP_LOBBY_GAME_NAME, m_Game.DisplayName);
-        SetText(IDC_NP_LOBBY_ROM_CHECK, "ROM check: waiting for Player 2");
+        SetText(IDC_NP_LOBBY_ROM_CHECK, "ROM check: waiting for players");
     }
     else
     {
@@ -145,9 +147,12 @@ void CNetplayLobbyDlg::Layout()
     Place(m_hWnd, IDC_NP_LOBBY_PING, L.Ping);
     Place(m_hWnd, IDC_NP_LOBBY_LEAVE, L.Leave);
     Place(m_hWnd, IDC_NP_LOBBY_BANNER, L.Banner);
-    const int Group[2] = {IDC_NP_P1_GROUP, IDC_NP_P2_GROUP}, Name[2] = {IDC_NP_P1_NAME, IDC_NP_P2_NAME}, Pak[2] = {IDC_NP_P1_PAK, IDC_NP_P2_PAK};
-    const int Status[2] = {IDC_NP_P1_STATUS, IDC_NP_P2_STATUS}, Progress[2] = {IDC_NP_P1_PROGRESS, IDC_NP_P2_PROGRESS};
-    for (int i = 0; i < 2; i++)
+    const int Group[Netplay::MaxPlayers] = {IDC_NP_P1_GROUP, IDC_NP_P2_GROUP, IDC_NP_P3_GROUP, IDC_NP_P4_GROUP};
+    const int Name[Netplay::MaxPlayers] = {IDC_NP_P1_NAME, IDC_NP_P2_NAME, IDC_NP_P3_NAME, IDC_NP_P4_NAME};
+    const int Pak[Netplay::MaxPlayers] = {IDC_NP_P1_PAK, IDC_NP_P2_PAK, IDC_NP_P3_PAK, IDC_NP_P4_PAK};
+    const int Status[Netplay::MaxPlayers] = {IDC_NP_P1_STATUS, IDC_NP_P2_STATUS, IDC_NP_P3_STATUS, IDC_NP_P4_STATUS};
+    const int Progress[Netplay::MaxPlayers] = {IDC_NP_P1_PROGRESS, IDC_NP_P2_PROGRESS, IDC_NP_P3_PROGRESS, IDC_NP_P4_PROGRESS};
+    for (int i = 0; i < Netplay::MaxPlayers; i++)
     {
         Place(m_hWnd, Group[i], L.Card[i]);
         Place(m_hWnd, Name[i], L.Name[i]);
@@ -229,56 +234,113 @@ void CNetplayLobbyDlg::Refresh()
 {
     const Netplay::LobbyState & s = m_State;
     std::string LocalName = NetplayNickname();
-    std::string PeerName = s.PeerPresent ? m_Peer.Nickname : "Waiting for player...";
-    std::string HostName = m_IsHost ? LocalName : (s.PeerPresent ? m_Peer.Nickname : "Connecting...");
-    std::string JoinName = m_IsHost ? PeerName : LocalName;
-    SetText(IDC_NP_P1_NAME, HostName);
-    SetText(IDC_NP_P2_NAME, JoinName);
-    SetText(IDC_NP_P1_PAK, "Pak: none (rentals)");
-    SetText(IDC_NP_P2_PAK, "Pak: none (rentals)");
-
-    bool HostReady = m_IsHost ? s.LocalReady : s.PeerReady;
-    bool JoinReady = m_IsHost ? s.PeerReady : s.LocalReady;
-    std::string HostStatus = s.Starting ? "Status: Syncing saves" : (HostReady ? "Status: Ready" : "Status: Not ready");
-    std::string JoinStatus;
-    if (!s.PeerPresent)
+    // This player's own status line (a joiner's depends on the checks)
+    std::string OwnStatus;
+    if (m_IsHost)
     {
-        JoinStatus = m_IsHost ? "Status: Waiting" : "Status: Connecting";
+        OwnStatus = s.Starting ? "Status: Syncing saves" : (s.LocalReady ? "Status: Ready" : "Status: Not ready");
+    }
+    else if (!s.PeerPresent)
+    {
+        OwnStatus = "Status: Connecting";
     }
     else if (s.Blocked)
     {
-        JoinStatus = "Status: Can't play (see message above)";
+        OwnStatus = "Status: Can't play (see message above)";
     }
-    else if (!m_IsHost && !s.SettingsMatched)
+    else if (!s.SettingsMatched)
     {
-        JoinStatus = "Status: Matching host settings";
+        OwnStatus = "Status: Matching host settings";
     }
     else if (s.Starting)
     {
-        JoinStatus = "Status: Syncing saves";
+        OwnStatus = "Status: Syncing saves";
     }
     else
     {
-        JoinStatus = JoinReady ? "Status: Ready" : "Status: Not ready";
+        OwnStatus = s.LocalReady ? "Status: Ready" : "Status: Not ready";
     }
-    SetText(IDC_NP_P1_STATUS, HostStatus);
-    SetText(IDC_NP_P2_STATUS, JoinStatus);
 
-    CProgressBarCtrl(GetDlgItem(IDC_NP_P1_PROGRESS)).SetPos(s.Starting ? 100 : 0);
-    CProgressBarCtrl(GetDlgItem(IDC_NP_P2_PROGRESS)).SetPos(0);
+    // One card per player, in player order: host first, then the joiners
+    // as they will be numbered when the game starts
+    struct CARD
+    {
+        std::string Name, Status;
+        bool Used;
+    };
+    CARD Cards[Netplay::MaxPlayers];
+    for (int i = 0; i < Netplay::MaxPlayers; i++)
+    {
+        Cards[i].Name = m_IsHost || s.PeerPresent ? "Open: waiting for a player..." : "";
+        Cards[i].Status = "";
+        Cards[i].Used = false;
+    }
+    if (m_IsHost)
+    {
+        Cards[0].Name = LocalName + " (you)";
+        Cards[0].Status = OwnStatus;
+        Cards[0].Used = true;
+        std::vector<int> Slots = m_Session ? m_Session->ConnectedSlots() : std::vector<int>();
+        for (size_t i = 0; i < Slots.size() && i + 1 < (size_t)Netplay::MaxPlayers; i++)
+        {
+            const JOINER & j = m_Joiners[Slots[i]];
+            CARD & c = Cards[i + 1];
+            c.Used = true;
+            c.Name = j.HaveInfo ? j.Info.Nickname : "Connecting...";
+            c.Status = !j.State.CompatChecked ? "Status: Checking their game" : (j.State.Blocked ? "Status: Can't play (see message above)" : (s.Starting ? "Status: Syncing saves" : (j.State.Ready ? "Status: Ready" : "Status: Not ready")));
+        }
+    }
+    else if (!m_Roster.empty())
+    {
+        for (size_t i = 0; i < m_Roster.size() && i < (size_t)Netplay::MaxPlayers; i++)
+        {
+            const NetplayRosterEntry & e = m_Roster[i];
+            CARD & c = Cards[i];
+            c.Used = true;
+            c.Name = e.You ? LocalName + " (you)" : (e.Nickname.empty() ? std::string("Connecting...") : e.Nickname);
+            c.Status = e.You ? OwnStatus : (s.Starting ? "Status: Syncing saves" : (e.Ready ? "Status: Ready" : "Status: Not ready"));
+        }
+    }
+    else
+    {
+        Cards[0].Used = true;
+        Cards[0].Name = s.PeerPresent ? m_Peer.Nickname : "Connecting...";
+        Cards[0].Status = s.Starting ? "Status: Syncing saves" : (s.PeerReady ? "Status: Ready" : "Status: Not ready");
+        Cards[1].Used = true;
+        Cards[1].Name = LocalName + " (you)";
+        Cards[1].Status = OwnStatus;
+    }
+    const int Name[Netplay::MaxPlayers] = {IDC_NP_P1_NAME, IDC_NP_P2_NAME, IDC_NP_P3_NAME, IDC_NP_P4_NAME};
+    const int Pak[Netplay::MaxPlayers] = {IDC_NP_P1_PAK, IDC_NP_P2_PAK, IDC_NP_P3_PAK, IDC_NP_P4_PAK};
+    const int Status[Netplay::MaxPlayers] = {IDC_NP_P1_STATUS, IDC_NP_P2_STATUS, IDC_NP_P3_STATUS, IDC_NP_P4_STATUS};
+    const int Progress[Netplay::MaxPlayers] = {IDC_NP_P1_PROGRESS, IDC_NP_P2_PROGRESS, IDC_NP_P3_PROGRESS, IDC_NP_P4_PROGRESS};
+    for (int i = 0; i < Netplay::MaxPlayers; i++)
+    {
+        SetText(Name[i], Cards[i].Name);
+        SetText(Pak[i], Cards[i].Used ? "Pak: none (rentals)" : "");
+        SetText(Status[i], Cards[i].Status);
+        CProgressBarCtrl(GetDlgItem(Progress[i])).SetPos(s.Starting && Cards[i].Used ? 100 : 0);
+    }
 
-    // The host's link to the joiner is the joiner's slot link (the main link
-    // is the hub that owns the port)
-    CNetplayLink * PeerLink = nullptr;
-    if (s.PeerPresent && m_Session)
+    // Ping: the worst of this player's links. Security code: each link has
+    // its own, so the host shows one only while a single player is here.
+    double Rtt = 0;
+    std::string Code;
+    if (m_Session && s.PeerPresent)
     {
         std::vector<int> Slots = m_IsHost ? m_Session->ConnectedSlots() : std::vector<int>(1, 0);
-        PeerLink = Slots.empty() ? nullptr : m_Session->SlotLink(Slots[0]);
+        for (size_t i = 0; i < Slots.size(); i++)
+        {
+            CNetplayLink * Link = m_Session->SlotLink(Slots[i]);
+            if (Link != nullptr)
+            {
+                Rtt = (std::max)(Rtt, Link->RttMs());
+                Code = Slots.size() == 1 ? Link->SecurityCode() : (Link->SecurityCode().empty() ? Code : std::string("each player has their own"));
+            }
+        }
     }
-    double Rtt = PeerLink != nullptr ? PeerLink->RttMs() : 0;
-    // Both players see the same code; if the codes differ, someone is in
-    // between
-    std::string Code = PeerLink != nullptr ? PeerLink->SecurityCode() : std::string();
+    // Both ends of a link see the same code; if the codes differ, someone
+    // is in between
     SetText(IDC_NP_LOBBY_SECURE, Code.empty() ? std::string() : "Encrypted, code " + Code);
     SetText(IDC_NP_LOBBY_PING, Rtt > 0 ? std::string(stdstr_f("Ping %d ms", (int)(Rtt + 0.5))) : std::string("Ping -"));
     SetButtonText(IDC_NP_LOBBY_READY, Netplay::ReadyButtonLabel(s));
@@ -364,8 +426,6 @@ void CNetplayLobbyDlg::StartNetwork()
     if (m_IsHost)
     {
         m_Session.reset(new CNetplaySession(CNetplaySession::Role_Host));
-        // This lobby window shows two players; the 4-player lobby comes next
-        m_Session->SetMaxJoiners(1);
         m_Session->Link().SetHideAddress(Hide);
         m_ServerNote.clear();
         if (!(HaveServer ? m_Session->HostWithCode(Port, Server) : m_Session->Host(Port)))
@@ -380,10 +440,10 @@ void CNetplayLobbyDlg::StartNetwork()
         m_DirectAddress = m_Code;
         if (HaveServer)
         {
-            SetBanner(stdstr_f("Getting a connect code... Player 2 can also join with your address above (on this PC: 127.0.0.1:%u).", Port));
+            SetBanner(stdstr_f("Getting a connect code... Players can also join with your address above (on this PC: 127.0.0.1:%u).", Port));
             return;
         }
-        SetBanner(stdstr_f("Send Player 2 your address above. On this same PC use 127.0.0.1:%u. Over the internet, UDP port %u must be forwarded to this PC.", Port, Port));
+        SetBanner(stdstr_f("Send the other players your address above. On this same PC use 127.0.0.1:%u. Over the internet, UDP port %u must be forwarded to this PC.", Port, Port));
         return;
     }
 
@@ -433,37 +493,78 @@ void CNetplayLobbyDlg::SendLocalInfo()
     }
 }
 
-void CNetplayLobbyDlg::PeerConnected()
+void CNetplayLobbyDlg::PeerConnected(int Slot)
 {
-    m_State.PeerPresent = true;
     if (m_IsHost)
     {
-        SetBanner("Player 2 is here. Checking their game and settings...");
+        m_Joiners[Slot] = JOINER();
+        m_Joiners[Slot].State.Present = true;
+        CombineJoiners();
+        SetBanner("A player joined. Checking their game and settings...");
         SendLocalInfo();
     }
     else
     {
+        m_State.PeerPresent = true;
         SetBanner("Connected. Checking the host's game and settings...");
     }
 }
 
-void CNetplayLobbyDlg::PeerInfoArrived(const NetplayPeerInfo & Info)
+void CNetplayLobbyDlg::CombineJoiners()
 {
-    m_Peer = FromPeerInfo(Info);
+    Netplay::LobbyJoiner Joiners[Netplay::MaxPlayers - 1];
+    for (int Slot = 1; Slot < Netplay::MaxPlayers; Slot++)
+    {
+        Joiners[Slot - 1] = m_Joiners[Slot].State;
+    }
+    Netplay::CombineJoiners(Joiners, Netplay::MaxPlayers - 1, m_State);
+    bool AllRoms = true, Any = false;
+    for (int Slot = 1; Slot < Netplay::MaxPlayers; Slot++)
+    {
+        if (m_Joiners[Slot].State.Present && m_Joiners[Slot].HaveInfo)
+        {
+            Any = true;
+            AllRoms = AllRoms && m_Joiners[Slot].RomMatches;
+        }
+    }
+    SetText(IDC_NP_LOBBY_ROM_CHECK, !Any ? "ROM check: waiting for players" : (AllRoms ? "ROM check: match" : "ROM check: does not match"));
+}
+
+void CNetplayLobbyDlg::JoinerLeft(int Slot, const std::string & Reason)
+{
+    if (Slot < 1 || Slot >= Netplay::MaxPlayers)
+    {
+        return;
+    }
+    std::string Name = m_Joiners[Slot].HaveInfo ? m_Joiners[Slot].Info.Nickname : std::string("A player");
+    m_Joiners[Slot] = JOINER();
+    CombineJoiners();
+    SetBanner(Name + " left (" + Reason + "). Their spot is open again.");
+}
+
+void CNetplayLobbyDlg::PeerInfoArrived(int Slot, const NetplayPeerInfo & Info)
+{
+    Netplay::CompatInfo Peer = FromPeerInfo(Info);
     {
         std::string Settings;
-        for (size_t i = 0; i < m_Peer.Settings.size(); i++)
+        for (size_t i = 0; i < Peer.Settings.size(); i++)
         {
-            Settings += (i == 0 ? "" : ", ") + m_Peer.Settings[i].Key + "=" + m_Peer.Settings[i].Value;
+            Settings += (i == 0 ? "" : ", ") + Peer.Settings[i].Key + "=" + Peer.Settings[i].Value;
         }
-        NetplayLog("lobby: other player %s, version %s, graphics %s, game %s (%08X-%08X), settings: %s", m_Peer.Nickname.c_str(), m_Peer.EmulatorVersion.c_str(),
-                   m_Peer.GfxPlugin.c_str(), m_Peer.RomName.c_str(), m_Peer.RomCrc1, m_Peer.RomCrc2, Settings.c_str());
+        NetplayLog("lobby: %s %s, version %s, graphics %s, game %s (%08X-%08X), settings: %s", m_IsHost ? "joiner" : "host", Peer.Nickname.c_str(), Peer.EmulatorVersion.c_str(),
+                   Peer.GfxPlugin.c_str(), Peer.RomName.c_str(), Peer.RomCrc1, Peer.RomCrc2, Settings.c_str());
     }
     if (m_IsHost)
     {
-        RunCompatibilityCheck();
+        if (Slot >= 1 && Slot < Netplay::MaxPlayers)
+        {
+            m_Joiners[Slot].Info = Peer;
+            m_Joiners[Slot].HaveInfo = true;
+            CheckJoiner(Slot);
+        }
         return;
     }
+    m_Peer = Peer;
 
     // The joiner plays the host's game: find it among this player's games by
     // the ROM's checksums
@@ -504,31 +605,27 @@ void CNetplayLobbyDlg::PeerInfoArrived(const NetplayPeerInfo & Info)
 
 void CNetplayLobbyDlg::PeerLeft(const std::string & Reason)
 {
-    bool WasStarting = m_State.Starting;
     m_State = Netplay::LobbyState();
     m_State.Role = m_IsHost ? Netplay::Role_Host : Netplay::Role_Joiner;
     m_Overrides.Restore(m_Local.Settings);
-    SetText(IDC_NP_LOBBY_ROM_CHECK, m_IsHost ? "ROM check: waiting for Player 2" : "");
-    if (m_IsHost && !WasStarting)
+    SetText(IDC_NP_LOBBY_ROM_CHECK, m_IsHost ? "ROM check: waiting for players" : "");
+    for (int Slot = 0; Slot < Netplay::MaxPlayers; Slot++)
     {
-        // Open the lobby again for the next player
-        std::string Name = m_Peer.Nickname.empty() ? std::string("Player 2") : m_Peer.Nickname;
-        m_Peer = Netplay::CompatInfo();
-        StartNetwork();
-        GetDlgItem(IDC_NP_LOBBY_CODE).SetWindowText(stdstr(m_Code).ToUTF16().c_str());
-        SetBanner(Name + " left (" + Reason + "). Waiting for Player 2 again.");
-        return;
+        m_Joiners[Slot] = JOINER();
     }
+    m_Roster.clear();
     m_NetworkFailed = true;
     SetBanner("Disconnected: " + Reason + " Leave, then join again.");
 }
 
 void CNetplayLobbyDlg::ShowConnectCode()
 {
-    if (!m_IsHost || !m_Session || m_State.PeerPresent || m_NetworkFailed)
+    if (!m_IsHost || !m_Session || m_NetworkFailed)
     {
         return;
     }
+    // The code keeps working until the lobby is full (then it is empty and
+    // the last one stays on screen)
     std::string Code = m_Session->Link().ConnectCode();
     if (!Code.empty() && Code != m_Code)
     {
@@ -549,7 +646,7 @@ void CNetplayLobbyDlg::ShowConnectCode()
                 fclose(File);
             }
         }
-        SetBanner("Send Player 2 the code " + m_Code + ". Your address " + m_DirectAddress + " works too.");
+        SetBanner("Send the other players (up to 3) the code " + m_Code + ". Your address " + m_DirectAddress + " works too.");
     }
     std::string Problem = m_Session->Link().ServerProblem();
     if (!Problem.empty() && Problem != m_ServerNote)
@@ -572,13 +669,21 @@ void CNetplayLobbyDlg::NetTick()
         switch (Event.Kind)
         {
         case CNetplaySession::Ev_Connected:
-            PeerConnected();
+            PeerConnected(Event.Slot);
             break;
         case CNetplaySession::Ev_PeerInfo:
-            PeerInfoArrived(Event.Info);
+            PeerInfoArrived(Event.Slot, Event.Info);
             break;
         case CNetplaySession::Ev_PeerReady:
-            m_State.PeerReady = Event.Flag;
+            if (m_IsHost && Event.Slot >= 1 && Event.Slot < Netplay::MaxPlayers)
+            {
+                m_Joiners[Event.Slot].State.Ready = Event.Flag;
+                CombineJoiners();
+            }
+            else if (!m_IsHost)
+            {
+                m_State.PeerReady = Event.Flag;
+            }
             break;
         case CNetplaySession::Ev_InputDelay:
             m_InputDelay = Netplay::ClampInputDelay((int)Event.Value);
@@ -590,16 +695,19 @@ void CNetplayLobbyDlg::NetTick()
                 Launch();
                 return;
             }
-            m_Session->Leave("Player 2 can't start this game");
+            m_Session->Leave("this player can't start this game");
             break;
         case CNetplaySession::Ev_Closed:
-        case CNetplaySession::Ev_PeerLeft:
             if (m_State.PeerPresent || !m_NetworkFailed)
             {
                 PeerLeft(Event.Text);
             }
             break;
+        case CNetplaySession::Ev_PeerLeft:
+            JoinerLeft(Event.Slot, Event.Text);
+            break;
         case CNetplaySession::Ev_Roster:
+            m_Roster = Event.Roster;
             break;
         }
     }
@@ -610,7 +718,8 @@ void CNetplayLobbyDlg::NetTick()
         {
             OnReady(0, IDC_NP_LOBBY_READY, nullptr);
         }
-        if (Netplay::CanStartGame(m_State))
+        // PJ64_NETPLAY_PLAYERS=3 or 4: the host waits for that many players
+        if (Netplay::CanStartGame(m_State) && (!m_IsHost || (int)m_Session->ConnectedSlots().size() + 1 >= AutoPlayers()))
         {
             OnStart(0, IDC_NP_LOBBY_START, nullptr);
             return;
@@ -619,19 +728,54 @@ void CNetplayLobbyDlg::NetTick()
     Refresh();
 }
 
-void CNetplayLobbyDlg::RunCompatibilityCheck()
+int CNetplayLobbyDlg::AutoPlayers()
 {
-    const Netplay::CompatInfo & Host = m_IsHost ? m_Local : m_Peer;
-    const Netplay::CompatInfo & Joiner = m_IsHost ? m_Peer : m_Local;
-    // The host re-checks the joiner's nickname: a changed client could send anything
-    if (m_IsHost && !Netplay::IsValidNickname(m_Peer.Nickname))
+    const char * Players = getenv("PJ64_NETPLAY_PLAYERS");
+    int Count = Players != nullptr ? atoi(Players) : 2;
+    return Count < 2 ? 2 : (Count > Netplay::MaxPlayers ? (int)Netplay::MaxPlayers : Count);
+}
+
+void CNetplayLobbyDlg::CheckJoiner(int Slot)
+{
+    // The host checks each joiner against itself. A joiner whose settings
+    // differ is offered the host's on their own side; only ROM and version
+    // problems block.
+    JOINER & j = m_Joiners[Slot];
+    // A changed client could send anything as a nickname
+    if (!Netplay::IsValidNickname(j.Info.Nickname))
     {
-        m_Peer.Nickname = Netplay::FilterNickname(m_Peer.Nickname);
-        if (!Netplay::IsValidNickname(m_Peer.Nickname))
+        j.Info.Nickname = Netplay::FilterNickname(j.Info.Nickname);
+        if (!Netplay::IsValidNickname(j.Info.Nickname))
         {
-            m_Peer.Nickname = "Player2";
+            j.Info.Nickname = "Player" + std::to_string(Slot + 1);
         }
     }
+    Netplay::CompatResult Result = Netplay::CheckCompatibility(m_Local, j.Info);
+    j.State.CompatChecked = true;
+    j.State.Blocked = !Result.CanPlay();
+    j.RomMatches = m_Local.RomCrc1 == j.Info.RomCrc1 && m_Local.RomCrc2 == j.Info.RomCrc2;
+    CombineJoiners();
+    if (j.State.Blocked)
+    {
+        std::string Text = j.Info.Nickname + ": " + Result.Blockers[0];
+        for (size_t i = 1; i < Result.Blockers.size(); i++)
+        {
+            Text += " " + Result.Blockers[i];
+        }
+        SetBanner(Text);
+    }
+    else
+    {
+        SetBanner(j.Info.Nickname + " can play. Press Ready, then Start when everyone is ready.");
+    }
+    Refresh();
+}
+
+void CNetplayLobbyDlg::RunCompatibilityCheck()
+{
+    // Joiner: this player against the host
+    const Netplay::CompatInfo & Host = m_Peer;
+    const Netplay::CompatInfo & Joiner = m_Local;
     Netplay::CompatResult Result = Netplay::CheckCompatibility(Host, Joiner);
     m_State.CompatChecked = true;
     m_State.Blocked = !Result.CanPlay();
@@ -649,9 +793,9 @@ void CNetplayLobbyDlg::RunCompatibilityCheck()
         return;
     }
     SetText(IDC_NP_LOBBY_ROM_CHECK, "ROM check: match");
-    SetBanner(m_IsHost ? "Player 2 can play. Press Ready, then Start when they are ready too." : "Ready to play. Press Ready; the host starts the game.");
+    SetBanner("Ready to play. Press Ready; the host starts the game.");
 
-    if (m_IsHost || !Result.NeedsMatchPopup())
+    if (!Result.NeedsMatchPopup())
     {
         m_State.SettingsMatched = true;
         Refresh();
@@ -750,7 +894,7 @@ void CNetplayLobbyDlg::OnStart(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)
     if (Netplay::CanStartGame(m_State) && m_Session)
     {
         // The host's save is locked from this moment: it is read once when the
-        // game boots, sent to Player 2, and nothing is written back to it
+        // game boots, sent to every joiner, and nothing is written back to it
         m_Session->SendStart((uint32_t)m_InputDelay);
         Launch();
     }

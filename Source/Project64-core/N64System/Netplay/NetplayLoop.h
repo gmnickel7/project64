@@ -171,6 +171,7 @@ private:
     {
         uint64_t Ack[NetplayInputPacket::MaxPorts]; // the peer has each port's inputs up to here
         bool Heard;                                 // any input packet received yet
+        double HeardUs;                             // when the last input packet came
         double Samples[TimeSamples];                // ticks we are ahead (negative: behind)
         uint32_t SampleCount;
         double Advantage;
@@ -182,6 +183,7 @@ private:
     void SendInputs();
     void ForwardIfNeeded();
     bool WaitForRemote();
+    std::string WaitingFor(double Now) const;
     void Pace();
     void TimeSyncSample(size_t Peer, const NetplayInputPacket & Packet);
     void TimeSyncUpdate();

@@ -74,6 +74,7 @@ CNetplayLoop::CNetplayLoop(INetplayMachine & Machine, const std::shared_ptr<CNet
         PEER & Peer = m_Peers[i];
         memset(Peer.Ack, 0, sizeof(Peer.Ack));
         Peer.Heard = false;
+        Peer.HeardUs = 0;
         memset(Peer.Samples, 0, sizeof(Peer.Samples));
         Peer.SampleCount = 0;
         Peer.Advantage = 0;
@@ -127,6 +128,7 @@ void CNetplayLoop::Receive()
         }
         PEER & Peer = m_Peers[PeerIndex];
         int From = m_Session->PeerPort(PeerIndex);
+        Peer.HeardUs = CNetplayLink::NowUs();
         if (!Peer.Heard)
         {
             Peer.Heard = true;
@@ -250,6 +252,27 @@ void CNetplayLoop::ForwardIfNeeded()
     }
 }
 
+// The player we wait for: with two players the other one. With more, a link
+// that has gone quiet names its player (a joiner's only link is the host's,
+// and a silent host freezes every joiner's inputs alike), else whoever's
+// inputs lag furthest behind
+std::string CNetplayLoop::WaitingFor(double Now) const
+{
+    if (m_Session->Players() <= 2)
+    {
+        return m_Session->PeerNickname();
+    }
+    size_t Quiet = m_Peers.size();
+    for (size_t i = 0; i < m_Peers.size(); i++)
+    {
+        if (m_Peers[i].Heard && Now - m_Peers[i].HeardUs > 1000000 && (Quiet == m_Peers.size() || m_Peers[i].HeardUs < m_Peers[Quiet].HeardUs))
+        {
+            Quiet = i;
+        }
+    }
+    return m_Session->PlayerName(Quiet < m_Peers.size() ? m_Session->PeerPort(Quiet) : m_Inputs.SlowestRemotePort());
+}
+
 bool CNetplayLoop::WaitForRemote()
 {
     if (m_Tick <= m_Inputs.RemoteConfirmed() + CNetplaySession::MaxRollbackTicks)
@@ -277,9 +300,7 @@ bool CNetplayLoop::WaitForRemote()
             ForwardIfNeeded();
         }
         double WaitedMs = (Now - StartUs) / 1000.0;
-        // The player we wait for: with two players the other one, else
-        // whoever's inputs lag furthest behind
-        std::string Who = m_Session->Players() > 2 ? m_Session->PlayerName(m_Inputs.SlowestRemotePort()) : m_Session->PeerNickname();
+        std::string Who = WaitingFor(Now);
         if (!Shown && WaitedMs > 1000)
         {
             Shown = true;

@@ -1,6 +1,7 @@
 #include "stdafx.h"
 
 #include "NetplayModel.h"
+#include <algorithm>
 #include <ctype.h>
 #include <map>
 #include <stdio.h>
@@ -658,6 +659,30 @@ void SessionOverrides::Restore(std::vector<SyncedSetting> & Local)
     Local = m_Saved;
     m_Saved.clear();
     m_Active = false;
+}
+
+int SuggestedInputDelay(const std::vector<double> & JoinerPingsMs)
+{
+    std::vector<double> Pings;
+    for (size_t i = 0; i < JoinerPingsMs.size(); i++)
+    {
+        if (JoinerPingsMs[i] > 0)
+        {
+            Pings.push_back(JoinerPingsMs[i]);
+        }
+    }
+    if (Pings.empty())
+    {
+        return InputDelayDefault;
+    }
+    std::sort(Pings.begin(), Pings.end());
+    double OneWayMs = Pings.size() >= 2 ? (Pings[Pings.size() - 1] + Pings[Pings.size() - 2]) / 2 : Pings[0] / 2;
+    int Frames = (int)(OneWayMs / (1000.0 / 60.0) + 0.5) + 1;
+    if (Frames < InputDelayDefault)
+    {
+        Frames = InputDelayDefault;
+    }
+    return Frames > 6 ? 6 : Frames;
 }
 
 int ClampInputDelay(int Frames)

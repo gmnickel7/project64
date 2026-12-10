@@ -29,7 +29,7 @@ enum
     InputDelayMax = 8,
     InputDelayDefault = 2, // Guess: tuned once the rollback core is measured
     DirectPortDefault = 51064,
-    MaxPlayers = 2,
+    MaxPlayers = 4, // host + 3 joiners (v2)
 };
 
 // ---------------------------------------------------------------------------
@@ -229,6 +229,18 @@ struct LobbyState
     bool Starting = false; // Host pressed Start, saves are syncing
 };
 
+// The host's view of one joiner (v2: up to three)
+struct LobbyJoiner
+{
+    bool Present = false;
+    bool CompatChecked = false;
+    bool Blocked = false;
+    bool Ready = false;
+};
+// The host's LobbyState from its joiners: someone is here, every joiner here
+// has been checked, none is blocked, and all of them are ready. The host can
+// start once at least one joiner is here and everyone is ready.
+void CombineJoiners(const LobbyJoiner * Joiners, int Count, LobbyState & State);
 bool CanToggleReady(const LobbyState & State);
 bool CanStartGame(const LobbyState & State);
 // The Ready button is sized for the longest of these so the layout never moves.
@@ -282,8 +294,9 @@ struct LobbyLayout
     LayoutRect Title, Code, Copy, Secure, Ping, Leave;
     // Message banner, its own row under the header
     LayoutRect Banner;
-    // Player cards, index 0 = port 1 (host, always left), 1 = port 2
-    LayoutRect Card[2], Name[2], Pak[2], Status[2], Progress[2];
+    // Player cards in a 2 x 2 grid: index 0 = port 1 (host, top left),
+    // 1 = port 2 (top right), 2 = port 3 (bottom left), 3 = port 4
+    LayoutRect Card[MaxPlayers], Name[MaxPlayers], Pak[MaxPlayers], Status[MaxPlayers], Progress[MaxPlayers];
     // Game strip
     LayoutRect GameLabel, GameName, RomCheck;
     // Save sync region, the only one that grows
@@ -298,7 +311,7 @@ struct NamedRect
 {
     const char * Name;
     LayoutRect Rect;
-    int Container; // -1 = dialog, 0 or 1 = inside Card[n]
+    int Container; // -1 = dialog, 0 to 3 = inside Card[n]
 };
 // Every control that holds content (cards themselves excluded), for checks.
 std::vector<NamedRect> LobbyLeafControls(const LobbyLayout & Layout);

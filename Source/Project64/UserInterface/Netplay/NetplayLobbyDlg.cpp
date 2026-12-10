@@ -164,6 +164,7 @@ void CNetplayLobbyDlg::Layout()
     // A combo box's height includes its drop-down list
     Place(m_hWnd, IDC_NP_LOBBY_DELAY_COMBO, L.DelayCombo, u.Y(100));
     Place(m_hWnd, IDC_NP_LOBBY_DELAY_SUFFIX, L.DelaySuffix);
+    Place(m_hWnd, IDC_NP_LOBBY_CONTROLLER, L.Controller);
     Place(m_hWnd, IDC_NP_LOBBY_READY, L.Ready);
     Place(m_hWnd, IDC_NP_LOBBY_START, L.Start);
 
@@ -358,7 +359,10 @@ void CNetplayLobbyDlg::StartNetwork()
         m_Session.reset(new CNetplaySession(CNetplaySession::Role_Host));
         m_Session->Link().SetHideAddress(Hide);
         m_ServerNote.clear();
-        if (!(HaveServer ? m_Session->Link().HostWithCode(Port, Server) : m_Session->Host(Port)))
+        // Reopening after Player 2 left keeps the same code, if the server
+        // still has it free
+        std::string KeepCode = Netplay::NormalizeConnectCode(m_Code);
+        if (!(HaveServer ? m_Session->Link().HostWithCode(Port, Server, KeepCode) : m_Session->Host(Port)))
         {
             m_NetworkFailed = true;
             m_Code = "-";
@@ -385,13 +389,13 @@ void CNetplayLobbyDlg::StartNetwork()
         if (!HaveServer)
         {
             m_NetworkFailed = true;
-            SetBanner("Connect codes need a connect-code server in Settings > Netplay. Leave, then join with the address in the host's lobby.");
+            ReturnToStart("Connect codes need a connect-code server in Settings > Netplay. Join with the address in the host's lobby instead.");
             return;
         }
         if (!m_Session->Link().JoinWithCode(Server, Target.Text))
         {
             m_NetworkFailed = true;
-            SetBanner(m_Session->Link().CloseReason());
+            ReturnToStart(m_Session->Link().CloseReason());
             return;
         }
         m_Code = Target.Text;
@@ -402,13 +406,13 @@ void CNetplayLobbyDlg::StartNetwork()
     if (Target.What != Netplay::JoinTarget::Address || !NetParseAddress(Target.Text, Port, Address))
     {
         m_NetworkFailed = true;
-        SetBanner("Couldn't find that address. Check it against the host's lobby, then leave and join again.");
+        ReturnToStart("Couldn't find that address. Check it against the host's lobby and join again.");
         return;
     }
     if (!m_Session->Join(Address))
     {
         m_NetworkFailed = true;
-        SetBanner(m_Session->Link().CloseReason());
+        ReturnToStart(m_Session->Link().CloseReason());
         return;
     }
     m_Code = Address.ToString();
@@ -495,6 +499,7 @@ void CNetplayLobbyDlg::PeerInfoArrived(const NetplayPeerInfo & Info)
 void CNetplayLobbyDlg::PeerLeft(const std::string & Reason)
 {
     bool WasStarting = m_State.Starting;
+    bool WasConnected = m_State.PeerPresent;
     m_State = Netplay::LobbyState();
     m_State.Role = m_IsHost ? Netplay::Role_Host : Netplay::Role_Joiner;
     m_Overrides.Restore(m_Local.Settings);
@@ -510,7 +515,35 @@ void CNetplayLobbyDlg::PeerLeft(const std::string & Reason)
         return;
     }
     m_NetworkFailed = true;
+    if (!m_IsHost)
+    {
+        // Player 2 goes back to the start screen by itself
+        ReturnToStart(WasConnected ? "The host left the lobby (" + Reason + ")" : "Couldn't join: " + Reason);
+        return;
+    }
     SetBanner("Disconnected: " + Reason + " Leave, then join again.");
+}
+
+void CNetplayLobbyDlg::ReturnToStart(const std::string & Message)
+{
+    if (!m_LeaveMessage.empty())
+    {
+        return;
+    }
+    NetplayLog("lobby: back to the start screen: %s", Message.c_str());
+    m_LeaveMessage = Message;
+    m_Result = NetplayLaunch();
+    EndDialog(IDCANCEL);
+}
+
+void CNetplayLobbyDlg::OnController(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)
+{
+    // Lobby events wait while the controller window is open (the link stays up)
+    m_PopupOpen = true;
+    g_Plugins->ConfigPlugin(m_hWnd, PLUGIN_TYPE_CONTROLLER);
+    m_PopupOpen = false;
+    UISettingsSaveBool(Netplay_ControllerSetUp, true);
+    NetplayLog("lobby: controller setup opened");
 }
 
 void CNetplayLobbyDlg::ShowConnectCode()
@@ -628,6 +661,13 @@ void CNetplayLobbyDlg::RunCompatibilityCheck()
         for (size_t i = 1; i < Result.Blockers.size(); i++)
         {
             Text += " " + Result.Blockers[i];
+        }
+        if (Joiner.RomCrc1 == 0 && Joiner.RomCrc2 == 0)
+        {
+            // An older Player 2 build joined with no game picked: every other
+            // check is meaningless then
+            Text = m_IsHost ? "Player 2 has no game picked. They need to leave, pick Pokemon Stadium 2 on their start screen, then join again."
+                            : "Pick Pokemon Stadium 2 on the start screen first: leave, pick it, then join again.";
         }
         SetBanner(Text);
         bool RomMatches = Host.RomCrc1 == Joiner.RomCrc1 && Host.RomCrc2 == Joiner.RomCrc2;

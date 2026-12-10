@@ -289,7 +289,7 @@ struct LobbyLayout
     // Save sync region, the only one that grows
     LayoutRect SaveLabel, SaveList;
     // Footer
-    LayoutRect DelayLabel, DelayCombo, DelaySuffix, Ready, Start;
+    LayoutRect DelayLabel, DelayCombo, DelaySuffix, Controller, Ready, Start;
 };
 
 LobbyLayout ComputeLobbyLayout(int ClientWidth, int ClientHeight, const DialogUnits & Units);

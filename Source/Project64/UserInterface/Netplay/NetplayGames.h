@@ -24,6 +24,8 @@ struct NetplayLaunch
 };
 
 bool NetplayReadGameFile(const std::string & Path, NetplayGameFile & Game);
+// A hash of the whole file (64-bit FNV-1a plus its size), "" if it can't be read
+std::string NetplayGameFileHash(const std::string & Path);
 // Lists the netplay games (Pokemon Stadium 2 for now) in a folder (not its subfolders, guess).
 NetplayGameList NetplayScanGameFolder(const std::string & Folder);
 bool NetplayFolderExists(const std::string & Folder);

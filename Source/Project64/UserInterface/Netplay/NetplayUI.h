@@ -67,6 +67,7 @@ public:
         COMMAND_ID_HANDLER_EX(IDC_NP_SETTINGS, OnSettings);
         COMMAND_ID_HANDLER_EX(IDC_NP_SAVE_LOGS, OnSaveLogs);
         COMMAND_HANDLER_EX(IDC_NP_START_NICK, EN_CHANGE, OnNicknameChange);
+        COMMAND_HANDLER_EX(IDC_NP_GAME_COMBO, CBN_SELCHANGE, OnGameChange);
         COMMAND_ID_HANDLER_EX(IDCANCEL, OnQuit);
         NOTIFY_HANDLER_EX(IDC_NP_START_STATUS, NM_CLICK, OnLinkClick);
         NOTIFY_HANDLER_EX(IDC_NP_START_STATUS, NM_RETURN, OnLinkClick);
@@ -85,6 +86,7 @@ private:
     void OnSettings(UINT Code, int Id, CWindow Control);
     void OnSaveLogs(UINT Code, int Id, CWindow Control);
     void OnNicknameChange(UINT Code, int Id, CWindow Control);
+    void OnGameChange(UINT Code, int Id, CWindow Control);
     bool SaveNickname();
     bool EnsureControllerSetUp();
     void OnQuit(UINT Code, int Id, CWindow Control);
@@ -92,6 +94,9 @@ private:
 
     void RescanFolder();
     void FillGameList();
+    void RememberSelectedGame();
+    void UpdatePlayButtons();
+    void LoadRememberedFile();
     void RefreshPlayingAs();
     void SetStatus(const std::string & Text);
     void ShowReportIssue(const std::string & What);
@@ -271,6 +276,7 @@ public:
         COMMAND_ID_HANDLER_EX(IDCANCEL, OnLeave);
         COMMAND_ID_HANDLER_EX(IDC_NP_LOBBY_READY, OnReady);
         COMMAND_ID_HANDLER_EX(IDC_NP_LOBBY_START, OnStart);
+        COMMAND_ID_HANDLER_EX(IDC_NP_LOBBY_CONTROLLER, OnController);
         COMMAND_HANDLER_EX(IDC_NP_LOBBY_DELAY_COMBO, CBN_SELCHANGE, OnDelayChange);
     }
     END_MSG_MAP()
@@ -278,6 +284,11 @@ public:
     NetplayLaunch Result() const
     {
         return m_Result;
+    }
+    // Set when the lobby closed by itself, for the start screen to show
+    const std::string & LeaveMessage() const
+    {
+        return m_LeaveMessage;
     }
 
 private:
@@ -290,6 +301,8 @@ private:
     void OnLeave(UINT Code, int Id, CWindow Control);
     void OnReady(UINT Code, int Id, CWindow Control);
     void OnStart(UINT Code, int Id, CWindow Control);
+    void OnController(UINT Code, int Id, CWindow Control);
+    void ReturnToStart(const std::string & Message);
     void OnDelayChange(UINT Code, int Id, CWindow Control);
 
     Netplay::DialogUnits Units();
@@ -324,6 +337,7 @@ private:
     bool m_NetworkFailed = false;
     bool m_PopupOpen = false;
     NetplayLaunch m_Result;
+    std::string m_LeaveMessage;
     CNetplayTips m_Tips;
     std::map<int, std::string> m_Texts;
     CFont m_BoldFont;

@@ -334,6 +334,12 @@ static void TestJoinText()
     CHECK(ParseJoinText("1.2.3.4:0").What == JoinTarget::Invalid);
     CHECK(ParseJoinText("a b/c").What == JoinTarget::Invalid);
     CHECK(ParseJoinText("http://x").What == JoinTarget::Invalid);
+    // Mistyped codes are not taken as addresses
+    CHECK(ParseJoinText("PKMN-482").What == JoinTarget::Invalid);
+    CHECK(ParseJoinText("PKMN-48211").What == JoinTarget::Invalid);
+    CHECK(ParseJoinText("PKM-4821").What == JoinTarget::Invalid);
+    CHECK(ParseJoinText("pkmn").What == JoinTarget::Invalid);
+    CHECK(ParseJoinText("LOCALHOST:51064").What == JoinTarget::Address);
 }
 
 static void TestGlidenSync()

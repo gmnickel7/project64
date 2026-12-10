@@ -189,6 +189,7 @@ bool CNetplayLoop::WaitForRemote()
         if (!Shown && WaitedMs > 1000)
         {
             Shown = true;
+            m_WaitShown = true;
             const char * Who = m_Session->PeerNickname().c_str();
             m_Machine.ShowStatus(m_HeardInputs ? Format("Netplay: waiting for %s...", Who) : Format("Netplay: waiting for %s's game to start...", Who));
         }
@@ -639,8 +640,13 @@ void CNetplayLoop::CompareHashes()
 
 void CNetplayLoop::ShowStatus()
 {
-    uint32_t Rollbacks = m_RollbacksThisSecond;
+    // Nothing on screen while playing (fullscreen shows status text over the
+    // game); ping, delay and rollbacks go to the netplay log. Only a
+    // "waiting for..." message is cleared once play goes on.
     m_RollbacksThisSecond = 0;
-    m_Machine.ShowStatus(Format("Netplay vs %s | ping %.0f ms | delay %u | rollbacks %u/s | ahead %.1f", m_Session->PeerNickname().c_str(),
-                                m_Session->Link().RttMs(), m_Session->InputDelay(), Rollbacks, m_LastAdvantage));
+    if (m_WaitShown)
+    {
+        m_WaitShown = false;
+        m_Machine.ShowStatus("");
+    }
 }

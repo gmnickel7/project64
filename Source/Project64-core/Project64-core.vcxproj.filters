@@ -255,6 +255,9 @@
     <ClCompile Include="N64System\Netplay\NetplaySocket.cpp">
       <Filter>Source Files\N64 System</Filter>
     </ClCompile>
+    <ClCompile Include="N64System\Rollback\ResearchTrace.cpp">
+      <Filter>Source Files\N64 System</Filter>
+    </ClCompile>
     <ClCompile Include="N64System\Rollback\RollbackSyncTest.cpp">
       <Filter>Source Files\N64 System</Filter>
     </ClCompile>

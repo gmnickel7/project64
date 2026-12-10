@@ -285,11 +285,11 @@ struct LobbyLayout
     // Player cards, index 0 = port 1 (host, always left), 1 = port 2
     LayoutRect Card[2], Name[2], Pak[2], Status[2], Progress[2];
     // Game strip
-    LayoutRect GameLabel, GameName, RomCheck;
+    LayoutRect GameLabel, GameName, PictureLabel, PictureCombo, RomCheck;
     // Save sync region, the only one that grows
     LayoutRect SaveLabel, SaveList;
     // Footer
-    LayoutRect DelayLabel, DelayCombo, DelaySuffix, Ready, Start;
+    LayoutRect DelayLabel, DelayCombo, DelaySuffix, Controller, Ready, Start;
 };
 
 LobbyLayout ComputeLobbyLayout(int ClientWidth, int ClientHeight, const DialogUnits & Units);

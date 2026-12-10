@@ -6,6 +6,7 @@
 #include <mbedtls/entropy.h>
 #include <mbedtls/error.h>
 #include <mbedtls/pk.h>
+#include <mbedtls/platform_util.h>
 #include <mbedtls/sha256.h>
 #include <mbedtls/ssl.h>
 #include <mbedtls/x509_crt.h>
@@ -256,6 +257,52 @@ bool CNetplayDtls::Prepare(std::string & Error)
     unsigned char Hash[32];
     mbedtls_sha256(DerStart, (size_t)DerSize, Hash, 0);
     d.LocalFingerprint = Hex(Hash, sizeof(Hash));
+    d.Prepared = true;
+    return true;
+}
+
+bool CNetplayDtls::PrepareLike(const CNetplayDtls & Source, std::string & Error)
+{
+    IMPL & d = *m_Impl;
+    const IMPL & From = *Source.m_Impl;
+    if (d.Prepared)
+    {
+        return true;
+    }
+    if (!From.Prepared)
+    {
+        Error = "the key to share is not ready";
+        return false;
+    }
+    int Result = (int)psa_crypto_init();
+    static const char Personal[] = "Rollback N64 netplay";
+    if (Result == 0)
+    {
+        Result = mbedtls_ctr_drbg_seed(&d.Random, mbedtls_entropy_func, &d.Entropy, (const unsigned char *)Personal, sizeof(Personal) - 1);
+    }
+    unsigned char Der[512];
+    int DerSize = Result == 0 ? mbedtls_pk_write_key_der(const_cast<mbedtls_pk_context *>(&From.Key), Der, sizeof(Der)) : Result;
+    if (DerSize > 0)
+    {
+        // The DER is written at the end of the buffer
+        Result = mbedtls_pk_parse_key(&d.Key, Der + sizeof(Der) - DerSize, (size_t)DerSize, nullptr, 0, mbedtls_ctr_drbg_random, &d.Random);
+    }
+    else
+    {
+        Result = DerSize;
+    }
+    mbedtls_platform_zeroize(Der, sizeof(Der));
+    if (Result == 0)
+    {
+        Result = mbedtls_x509_crt_parse_der(&d.Cert, From.Cert.raw.p, From.Cert.raw.len);
+    }
+    if (Result != 0)
+    {
+        Fail("Could not share the key", Result);
+        Error = d.Error;
+        return false;
+    }
+    d.LocalFingerprint = From.LocalFingerprint;
     d.Prepared = true;
     return true;
 }

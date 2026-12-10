@@ -9,16 +9,19 @@
 //  2. If we are more than 7 ticks past the other player's newest input, stall
 //     here until it arrives (7 s, or 60 s while both games boot).
 //  3. Read our controller, queue it for tick + input delay, send every input
-//     the other side has not acknowledged.
-//  4. Return the four controller words for this tick: host = port 1, joiner
-//     = port 2, the remote one real or predicted.
+//     the other side has not acknowledged. With more than two players the
+//     host also passes on every joiner's inputs to the other joiners (star
+//     layout: joiners only talk to the host), as soon as they arrive.
+//  4. Return the four controller words for this tick: host = port 1,
+//     joiners = ports 2 to 4, remote ones real or predicted.
 // At the safe point after each tick, OnTickEnd:
 //  5. Snapshot the machine into a ring of 10.
 //  6. If a remote input arrived that differs from what an earlier tick used,
 //     load the snapshot before that tick and re-run up to now without drawing
 //     or sound (the machine checks IsResimulating()).
-//  7. Every 30 ticks whose inputs are final on both sides, hash the snapshot
-//     and compare with the other player's hash (desync check).
+//  7. Every 30 ticks whose inputs are final for every player, hash the
+//     snapshot and compare with the hashes of the players we talk to (the
+//     host checks every joiner, each joiner checks the host).
 #include "NetplayInputs.h"
 #include "NetplaySession.h"
 #include <map>
@@ -162,11 +165,24 @@ private:
     int PadRead(uint64_t Tick) const;
     void RecordPadRead(uint64_t Tick, int Read);
 
+    // Everything we know about one peer link (host: one per joiner)
+    struct PEER
+    {
+        uint64_t Ack[NetplayInputPacket::MaxPorts]; // the peer has each port's inputs up to here
+        bool Heard;                                 // any input packet received yet
+        double Samples[TimeSamples];                // ticks we are ahead (negative: behind)
+        uint32_t SampleCount;
+        double Advantage;
+        std::map<uint64_t, uint64_t> Hashes; // the peer's desync-check hashes
+        uint64_t MatchedTick;                // newest hash tick already matched (it is resent)
+    };
+
     void Receive();
     void SendInputs();
+    void ForwardIfNeeded();
     bool WaitForRemote();
     void Pace();
-    void TimeSyncSample(const NetplayInputPacket & Packet);
+    void TimeSyncSample(size_t Peer, const NetplayInputPacket & Packet);
     void TimeSyncUpdate();
     void HashConfirmedTicks();
     void CompareHashes();
@@ -191,8 +207,9 @@ private:
     int8_t m_Read[ReadSlots];
 
     // Network
-    uint64_t m_PeerAck; // the other side has our inputs up to here
-    bool m_HeardInputs; // any input packet received yet (false while booting)
+    std::vector<PEER> m_Peers;
+    bool m_HeardInputs; // input packets received from every peer (false while booting)
+    bool m_ForwardPending; // host: inputs arrived that the other joiners don't have yet
     double m_LastSendUs;
 
     // Pacing and time sync
@@ -202,8 +219,6 @@ private:
     uint32_t m_SyncStallTicks;
     uint64_t m_StartedTick; // newest live tick that got past pacing and stalls
     double m_StartedTickUs;
-    double m_AdvantageSamples[TimeSamples]; // ticks we are ahead (negative: behind)
-    uint32_t m_SampleCount;
     double m_LastAdvantage;
 
     // Desync check
@@ -211,7 +226,6 @@ private:
     uint64_t m_LastHashTick;
     uint64_t m_LastHash;
     std::map<uint64_t, uint64_t> m_LocalHashes;
-    std::map<uint64_t, uint64_t> m_RemoteHashes;
     std::vector<uint8_t> m_LastHashedSnapshot;
 
     // Stats

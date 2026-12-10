@@ -139,12 +139,13 @@ bool CControl_Plugin::Initiate(CN64System * System, RenderWindow * Window)
 }
 
 bool CControl_Plugin::m_NetplayLayout = false;
+int32_t CControl_Plugin::m_NetplayPlayers = 2;
 
 void CControl_Plugin::ApplyNetplayLayout(void)
 {
     for (int32_t i = 0; i < 4; i++)
     {
-        m_PluginControllers[i].Present = i < 2 ? PRESENT_CONT : PRESENT_NONE;
+        m_PluginControllers[i].Present = i < m_NetplayPlayers ? PRESENT_CONT : PRESENT_NONE;
         m_PluginControllers[i].RawData = false;
         m_PluginControllers[i].Plugin = PLUGIN_NONE;
     }

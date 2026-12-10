@@ -27,6 +27,9 @@ double CNetplayLink::NowUs()
 
 CNetplayLink::CNetplayLink() :
     m_StopThread(false),
+    m_Sock(&m_Socket),
+    m_Hub(nullptr),
+    m_CodeOpen(true),
     m_State(State_Idle),
     m_SessionId(0),
     m_SecuringSinceUs(0),
@@ -97,6 +100,205 @@ CNetplayLink::~CNetplayLink()
 {
     Close("closed");
     Stop();
+    if (m_Hub != nullptr)
+    {
+        std::lock_guard<std::recursive_mutex> HubGuard(m_Hub->m_Lock);
+        std::vector<CNetplayLink *> & Siblings = m_Hub->m_Children;
+        Siblings.erase(std::remove(Siblings.begin(), Siblings.end(), this), Siblings.end());
+    }
+    else
+    {
+        // Children left attached (they should have been closed first) must
+        // not use this socket any more
+        std::vector<CNetplayLink *> Children;
+        {
+            std::lock_guard<std::recursive_mutex> Guard(m_Lock);
+            Children.swap(m_Children);
+        }
+        for (size_t i = 0; i < Children.size(); i++)
+        {
+            Children[i]->Close("The host closed the lobby.");
+            std::lock_guard<std::recursive_mutex> ChildGuard(Children[i]->m_Lock);
+            Children[i]->m_Hub = nullptr;
+            Children[i]->m_Sock = &Children[i]->m_Socket;
+        }
+    }
+}
+
+void CNetplayLink::WaitForPackets()
+{
+    if (m_Hub != nullptr)
+    {
+        // The hub receives for its children
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        return;
+    }
+    m_Socket.Wait(2);
+}
+
+bool CNetplayLink::AttachToHub(CNetplayLink & Hub)
+{
+    Stop();
+    std::lock_guard<std::recursive_mutex> HubGuard(Hub.m_Lock);
+    std::lock_guard<std::recursive_mutex> Guard(m_Lock);
+    if (Hub.m_State != State_Listening || Hub.m_Hub != nullptr)
+    {
+        m_State = State_Closed;
+        m_CloseReason = "The lobby is closed.";
+        return false;
+    }
+    m_Hub = &Hub;
+    m_Sock = &Hub.m_Socket;
+    m_Dtls.reset();
+    m_ExpectedFingerprint.clear();
+    m_UseServer = Hub.m_UseServer;
+    m_Server = Hub.m_Server;
+    m_Code = Hub.m_Code;
+    m_HideAddress = Hub.m_HideAddress;
+    m_ServerProblem.clear();
+    m_Registered = false;
+    m_Introduced = Hub.m_Introduced;
+    m_Candidates.clear();
+    m_RelayToken = 0;
+    m_Relay = false;
+    m_RelayOnly = false;
+    if (Hub.m_Dtls)
+    {
+        // The same key as the hub, whose fingerprint the server hands out
+        m_Dtls.reset(new CNetplayDtls);
+        std::string Error;
+        if (!m_Dtls->PrepareLike(*Hub.m_Dtls, Error))
+        {
+            m_State = State_Closed;
+            m_CloseReason = "Could not share the key for the secure connection: " + Error;
+            return false;
+        }
+    }
+    m_State = State_Listening;
+    m_LastHeardUs = NowUs();
+    Hub.m_Children.push_back(this);
+    Start();
+    return true;
+}
+
+void CNetplayLink::SetCodeOpen(bool Open)
+{
+    std::lock_guard<std::recursive_mutex> Guard(m_Lock);
+    if (Open == m_CodeOpen)
+    {
+        return;
+    }
+    m_CodeOpen = Open;
+    if (!Open && m_UseServer && m_Registered)
+    {
+        std::vector<uint8_t> Packet;
+        CNetWriter w(Packet);
+        w.U8(NetplayMatch::Pkt_Unregister);
+        w.U16(NetplayMatch::Version);
+        w.Str(m_Code);
+        SendDatagramTo(m_Server, Packet.data(), Packet.size());
+        m_Registered = false;
+        NetplayLog("link: connect code %s closed (lobby full or game started)", m_Code.c_str());
+    }
+    else if (Open)
+    {
+        m_LastServerUs = 0; // register again now, asking for the same code
+        m_ServerAskedUs = 0;
+    }
+}
+
+bool CNetplayLink::IsHub()
+{
+    std::lock_guard<std::recursive_mutex> Guard(m_Lock);
+    return !m_Children.empty();
+}
+
+void CNetplayLink::Inject(const NetAddress & From, const uint8_t * Data, size_t Size)
+{
+    std::lock_guard<std::recursive_mutex> Guard(m_Lock);
+    if (m_State == State_Closed || m_State == State_Idle)
+    {
+        return;
+    }
+    HandlePacket(From, Data, Size);
+}
+
+bool CNetplayLink::DispatchToChild(const NetAddress & From, const uint8_t * Data, size_t Size)
+{
+    const uint8_t * Inner = Data;
+    size_t InnerSize = Size;
+    uint32_t Token = 0;
+    bool Relayed = false;
+    if (NetplayMatch::IsMatchPacket(Data, Size))
+    {
+        if (!m_UseServer || From != m_Server || Data[0] != NetplayMatch::Pkt_Relay)
+        {
+            return false; // the hub's own talk with the server
+        }
+        CNetReader r(Data, Size);
+        r.U8();
+        r.U16();
+        Token = r.U32();
+        if (r.Bad() || Token == 0)
+        {
+            return true;
+        }
+        Relayed = true;
+        Inner = Data + 7;
+        InnerSize = Size - 7;
+    }
+    bool Dtls = CNetplayDtls::IsDtlsRecord(Inner, InnerSize);
+    bool Hello = !Dtls && InnerSize >= 5 && Inner[0] == Pkt_Hello;
+    uint32_t SessionId = !Dtls && InnerSize >= 5 ? (uint32_t)Inner[1] | ((uint32_t)Inner[2] << 8) | ((uint32_t)Inner[3] << 16) | ((uint32_t)Inner[4] << 24) : 0;
+
+    CNetplayLink * Target = nullptr;
+    // A child already talking to this player: by the path it uses, or (for
+    // a hello down the other path) by the joiner's session id
+    for (size_t i = 0; i < m_Children.size() && Target == nullptr; i++)
+    {
+        CNetplayLink * Child = m_Children[i];
+        std::lock_guard<std::recursive_mutex> ChildGuard(Child->m_Lock);
+        if (Child->m_State != State_Securing && Child->m_State != State_Connected)
+        {
+            continue;
+        }
+        bool SamePath = Relayed ? (Child->m_Relay && Child->m_RelayToken == Token) : (!Child->m_Relay && Child->m_Peer == From);
+        if (SamePath || (!Dtls && SessionId != 0 && SessionId == Child->m_SessionId))
+        {
+            Target = Child;
+        }
+    }
+    // A new joiner's hello goes to the first free slot
+    for (size_t i = 0; i < m_Children.size() && Target == nullptr && Hello; i++)
+    {
+        CNetplayLink * Child = m_Children[i];
+        std::lock_guard<std::recursive_mutex> ChildGuard(Child->m_Lock);
+        if (Child->m_State == State_Listening)
+        {
+            Target = Child;
+        }
+    }
+    if (Target != nullptr)
+    {
+        Target->Inject(From, Data, Size);
+        return true;
+    }
+    if (Hello && !(m_HideAddress && m_UseServer && !Relayed))
+    {
+        std::vector<uint8_t> Packet;
+        CNetWriter w(Packet);
+        if (Relayed)
+        {
+            w.U8(NetplayMatch::Pkt_Relay);
+            w.U16(NetplayMatch::Version);
+            w.U32(Token);
+        }
+        w.U8(Pkt_Busy);
+        w.U32(SessionId);
+        w.Str("This lobby is full.");
+        m_Sock->SendTo(From, Packet.data(), Packet.size());
+    }
+    return true;
 }
 
 void CNetplayLink::Start()
@@ -120,7 +322,7 @@ void CNetplayLink::ThreadMain()
     while (!m_StopThread)
     {
         // Wait outside the lock so senders are never held up by the receiver
-        m_Socket.Wait(2);
+        WaitForPackets();
         std::lock_guard<std::recursive_mutex> Guard(m_Lock);
         if (m_State == State_Closed || m_State == State_Idle)
         {
@@ -261,6 +463,10 @@ std::string CNetplayLink::ConnectCode()
 
 std::string CNetplayLink::MatchCode()
 {
+    if (m_Hub != nullptr)
+    {
+        return m_Hub->MatchCode();
+    }
     std::lock_guard<std::recursive_mutex> Guard(m_Lock);
     return m_UseServer ? m_Code : std::string();
 }
@@ -274,19 +480,19 @@ std::string CNetplayLink::ServerProblem()
 std::string CNetplayLink::LocalAddress()
 {
     std::vector<std::string> Addresses = NetLocalAddresses();
-    return Addresses.empty() ? std::string() : Addresses[0] + ":" + std::to_string(m_Socket.LocalPort());
+    return Addresses.empty() ? std::string() : Addresses[0] + ":" + std::to_string(m_Sock->LocalPort());
 }
 
 void CNetplayLink::PollServer(double Now)
 {
-    if (!m_UseServer || !m_Dtls)
+    if (!m_UseServer || !m_Dtls || m_Hub != nullptr)
     {
         return;
     }
     if (m_State == State_Listening)
     {
         double Interval = m_Registered ? NetplayMatch::KeepaliveMs * 1000.0 : 1000000.0;
-        if (Now - m_LastServerUs >= Interval)
+        if (m_CodeOpen && Now - m_LastServerUs >= Interval)
         {
             if (m_ServerAskedUs == 0)
             {
@@ -485,6 +691,11 @@ void CNetplayLink::HandleServer(const uint8_t * Data, size_t Size)
         Joiner.RelayToken = Token;
         Joiner.SinceUs = NowUs();
         m_Introduced.push_back(Joiner);
+        for (size_t i = 0; i < m_Children.size(); i++)
+        {
+            std::lock_guard<std::recursive_mutex> ChildGuard(m_Children[i]->m_Lock);
+            m_Children[i]->m_Introduced.push_back(Joiner);
+        }
         m_LastPunchUs = 0; // punch now
         break;
     }
@@ -504,6 +715,15 @@ bool CNetplayLink::CheckPeerFingerprint()
 
 void CNetplayLink::Close(const std::string & Reason)
 {
+    std::vector<CNetplayLink *> Children;
+    {
+        std::lock_guard<std::recursive_mutex> Guard(m_Lock);
+        Children = m_Children;
+    }
+    for (size_t i = 0; i < Children.size(); i++)
+    {
+        Children[i]->Close(Reason);
+    }
     {
         std::lock_guard<std::recursive_mutex> Guard(m_Lock);
         CloseLocked(Reason, true);
@@ -551,7 +771,10 @@ void CNetplayLink::CloseLocked(const std::string & Reason, bool SayBye)
     }
     m_State = State_Closed;
     m_CloseReason = Reason;
-    m_Socket.Close();
+    if (m_Hub == nullptr)
+    {
+        m_Socket.Close();
+    }
     m_Arrived.notify_all();
 }
 
@@ -576,7 +799,7 @@ NetAddress CNetplayLink::PeerAddress()
 uint16_t CNetplayLink::LocalPort()
 {
     std::lock_guard<std::recursive_mutex> Guard(m_Lock);
-    return m_Socket.LocalPort();
+    return m_Sock->LocalPort();
 }
 
 double CNetplayLink::RttMs()
@@ -633,7 +856,7 @@ void CNetplayLink::SendDatagram(const uint8_t * Data, size_t Size)
         SendViaRelay(Data, Size);
         return;
     }
-    m_Socket.SendTo(m_Peer, Data, Size);
+    m_Sock->SendTo(m_Peer, Data, Size);
 }
 
 void CNetplayLink::ReplyTo(const NetAddress & From, const std::vector<uint8_t> & Packet)
@@ -645,7 +868,7 @@ void CNetplayLink::ReplyTo(const NetAddress & From, const std::vector<uint8_t> &
     }
     else
     {
-        m_Socket.SendTo(From, Packet.data(), Packet.size());
+        m_Sock->SendTo(From, Packet.data(), Packet.size());
     }
 }
 
@@ -658,7 +881,7 @@ void CNetplayLink::SendViaRelay(const uint8_t * Data, size_t Size)
     w.U16(NetplayMatch::Version);
     w.U32(m_RelayToken);
     w.Bytes(Data, Size);
-    m_Socket.SendTo(m_Server, Packet.data(), Packet.size());
+    m_Sock->SendTo(m_Server, Packet.data(), Packet.size());
 }
 
 bool CNetplayLink::Relayed()
@@ -669,7 +892,7 @@ bool CNetplayLink::Relayed()
 
 void CNetplayLink::SendDatagramTo(const NetAddress & To, const uint8_t * Data, size_t Size)
 {
-    m_Socket.SendTo(To, Data, Size);
+    m_Sock->SendTo(To, Data, Size);
 }
 
 void CNetplayLink::SendRaw(const std::vector<uint8_t> & Packet)
@@ -851,7 +1074,7 @@ void CNetplayLink::PollLocked(double Now)
             Dropping = true;
         }
     }
-    while (m_State != State_Closed && (Got = m_Socket.RecvFrom(From, Buffer, sizeof(Buffer))) >= 0)
+    while (m_State != State_Closed && m_Hub == nullptr && (Got = m_Socket.RecvFrom(From, Buffer, sizeof(Buffer))) >= 0)
     {
         if (!Simulating)
         {
@@ -954,6 +1177,10 @@ void CNetplayLink::PollLocked(double Now)
 
 void CNetplayLink::HandlePacket(const NetAddress & From, const uint8_t * Data, size_t Size)
 {
+    if (!m_Children.empty() && !m_InRelay && DispatchToChild(From, Data, Size))
+    {
+        return;
+    }
     if (CNetplayDtls::IsDtlsRecord(Data, Size))
     {
         if (!m_Dtls || From != m_Peer || (m_State != State_Securing && m_State != State_Connected))

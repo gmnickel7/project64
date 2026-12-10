@@ -443,7 +443,13 @@ void CNetplayLoop::TimeSyncUpdate()
     }
     if (m_SyncStallTicks > 0 || m_SlowdownUs != 0)
     {
-        Log("timesync,%llu,%.2f,%u,%.0f,ticks ahead / stall ticks / slowdown us", (unsigned long long)m_LiveTick, AheadTicks, m_SyncStallTicks, m_SlowdownUs);
+        // With several joiners the host adds where it stands against each
+        std::string Each;
+        for (size_t p = 0; p < m_Peers.size() && m_Peers.size() > 1; p++)
+        {
+            Each += Format(" P%d %.2f", m_Session->PeerPort(p) + 1, m_Peers[p].Advantage);
+        }
+        Log("timesync,%llu,%.2f,%u,%.0f,ticks ahead / stall ticks / slowdown us%s", (unsigned long long)m_LiveTick, AheadTicks, m_SyncStallTicks, m_SlowdownUs, Each.c_str());
     }
 }
 
@@ -553,8 +559,15 @@ void CNetplayLoop::OnTickStart(uint32_t Buttons[4])
         m_Inputs.InputsForTick(m_Tick, Buttons);
         return;
     }
+    double StartUs = CNetplayLink::NowUs();
+    if (m_StartedTick != 0 && StartUs - m_StartedTickUs > 150000)
+    {
+        // A long gap since the last tick started (a hitch in this game, a
+        // replay or a stall): logged so a freeze can be traced to one side
+        Log("slowtick,%llu,%.1f,,,ms since the last tick started", (unsigned long long)m_LiveTick, (StartUs - m_StartedTickUs) / 1000.0);
+    }
     m_StartedTick = m_LiveTick;
-    m_StartedTickUs = CNetplayLink::NowUs();
+    m_StartedTickUs = StartUs;
 
     // Read the controller after waiting, so the input is as fresh as it can be
     m_Inputs.AddLocalInput(m_Tick, m_Machine.ReadLocalController());

@@ -343,6 +343,7 @@ void CNetplayLobbyDlg::Refresh()
     // Ping: the worst of this player's links. Security code: each link has
     // its own, so the host shows one only while a single player is here.
     double Rtt = 0;
+    std::vector<double> JoinerPings;
     std::string Code;
     if (m_Session && s.PeerPresent)
     {
@@ -353,6 +354,7 @@ void CNetplayLobbyDlg::Refresh()
             if (Link != nullptr)
             {
                 Rtt = (std::max)(Rtt, Link->RttMs());
+                JoinerPings.push_back(Link->RttMs());
                 Code = Slots.size() == 1 ? Link->SecurityCode() : (Link->SecurityCode().empty() ? Code : std::string("each player has their own"));
             }
         }
@@ -374,7 +376,7 @@ void CNetplayLobbyDlg::Refresh()
     {
         Delay.SetCurSel(m_InputDelay - Netplay::InputDelayMin);
     }
-    SetText(IDC_NP_LOBBY_DELAY_SUFFIX, m_IsHost ? std::string(stdstr_f("frames  (suggested %d)", Netplay::InputDelayDefault)) : std::string("frames  (set by host)"));
+    SetText(IDC_NP_LOBBY_DELAY_SUFFIX, m_IsHost ? std::string(stdstr_f("frames  (suggested %d)", Netplay::SuggestedInputDelay(JoinerPings))) : std::string("frames  (set by host)"));
 }
 
 static Netplay::CompatInfo FromPeerInfo(const NetplayPeerInfo & Info)

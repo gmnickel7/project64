@@ -194,6 +194,18 @@ static void TestInputDelay()
     CHECK(ClampInputDelay(-1) == 0);
     CHECK(ClampInputDelay(2) == 2);
     CHECK(ClampInputDelay(99) == InputDelayMax);
+    CHECK(SuggestedInputDelay(std::vector<double>()) == InputDelayDefault);
+    CHECK(SuggestedInputDelay(std::vector<double>(1, 5)) == InputDelayDefault); // same house
+    CHECK(SuggestedInputDelay(std::vector<double>(1, 63)) == 3);                // a two-home match
+    {
+        std::vector<double> Three;
+        Three.push_back(60);
+        Three.push_back(20);
+        Three.push_back(60);
+        CHECK(SuggestedInputDelay(Three) == 5); // joiner to joiner: 60 ms one way
+        Three.push_back(400);
+        CHECK(SuggestedInputDelay(Three) == 6); // capped
+    }
 }
 
 static void TestLobbyState()

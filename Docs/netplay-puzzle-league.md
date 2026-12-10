@@ -1,6 +1,6 @@
 # Pokemon Puzzle League in netplay (v2.1)
 
-Branch `netplay-v2.1-puzzle-league`, cut from `netplay-v2-4p`. Everything in `netplay.md` and `netplay-4p.md` still holds.
+Built on `netplay-v2-4p` and kept in its own pull request until it has been run on a Windows PC. Everything in `netplay.md` and `netplay-4p.md` still holds.
 
 ## Decided
 - Two players only (decided 2026-12-10). The lobby window is unchanged; the host's lobby takes one joiner (`Netplay::MaxPlayersForGame`, `CNetplaySession::SetMaxJoiners(1)`) and a second is told the lobby is full. No 3-4 player work for this game.

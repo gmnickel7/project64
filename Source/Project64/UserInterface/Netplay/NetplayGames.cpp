@@ -513,6 +513,21 @@ void NetplayApplyLockedGfxPlugin()
         g_Settings->SaveString(Plugin_GFX_Default, Netplay::LockedGfxPlugin);
         g_Settings->SaveString(Plugin_GFX_Current, Netplay::LockedGfxPlugin);
     }
+    // Project64-Input (SDL) finds Xbox and other game controllers by itself;
+    // N-Rage doesn't. A copy that ended up on N-Rage goes back to it.
+    const char * StandardInput = "Input\\Project64-Input.dll";
+    std::string Input = g_Settings->LoadStringVal(Plugin_CONT_Current);
+    std::string Lower = Input;
+    for (size_t i = 0; i < Lower.size(); i++)
+    {
+        Lower[i] = (char)tolower((unsigned char)Lower[i]);
+    }
+    CPath PluginDir(CPath(g_Settings->LoadStringVal(Directory_Plugin)).NormalizePath(CPath(CPath::MODULE_DIRECTORY)));
+    if (Lower.find("nrage") != std::string::npos && CPath((const char *)PluginDir, StandardInput).Exists())
+    {
+        g_Settings->SaveString(Plugin_CONT_Current, StandardInput);
+        NetplayLog("start: controller plugin switched from %s to %s", Input.c_str(), StandardInput);
+    }
     NetplayApplyPictureSetting();
 }
 

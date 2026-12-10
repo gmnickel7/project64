@@ -77,6 +77,10 @@ enum StadiumGame
     Game_NotStadium = 0,
     Game_Stadium1 = 1,
     Game_Stadium2 = 2,
+    // v2.1: Pokemon Puzzle League ("PUZZLE LEAGUE N64"). Not a Stadium game;
+    // it shares this list because the list is "the games netplay offers".
+    // Two players only (see MaxPlayersForGame).
+    Game_PuzzleLeague = 3,
 };
 
 struct RomHeaderInfo
@@ -95,6 +99,9 @@ StadiumGame ClassifyStadium(const std::string & InternalName);
 // it saves to SRAM, and netplay only syncs the host's FlashRAM save.
 bool IsNetplayGame(const RomHeaderInfo & Info);
 const char * StadiumGameName(StadiumGame Game);
+// How many players a netplay game takes: 4, except Pokemon Puzzle League,
+// which is a two-player game (the host's lobby takes one joiner)
+int MaxPlayersForGame(StadiumGame Game);
 bool HasRomExtension(const std::string & FileName);
 // "Pokemon Stadium 2 (U)" style name from the header, for the game dropdown.
 std::string RomDisplayName(const RomHeaderInfo & Info);

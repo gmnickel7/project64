@@ -473,6 +473,9 @@ void CNetplayLobbyDlg::StartNetwork()
     if (m_IsHost)
     {
         m_Session.reset(new CNetplaySession(CNetplaySession::Role_Host));
+        // A two-player game (Pokemon Puzzle League) takes one joiner; a
+        // second is told the lobby is full
+        m_Session->SetMaxJoiners(Netplay::MaxPlayersForGame(m_Game.Game) - 1);
         m_Session->Link().SetHideAddress(Hide);
         m_ServerNote.clear();
         // Reopening after Player 2 left keeps the same code, if the server

@@ -32,6 +32,7 @@ Netplay::DialogUnits CNetplayLobbyDlg::Units()
 
 BOOL CNetplayLobbyDlg::OnInitDialog(CWindow /*Focus*/, LPARAM /*InitParam*/)
 {
+    NetplayTheme::Apply(m_hWnd);
     m_Tips.Attach(m_hWnd);
     HICON Icon = LoadIcon(GetModuleHandle(nullptr), MAKEINTRESOURCE(IDI_PJ64_Icon));
     SetIcon(Icon, TRUE);
@@ -39,13 +40,23 @@ BOOL CNetplayLobbyDlg::OnInitDialog(CWindow /*Focus*/, LPARAM /*InitParam*/)
     NetplayMoveOffscreen(m_hWnd);
     NetplayLog("lobby: opened as %s, nickname %s, game %s", m_IsHost ? "host" : "joiner", NetplayNickname().c_str(), m_IsHost ? m_Game.DisplayName.c_str() : "(the host's)");
 
-    LOGFONT LogFont = {0};
-    CFontHandle(GetFont()).GetLogFont(&LogFont);
-    LogFont.lfWeight = FW_BOLD;
-    m_BoldFont.CreateFontIndirect(&LogFont);
-    GetDlgItem(IDC_NP_LOBBY_TITLE).SetFont(m_BoldFont);
-    GetDlgItem(IDC_NP_LOBBY_GAME_LABEL).SetFont(m_BoldFont);
-    GetDlgItem(IDC_NP_LOBBY_SAVE_LABEL).SetFont(m_BoldFont);
+    HFONT Bold = NetplayTheme::Font(m_hWnd, NetplayTheme::Font_Bold);
+    GetDlgItem(IDC_NP_LOBBY_TITLE).SetFont(Bold);
+    GetDlgItem(IDC_NP_LOBBY_GAME_LABEL).SetFont(Bold);
+    GetDlgItem(IDC_NP_LOBBY_SAVE_LABEL).SetFont(Bold);
+    GetDlgItem(IDC_NP_LOBBY_CODE).SetFont(Bold);
+    NetplayTheme::SetCardAccent(m_hWnd, IDC_NP_P1_GROUP, NetplayTheme::PlayerColour(0));
+    NetplayTheme::SetCardAccent(m_hWnd, IDC_NP_P2_GROUP, NetplayTheme::PlayerColour(1));
+    NetplayTheme::SetCardAccent(m_hWnd, IDC_NP_P3_GROUP, NetplayTheme::PlayerColour(2));
+    NetplayTheme::SetCardAccent(m_hWnd, IDC_NP_P4_GROUP, NetplayTheme::PlayerColour(3));
+    NetplayTheme::SetPrimary(m_hWnd, IDC_NP_LOBBY_START);
+    const int MutedIds[] = {IDC_NP_LOBBY_TITLE, IDC_NP_LOBBY_GAME_LABEL, IDC_NP_LOBBY_SAVE_LABEL, IDC_NP_LOBBY_SECURE, IDC_NP_LOBBY_PING,
+                            IDC_NP_LOBBY_PICTURE_LABEL, IDC_NP_LOBBY_DELAY_LABEL, IDC_NP_LOBBY_DELAY_SUFFIX, IDC_NP_P1_PAK, IDC_NP_P2_PAK, IDC_NP_P3_PAK, IDC_NP_P4_PAK};
+    for (int Id : MutedIds)
+    {
+        NetplayTheme::SetTextColour(m_hWnd, Id, NetplayTheme::Colour_Muted);
+    }
+    NetplayTheme::SetTextColour(m_hWnd, IDC_NP_LOBBY_BANNER, NetplayTheme::Colour_AccentHot);
 
     CListViewCtrl Saves(GetDlgItem(IDC_NP_LOBBY_SAVE_LIST));
     Saves.SetExtendedListViewStyle(LVS_EX_FULLROWSELECT | LVS_EX_LABELTIP);

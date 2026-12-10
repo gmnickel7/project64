@@ -49,8 +49,8 @@ enum FontKind
     Font_Title,   // Segoe UI Semibold, 190%
 };
 
-// Player colours for cards, by player index (0-3), like the four N64
-// controller ports: blue, red, green, yellow.
+// Player colours for cards, by player index (0-3): blue and green for
+// players 1 and 2 as in Pokemon Stadium 2, then red and yellow.
 COLORREF PlayerColour(int Player);
 COLORREF Get(Colour Which);
 

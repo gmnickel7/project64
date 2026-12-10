@@ -131,6 +131,9 @@ void CNetplayLobbyDlg::OnSize(UINT /*Type*/, CSize /*Size*/)
     Layout();
 }
 
+// Sent to a joiner the host removes; the joiner shows it as is
+static const char * const RemovedReason = "The host removed you from the lobby.";
+
 static void Place(HWND Dialog, int Id, const Netplay::LayoutRect & r, int ExtraHeight = 0)
 {
     ::SetWindowPos(::GetDlgItem(Dialog, Id), nullptr, r.Left, r.Top, r.Width(), r.Height() + ExtraHeight, SWP_NOZORDER | SWP_NOACTIVATE);
@@ -326,7 +329,12 @@ void CNetplayLobbyDlg::Refresh()
     const int Progress[Netplay::MaxPlayers] = {IDC_NP_P1_PROGRESS, IDC_NP_P2_PROGRESS, IDC_NP_P3_PROGRESS, IDC_NP_P4_PROGRESS};
     for (int i = 0; i < Netplay::MaxPlayers; i++)
     {
+        bool NameChanged = m_Texts[Name[i]] != Cards[i].Name;
         SetText(Name[i], Cards[i].Name);
+        if (NameChanged && m_IsHost && i > 0 && Cards[i].Used)
+        {
+            m_Tips.SetText(GetDlgItem(Name[i]), Cards[i].Name + " (click the name to remove this player from the lobby)");
+        }
         SetText(Pak[i], Cards[i].Used ? "Pak: none (rentals)" : "");
         SetText(Status[i], Cards[i].Status);
         CProgressBarCtrl(GetDlgItem(Progress[i])).SetPos(s.Starting && Cards[i].Used ? 100 : 0);
@@ -553,7 +561,7 @@ void CNetplayLobbyDlg::JoinerLeft(int Slot, const std::string & Reason)
     std::string Name = m_Joiners[Slot].HaveInfo ? m_Joiners[Slot].Info.Nickname : std::string("A player");
     m_Joiners[Slot] = JOINER();
     CombineJoiners();
-    SetBanner(Name + " left (" + Reason + "). Their spot is open again.");
+    SetBanner(Reason.find(RemovedReason) != std::string::npos ? "You removed " + Name + ". Their spot is open again." : Name + " left (" + Reason + "). Their spot is open again.");
 }
 
 void CNetplayLobbyDlg::PeerInfoArrived(int Slot, const NetplayPeerInfo & Info)
@@ -633,6 +641,11 @@ void CNetplayLobbyDlg::PeerLeft(const std::string & Reason)
     if (!m_IsHost)
     {
         // Player 2 goes back to the start screen by itself
+        if (Reason.find(RemovedReason) != std::string::npos)
+        {
+            ReturnToStart(RemovedReason);
+            return;
+        }
         ReturnToStart(WasConnected ? "The host left the lobby (" + Reason + ")" : "Couldn't join: " + Reason);
         return;
     }
@@ -649,6 +662,46 @@ void CNetplayLobbyDlg::ReturnToStart(const std::string & Message)
     m_LeaveMessage = Message;
     m_Result = NetplayLaunch();
     EndDialog(IDCANCEL);
+}
+
+void CNetplayLobbyDlg::OnPlayerNameClick(UINT /*Code*/, int Id, CWindow /*Control*/)
+{
+    // Host: click a joiner's name to remove them (one who can't play, say
+    // with the wrong game, would otherwise block Start until they leave)
+    if (!m_IsHost || !m_Session || m_State.Starting || m_PopupOpen)
+    {
+        return;
+    }
+    const int Name[Netplay::MaxPlayers] = {IDC_NP_P1_NAME, IDC_NP_P2_NAME, IDC_NP_P3_NAME, IDC_NP_P4_NAME};
+    int Card = 0;
+    while (Card < Netplay::MaxPlayers && Name[Card] != Id)
+    {
+        Card++;
+    }
+    std::vector<int> Slots = m_Session->ConnectedSlots();
+    if (Card < 1 || Card >= Netplay::MaxPlayers || (size_t)Card > Slots.size())
+    {
+        return;
+    }
+    int Slot = Slots[Card - 1];
+    const JOINER & j = m_Joiners[Slot];
+    std::string Who = j.HaveInfo && !j.Info.Nickname.empty() ? j.Info.Nickname : std::string("this player");
+    m_PopupOpen = true;
+    int Answer = MessageBox(stdstr("Remove " + Who + " from the lobby?\n\nThey go back to their start screen and can join again.").ToUTF16().c_str(), L"Rollback N64",
+                            MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2);
+    m_PopupOpen = false;
+    // The lobby may have changed while the question was open
+    if (Answer != IDYES || m_State.Starting || !m_Session)
+    {
+        return;
+    }
+    Slots = m_Session->ConnectedSlots();
+    if (std::find(Slots.begin(), Slots.end(), Slot) == Slots.end())
+    {
+        return;
+    }
+    NetplayLog("lobby: host removed the player in slot %d", Slot);
+    m_Session->Kick(Slot, RemovedReason);
 }
 
 void CNetplayLobbyDlg::OnController(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)

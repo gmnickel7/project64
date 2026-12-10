@@ -29,4 +29,4 @@ Branch `netplay-v2-4p`. Everything in `netplay.md` still holds; this file lists 
 
 ## Known costs and next steps
 - Joiner-to-joiner inputs take two hops (through the host), so joiners roll back deeper than the host: in the 4-player real-time test (40 ms each way) joiners re-ran about 4 ticks per rollback, the host about 1.6. Direct joiner-to-joiner links (mesh, as Slippi does for doubles) would cut that if real matches need it.
-- The host has no button to remove a joiner; one who can't play (wrong ROM or version) blocks Start until they leave.
+- The host removes a joiner by clicking their name on a player card (Yes/No question). The joiner goes back to the start screen with "The host removed you from the lobby." and the slot opens again.

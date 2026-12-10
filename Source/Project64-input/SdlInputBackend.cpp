@@ -42,6 +42,7 @@ CSdlInput::CSdlInput(HINSTANCE hinst) :
     m_ConfigDialogOpen(false),
     m_ScanActive(false),
     m_RomOpen(false),
+    m_LastJoystickCount(-1),
     m_MouseAccumX(0),
     m_MouseAccumY(0),
     m_MouseAccumZ(0)
@@ -122,6 +123,16 @@ LRESULT CALLBACK CSdlInput::PumpWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
         if (wParam == kPumpTimerId && self->m_SdlInited)
         {
             SDL_PumpEvents();
+            // A controller that was unplugged and plugged back in (or a
+            // wireless one that dropped out) gets picked up again. Windows'
+            // device message can come before SDL knows the device.
+            const int Count = SDL_NumJoysticks();
+            if (self->m_LastJoystickCount >= 0 && Count != self->m_LastJoystickCount && g_InputPlugin != nullptr)
+            {
+                self->m_LastJoystickCount = Count;
+                g_InputPlugin->DevicesChanged();
+            }
+            self->m_LastJoystickCount = Count;
         }
         return 0;
     case WM_DESTROY:

@@ -572,7 +572,7 @@ void CNetplayLobbyDlg::ShowConnectCode()
                 fclose(File);
             }
         }
-        SetBanner("Send Player 2 the code " + m_Code + ". Your address " + m_DirectAddress + " works too.");
+        SetBanner("Send Player 2 the code " + m_Code + ". (Someone on your own home network can also use " + m_DirectAddress + ".)");
     }
     std::string Problem = m_Session->Link().ServerProblem();
     if (!Problem.empty() && Problem != m_ServerNote)

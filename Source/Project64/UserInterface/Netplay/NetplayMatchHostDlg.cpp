@@ -7,7 +7,7 @@ LRESULT CNetplayPhoto::OnPaint(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lParam
     CPaintDC dc(m_hWnd);
     CRect Box;
     GetClientRect(&Box);
-    dc.FillSolidRect(&Box, ::GetSysColor(COLOR_3DFACE));
+    dc.FillSolidRect(&Box, NetplayTheme::Get(NetplayTheme::Colour_Background));
 
     CBitmap Bitmap = (HBITMAP)::LoadImage(ModuleHelper::GetResourceInstance(), MAKEINTRESOURCE(m_ResourceId), IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION);
     if (Bitmap.IsNull())
@@ -46,6 +46,8 @@ LRESULT CNetplayPhoto::OnPaint(UINT /*uMsg*/, WPARAM /*wParam*/, LPARAM /*lParam
 
 BOOL CNetplayMatchHostDlg::OnInitDialog(CWindow /*Focus*/, LPARAM /*InitParam*/)
 {
+    NetplayTheme::Apply(m_hWnd);
+    NetplayTheme::SetTextColour(m_hWnd, IDC_NP_MATCH_NOTE, NetplayTheme::Colour_Muted);
     m_Photo.SubclassWindow(GetDlgItem(IDC_NP_MATCH_PHOTO));
     m_Photo.SetBitmap(IDB_NETPLAY_PUPPY);
 

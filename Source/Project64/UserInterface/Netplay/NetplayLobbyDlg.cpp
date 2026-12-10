@@ -47,9 +47,11 @@ BOOL CNetplayLobbyDlg::OnInitDialog(CWindow /*Focus*/, LPARAM /*InitParam*/)
     GetDlgItem(IDC_NP_LOBBY_CODE).SetFont(Bold);
     NetplayTheme::SetCardAccent(m_hWnd, IDC_NP_P1_GROUP, NetplayTheme::PlayerColour(0));
     NetplayTheme::SetCardAccent(m_hWnd, IDC_NP_P2_GROUP, NetplayTheme::PlayerColour(1));
+    NetplayTheme::SetCardAccent(m_hWnd, IDC_NP_P3_GROUP, NetplayTheme::PlayerColour(2));
+    NetplayTheme::SetCardAccent(m_hWnd, IDC_NP_P4_GROUP, NetplayTheme::PlayerColour(3));
     NetplayTheme::SetPrimary(m_hWnd, IDC_NP_LOBBY_START);
     const int MutedIds[] = {IDC_NP_LOBBY_TITLE, IDC_NP_LOBBY_GAME_LABEL, IDC_NP_LOBBY_SAVE_LABEL, IDC_NP_LOBBY_SECURE, IDC_NP_LOBBY_PING,
-                            IDC_NP_LOBBY_PICTURE_LABEL, IDC_NP_LOBBY_DELAY_LABEL, IDC_NP_LOBBY_DELAY_SUFFIX, IDC_NP_P1_PAK, IDC_NP_P2_PAK};
+                            IDC_NP_LOBBY_PICTURE_LABEL, IDC_NP_LOBBY_DELAY_LABEL, IDC_NP_LOBBY_DELAY_SUFFIX, IDC_NP_P1_PAK, IDC_NP_P2_PAK, IDC_NP_P3_PAK, IDC_NP_P4_PAK};
     for (int Id : MutedIds)
     {
         NetplayTheme::SetTextColour(m_hWnd, Id, NetplayTheme::Colour_Muted);

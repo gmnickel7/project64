@@ -32,11 +32,13 @@ CNetplayLoop::CNetplayLoop(INetplayMachine & Machine, const std::shared_ptr<CNet
     m_Inputs(Session->LocalPort(), Session->InputDelay(), Session->Players()),
     m_Ended(false),
     m_Unpaced(false),
+    m_MaxRollback(Session->Players() > 2 ? CNetplaySession::MaxRollbackTicksGroup : CNetplaySession::MaxRollbackTicks),
     m_BootScriptEnd(0),
+    m_BootShowing(false),
     m_Tick(0),
     m_LiveTick(0),
     m_SkipDraw(false),
-    m_Ring(SnapshotSlots),
+    m_Ring((size_t)m_MaxRollback + 5),
     m_LastSnapshotTick(0),
     m_Peers(Session->PeerCount()),
     m_HeardInputs(false),
@@ -81,7 +83,7 @@ CNetplayLoop::CNetplayLoop(INetplayMachine & Machine, const std::shared_ptr<CNet
         Peer.MatchedTick = 0;
         m_Session->PeerLink(i).SetTimeoutMs(BootStallLimitMs);
     }
-    Log("start,0,%u,%u,%u,%s vs %s", m_Session->InputDelay(), m_Session->Seed(), (unsigned)CNetplaySession::MaxRollbackTicks,
+    Log("start,0,%u,%u,%u,%s vs %s", m_Session->InputDelay(), m_Session->Seed(), (unsigned)m_MaxRollback,
         m_Session->IsHost() ? "host" : "joiner", m_Session->PeerNickname().c_str());
     if (m_Session->Players() > 2)
     {
@@ -314,14 +316,14 @@ void CNetplayLoop::ForwardIfNeeded()
 
 bool CNetplayLoop::WaitForRemote()
 {
-    if (m_Tick <= m_Inputs.RemoteConfirmed() + CNetplaySession::MaxRollbackTicks)
+    if (m_Tick <= m_Inputs.RemoteConfirmed() + m_MaxRollback)
     {
         return true;
     }
     m_Stalls += 1;
     double StartUs = CNetplayLink::NowUs();
     bool Shown = false;
-    while (m_Tick > m_Inputs.RemoteConfirmed() + CNetplaySession::MaxRollbackTicks)
+    while (m_Tick > m_Inputs.RemoteConfirmed() + m_MaxRollback)
     {
         if (m_Ended || m_Machine.StopRequested())
         {
@@ -633,10 +635,10 @@ void CNetplayLoop::OnTickStart(uint32_t Buttons[4])
     if (Booting)
     {
         // Boot script: everyone's inputs are known, so run as fast as this
-        // machine can and draw only every 6th frame (the sound of the
-        // skipped frames is dropped too, as in a rollback)
+        // machine can: no sound, and only every 6th frame drawn (see
+        // IsResimulating). The VI hook draws right after this returns.
         FillBootScript();
-        m_SkipDraw = (m_LiveTick % 6) != 0;
+        m_BootShowing = (m_LiveTick % 6) == 0;
     }
     else
     {
@@ -693,6 +695,7 @@ void CNetplayLoop::OnTickStart(uint32_t Buttons[4])
 void CNetplayLoop::OnTickEnd()
 {
     m_SkipDraw = false;
+    m_BootShowing = false;
     double SaveStartUs = CNetplayLink::NowUs();
     if (ShouldSnapshot(m_Tick))
     {
@@ -760,7 +763,7 @@ void CNetplayLoop::OnTickEnd()
         // Load the newest snapshot at or before that tick, put the corrected
         // input in place and run forward again to now
         SNAPSHOT * Target = NewestSnapshotAtOrBefore(From);
-        if (Target == nullptr || Target->Tick + CNetplaySession::MaxRollbackTicks + 4 < From)
+        if (Target == nullptr || Target->Tick + m_MaxRollback + 4 < From)
         {
             EndSession(Format("Netplay stopped: a correction for tick %llu came too late to undo.", (unsigned long long)From));
             return;

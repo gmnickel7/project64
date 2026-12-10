@@ -122,6 +122,10 @@ public:
     enum
     {
         MaxRollbackTicks = 7, // Slippi's ROLLBACK_MAX_FRAMES
+        // 3-4 players: joiner-to-joiner inputs take two hops (through the
+        // host), so the window is longer. Linux, 4 players, 80 ms + 10%
+        // loss into everyone, delay 6: stalls ~155 -> ~5 per player.
+        MaxRollbackTicksGroup = 10,
         HashIntervalTicks = 30,
         SaveChunkSize = 1024,
         MaxPlayers = 4,

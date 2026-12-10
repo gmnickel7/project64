@@ -1228,6 +1228,7 @@ int main(int argc, char ** argv)
         {"30 ms lag, jitter and loss", 4, 2, 30, 8, 3, 3000, false},
         {"no delay, 50 ms lag", 4, 0, 50, 5, 1, 2000, false},
         {"real time, 40 ms lag", 4, 2, 40, 8, 2, 900, true},
+        {"real time, very bad links (80 ms, 10% loss), delay 6", 4, 6, 80, 30, 10, 1800, true},
     };
     for (size_t i = 0; i < sizeof(Groups) / sizeof(Groups[0]); i++)
     {

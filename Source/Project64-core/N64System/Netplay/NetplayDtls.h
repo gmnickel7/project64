@@ -36,6 +36,10 @@ public:
     // Makes the key and certificate, so LocalFingerprint() can be given to the
     // connect-code server before the handshake. Start does it if needed.
     bool Prepare(std::string & Error);
+    // Uses the same key and certificate as Source (already prepared), so
+    // every connection a host makes shows the one fingerprint it gave the
+    // connect-code server (4-player lobbies: one connection per joiner)
+    bool PrepareLike(const CNetplayDtls & Source, std::string & Error);
     // Starts the handshake. Send is
     // called for every datagram DTLS wants on the wire.
     bool Start(Role Role, const SENDER & Send, std::string & Error);

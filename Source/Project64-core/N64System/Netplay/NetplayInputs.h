@@ -1,6 +1,6 @@
 #pragma once
-// Input bookkeeping for 2-player rollback, free of emulator and network code
-// so it can be unit tested (Netplay/Tests).
+// Input bookkeeping for rollback with 2 to 4 players, free of emulator and
+// network code so it can be unit tested (Netplay/Tests).
 //
 // Time is counted in VI ticks (60 Hz on NTSC), numbered from 1. A local input
 // read on tick t is used on tick t + delay by both machines. A remote input
@@ -8,8 +8,10 @@
 // (Slippi's rule). When the real input arrives and differs from what a tick
 // already used, that tick is the rollback point.
 //
-// Port 0 is always the host (player 1) and port 1 the joiner (player 2);
-// ports 2 and 3 are unplugged and read as 0.
+// Port 0 is always the host (player 1); the joiners are ports 1 to
+// Players - 1. Ports past the player count are unplugged and read as 0.
+// Each remote port is predicted and confirmed on its own; a tick is final
+// once every port's input for it has arrived.
 #include <stdint.h>
 #include <vector>
 
@@ -24,11 +26,20 @@ public:
         WarmupTicks = 2,
     };
 
-    CNetplayInputs(int LocalPort, uint32_t InputDelay);
+    enum
+    {
+        MaxPlayers = 4,
+    };
+
+    CNetplayInputs(int LocalPort, uint32_t InputDelay, int Players = 2);
 
     int LocalPort() const
     {
         return m_LocalPort;
+    }
+    int Players() const
+    {
+        return m_Players;
     }
     uint32_t InputDelay() const
     {
@@ -45,24 +56,39 @@ public:
     }
     bool LocalInput(uint64_t Tick, uint32_t & Buttons) const;
 
-    // A remote input for a tick (already delayed by the sender). Duplicates and
-    // inputs older than the ring are ignored. Returns false if the input
-    // contradicts one received earlier for the same tick (a broken peer).
-    bool AddRemoteInput(uint64_t Tick, uint32_t Buttons);
-    // Highest tick T such that every remote input up to T has arrived
-    uint64_t RemoteConfirmed() const
+    // A remote player's input for a tick (already delayed by that player).
+    // Duplicates and inputs older than the ring are ignored. Returns false if
+    // the input contradicts one received earlier for the same tick (a broken
+    // peer) or the port is not a remote player's.
+    bool AddRemoteInput(int Port, uint64_t Tick, uint32_t Buttons);
+    // Two players: the other player's port
+    bool AddRemoteInput(uint64_t Tick, uint32_t Buttons)
     {
-        return m_RemoteConfirmed;
+        return AddRemoteInput(m_LocalPort == 0 ? 1 : 0, Tick, Buttons);
     }
-    // Ticks whose inputs are final for both players
+    // Highest tick T such that every remote input (all remote players) up to
+    // T has arrived
+    uint64_t RemoteConfirmed() const;
+    // The same for one port (the local port: LocalLatest)
+    uint64_t RemoteConfirmed(int Port) const;
+    // The remote port whose inputs lag furthest behind (-1 with no remote)
+    int SlowestRemotePort() const;
+    // Ticks whose inputs are final for every player
     uint64_t Confirmed() const
     {
-        return m_RemoteConfirmed < m_LocalLatest ? m_RemoteConfirmed : m_LocalLatest;
+        uint64_t Remote = RemoteConfirmed();
+        return Remote < m_LocalLatest ? Remote : m_LocalLatest;
+    }
+    // A real (not predicted) input of any port, local or remote
+    bool KnownInput(int Port, uint64_t Tick, uint32_t & Buttons) const;
+    bool IsRemotePort(int Port) const
+    {
+        return Port >= 0 && Port < m_Players && Port != m_LocalPort;
     }
 
     // The four controller words for a tick, real or predicted, in port order.
-    // Remembers what was used for the remote player so a later correction can
-    // be detected.
+    // Remembers what was used for each remote player so a later correction
+    // can be detected.
     void InputsForTick(uint64_t Tick, uint32_t Buttons[4]);
 
     // Earliest tick that ran with a wrong prediction since the last call, or 0
@@ -88,17 +114,18 @@ private:
         uint32_t Buttons;
     };
 
-    uint32_t PredictRemote(uint64_t Tick) const;
-    bool FindRemote(uint64_t Tick, uint32_t & Buttons) const;
+    uint32_t PredictRemote(int Port, uint64_t Tick) const;
+    bool FindRemote(int Port, uint64_t Tick, uint32_t & Buttons) const;
 
     int m_LocalPort;
+    int m_Players;
     uint32_t m_Delay;
     uint64_t m_LocalLatest;
-    uint64_t m_RemoteConfirmed;
+    uint64_t m_RemoteConfirmed[MaxPlayers]; // per port; the local port's is unused
     uint64_t m_RollbackFrom;
     uint64_t m_Mispredictions;
     std::vector<SLOT> m_Local;
-    std::vector<SLOT> m_Remote;
-    std::vector<SLOT> m_UsedRemote; // what each simulated tick used for the remote port
+    std::vector<SLOT> m_Remote[MaxPlayers];
+    std::vector<SLOT> m_UsedRemote[MaxPlayers]; // what each simulated tick used for each remote port
     std::vector<uint64_t> m_MispredictedTicks;
 };

@@ -528,7 +528,9 @@ void CNetplayLoop::TimeSyncUpdate()
     }
     else if (AheadUs > 2 * m_PeriodUs + 10000)
     {
-        m_SyncStallTicks = 1;
+        // Far ahead: wait out most of the gap now. One tick per check (every
+        // 30 ticks) never closed a 5-tick gap between hiccups 8 s apart
+        m_SyncStallTicks = (uint32_t)(std::min)(4.0, (std::max)(1.0, AheadTicks - 2));
     }
     else if (AheadUs > 8000)
     {

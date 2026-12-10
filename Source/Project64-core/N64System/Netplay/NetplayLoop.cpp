@@ -98,7 +98,7 @@ void CNetplayLoop::Log(const char * Text, ...)
     m_Machine.LogLine(Buffer);
 }
 
-void CNetplayLoop::EndSession(const std::string & Message)
+void CNetplayLoop::EndSession(const std::string & Message, const char * LeaveReason)
 {
     if (m_Ended)
     {
@@ -107,7 +107,7 @@ void CNetplayLoop::EndSession(const std::string & Message)
     m_Ended = true;
     Log("ended,%llu,%llu,%llu,%llu,%s", (unsigned long long)m_LiveTick, (unsigned long long)m_Rollbacks, (unsigned long long)m_RollbackTicks,
         (unsigned long long)m_Stalls, Message.c_str());
-    m_Session->Leave("the game ended");
+    m_Session->Leave(LeaveReason);
     m_Machine.SessionEnded(Message);
 }
 
@@ -283,6 +283,7 @@ bool CNetplayLoop::WaitForRemote()
         if (!Shown && WaitedMs > 1000)
         {
             Shown = true;
+            m_WaitShown = true;
             m_Machine.ShowStatus(m_HeardInputs ? Format("Netplay: waiting for %s...", Who.c_str()) : Format("Netplay: waiting for %s's game to start...", Who.c_str()));
         }
         if (WaitedMs > (m_HeardInputs ? StallLimitMs : BootStallLimitMs))
@@ -738,11 +739,13 @@ void CNetplayLoop::CompareHashes()
                 if (m_Session->Players() > 2)
                 {
                     EndSession(Format("Netplay stopped: this game and %s's went out of sync at tick %llu (desync). Details are in the netplay log.", m_Session->PlayerName(m_Session->PeerPort(p)).c_str(),
-                                      (unsigned long long)Tick));
+                                      (unsigned long long)Tick),
+                               "the games went out of sync (desync)");
                 }
                 else
                 {
-                    EndSession(Format("Netplay stopped: the two games went out of sync at tick %llu (desync). Details are in the netplay log.", (unsigned long long)Tick));
+                    EndSession(Format("Netplay stopped: the two games went out of sync at tick %llu (desync). Details are in the netplay log.", (unsigned long long)Tick),
+                               "the games went out of sync (desync)");
                 }
                 return;
             }
@@ -765,14 +768,13 @@ void CNetplayLoop::CompareHashes()
 
 void CNetplayLoop::ShowStatus()
 {
-    uint32_t Rollbacks = m_RollbacksThisSecond;
+    // Nothing on screen while playing (fullscreen shows status text over the
+    // game); ping, delay and rollbacks go to the netplay log. Only a
+    // "waiting for..." message is cleared once play goes on.
     m_RollbacksThisSecond = 0;
-    // The worst ping of the links we use
-    double Ping = 0;
-    for (size_t p = 0; p < m_Peers.size(); p++)
+    if (m_WaitShown)
     {
-        Ping = (std::max)(Ping, m_Session->PeerLink(p).RttMs());
+        m_WaitShown = false;
+        m_Machine.ShowStatus("");
     }
-    m_Machine.ShowStatus(Format("Netplay vs %s | ping %.0f ms | delay %u | rollbacks %u/s | ahead %.1f", m_Session->PeerNickname().c_str(), Ping, m_Session->InputDelay(), Rollbacks,
-                                m_LastAdvantage));
 }

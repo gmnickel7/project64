@@ -1,11 +1,13 @@
 #include "stdafx.h"
 
 #include "NetplayGames.h"
+#include <Project64-core/N64System/Netplay/NetplaySocket.h>
 #include <Project64/Settings/UISettings.h>
 #include <shlobj.h>
 #include <shobjidl.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <vector>
 
 bool NetplayTestOffscreen()
 {
@@ -48,6 +50,28 @@ bool NetplayReadGameFile(const std::string & Path, NetplayGameFile & Game)
     Game.Game = Netplay::ClassifyStadium(Info.InternalName);
     Game.DisplayName = Netplay::RomDisplayName(Info);
     return true;
+}
+
+std::string NetplayGameFileHash(const std::string & Path)
+{
+    FILE * File = _wfopen(stdstr(Path).ToUTF16().c_str(), L"rb");
+    if (File == nullptr)
+    {
+        return "";
+    }
+    uint64_t Hash = 14695981039346656037ULL, Size = 0;
+    std::vector<uint8_t> Buffer(1 << 20);
+    size_t Read;
+    while ((Read = fread(Buffer.data(), 1, Buffer.size(), File)) > 0)
+    {
+        for (size_t i = 0; i < Read; i++)
+        {
+            Hash = (Hash ^ Buffer[i]) * 1099511628211ULL;
+        }
+        Size += Read;
+    }
+    fclose(File);
+    return stdstr_f("%016llX-%llu", (unsigned long long)Hash, (unsigned long long)Size);
 }
 
 static std::string WithTrailingSlash(const std::string & Folder)
@@ -370,6 +394,18 @@ static std::string ReadTextFile(const std::string & Path)
 }
 
 // GLideN64 (zilmar-spec build) keeps both ini files next to its DLL
+static std::string GlidenFolder()
+{
+    CPath PluginDir(CPath(g_Settings->LoadStringVal(Directory_Plugin)).NormalizePath(CPath(CPath::MODULE_DIRECTORY)));
+    CPath Dll((const char *)PluginDir, Netplay::LockedGfxPlugin);
+    std::string Folder = Dll.GetDriveDirectory();
+    if (!Folder.empty() && Folder[Folder.size() - 1] != '\\')
+    {
+        Folder += '\\';
+    }
+    return Folder;
+}
+
 static std::string LocalGlidenSyncProblem(const NetplayGameFile & Game)
 {
     // Testing frame buffer copies on purpose (with PJ64_NETPLAY_HASH_SKIP)
@@ -378,13 +414,7 @@ static std::string LocalGlidenSyncProblem(const NetplayGameFile & Game)
     {
         return "";
     }
-    CPath PluginDir(CPath(g_Settings->LoadStringVal(Directory_Plugin)).NormalizePath(CPath(CPath::MODULE_DIRECTORY)));
-    CPath Dll((const char *)PluginDir, Netplay::LockedGfxPlugin);
-    std::string Folder = Dll.GetDriveDirectory();
-    if (!Folder.empty() && Folder[Folder.size() - 1] != '\\')
-    {
-        Folder += '\\';
-    }
+    std::string Folder = GlidenFolder();
     return Netplay::GlidenSyncProblem(ReadTextFile(Folder + "GLideN64.ini"), ReadTextFile(Folder + "GLideN64.custom.ini"), Game.Header.InternalName);
 }
 
@@ -482,6 +512,29 @@ void NetplayApplyLockedGfxPlugin()
     {
         g_Settings->SaveString(Plugin_GFX_Default, Netplay::LockedGfxPlugin);
         g_Settings->SaveString(Plugin_GFX_Current, Netplay::LockedGfxPlugin);
+    }
+    NetplayApplyPictureSetting();
+}
+
+void NetplayApplyPictureSetting()
+{
+    // Stadium 2 draws its menu buttons from strips; above the N64's own
+    // resolution GLideN64 leaves a 1-pixel dark seam under each one (none of
+    // its texrect fixes help, checked 2026-12-10). Rendering at N64 resolution
+    // removes it but is softer. Each player picks (lobby "Picture"); it only
+    // changes the picture, not the game, so the players needn't match.
+    std::string CustomIni = GlidenFolder() + "GLideN64.custom.ini";
+    if (!CPath(CustomIni).Exists())
+    {
+        return;
+    }
+    const char * Section = "POKEMON%20STADIUM%202";
+    const char * Want = UISettingsLoadBool(Netplay_NativeResolution) ? "1" : "0";
+    char Value[16] = {0};
+    GetPrivateProfileStringA(Section, "frameBufferEmulation\\nativeResFactor", "", Value, sizeof(Value), CustomIni.c_str());
+    if (strcmp(Value, Want) != 0 && WritePrivateProfileStringA(Section, "frameBufferEmulation\\nativeResFactor", Want, CustomIni.c_str()))
+    {
+        NetplayLog("picture: %s", Want[0] == '1' ? "N64 resolution" : "sharp");
     }
 }
 

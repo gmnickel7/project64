@@ -83,6 +83,10 @@ void RegisterUISettings(void)
     AddUISetting(Netplay_GameDir, new CSettingTypeApplication("Netplay", "Game Folder", ""));
     AddUISetting(Netplay_LastFileDir, new CSettingTypeApplication("Netplay", "Last File Folder", ""));
     AddUISetting(Netplay_LastGameFile, new CSettingTypeApplication("Netplay", "Last Game", ""));
+    // The last game's file hash: it is picked again next launch only if unchanged
+    AddUISetting(Netplay_LastGameHash, new CSettingTypeApplication("Netplay", "Last Game Hash", ""));
+    // A game opened as a single file (outside the games folder)
+    AddUISetting(Netplay_LastOpenedFile, new CSettingTypeApplication("Netplay", "Last Opened File", ""));
     AddUISetting(Netplay_InputDelay, new CSettingTypeApplication("Netplay", "Input Delay", (uint32_t)Netplay::InputDelayDefault));
     // The project's own connect-code server (new key, so an empty value saved
     // before the server existed doesn't hide it)
@@ -91,6 +95,7 @@ void RegisterUISettings(void)
     AddUISetting(Netplay_HideAddress, new CSettingTypeApplication("Netplay", "Hide My Address", false));
     AddUISetting(Netplay_RestoreSettings, new CSettingTypeApplication("Netplay", "Restore Game Settings", ""));
     AddUISetting(Netplay_ControllerSetUp, new CSettingTypeApplication("Netplay", "Controller Set Up", false));
+    AddUISetting(Netplay_NativeResolution, new CSettingTypeApplication("Netplay", "N64 Resolution", true));
 }
 
 float DPIScale(void)

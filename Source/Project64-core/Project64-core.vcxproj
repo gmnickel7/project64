@@ -89,6 +89,7 @@
     <ClCompile Include="N64System\N64Rom.cpp" />
     <ClCompile Include="N64System\N64System.cpp" />
     <ClCompile Include="N64System\N64SystemRollback.cpp" />
+    <ClCompile Include="N64System\Rollback\ResearchTrace.cpp" />
     <ClCompile Include="N64System\Rollback\RollbackSyncTest.cpp" />
     <ClCompile Include="N64System\Netplay\NetplayDriver.cpp" />
     <ClCompile Include="N64System\Netplay\NetplayDtls.cpp">
@@ -237,6 +238,7 @@
     <ClInclude Include="N64System\Netplay\NetplayWire.h" />
     <ClInclude Include="N64System\Rollback\RollbackDriver.h" />
     <ClInclude Include="N64System\Rollback\RollbackProfile.h" />
+    <ClInclude Include="N64System\Rollback\ResearchTrace.h" />
     <ClInclude Include="N64System\Rollback\RollbackSyncTest.h" />
     <ClInclude Include="N64System\Rollback\StateStream.h" />
     <ClInclude Include="N64System\N64Types.h" />

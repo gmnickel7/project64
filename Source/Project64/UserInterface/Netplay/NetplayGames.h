@@ -24,6 +24,8 @@ struct NetplayLaunch
 };
 
 bool NetplayReadGameFile(const std::string & Path, NetplayGameFile & Game);
+// A hash of the whole file (64-bit FNV-1a plus its size), "" if it can't be read
+std::string NetplayGameFileHash(const std::string & Path);
 // Lists the netplay games (Pokemon Stadium 2 for now) in a folder (not its subfolders, guess).
 NetplayGameList NetplayScanGameFolder(const std::string & Folder);
 bool NetplayFolderExists(const std::string & Folder);
@@ -56,6 +58,8 @@ void NetplayApplySessionSettings(const NetplayGameFile & Game, const std::vector
 void NetplayRestoreSessionSettings();
 // Puts the locked graphics plugin in place for both players.
 void NetplayApplyLockedGfxPlugin();
+// Writes the lobby's Picture choice into GLideN64's Stadium 2 settings
+void NetplayApplyPictureSetting();
 
 // Unattended test runs (two copies on one PC): the environment variable
 // PJ64_NETPLAY_AUTO="host" hosts with the remembered game, "join:ADDRESS"

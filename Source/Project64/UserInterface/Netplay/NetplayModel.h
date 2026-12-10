@@ -90,9 +90,10 @@ struct RomHeaderInfo
 // Reads the 64 byte N64 header in any byte order (.z64, .v64, .n64).
 bool ParseRomHeader(const uint8_t * Data, size_t Length, RomHeaderInfo & Info);
 StadiumGame ClassifyStadium(const std::string & InternalName);
-// Netplay only offers Pokemon Stadium 2 until the app works well (decided
-// 2026-12-08). Stadium 1 is still recognised so it can be turned back on here.
-bool IsNetplayGame(StadiumGame Game);
+// Games netplay offers: Pokemon Stadium 2, and since v1.5 Pokemon Stadium
+// (aimed at its minigames). The Japanese "POKEMON STADIUM" (1998) is left out:
+// it saves to SRAM, and netplay only syncs the host's FlashRAM save.
+bool IsNetplayGame(const RomHeaderInfo & Info);
 const char * StadiumGameName(StadiumGame Game);
 bool HasRomExtension(const std::string & FileName);
 // "Pokemon Stadium 2 (U)" style name from the header, for the game dropdown.

@@ -31,15 +31,6 @@ void CNetplayTips::SetText(HWND Control, const std::string & Text)
     }
 }
 
-static void CreateScaledFont(CFont & Font, HWND Dialog, int Percent, bool Bold)
-{
-    LOGFONT LogFont = {0};
-    CFontHandle(CWindow(Dialog).GetFont()).GetLogFont(&LogFont);
-    LogFont.lfHeight = LogFont.lfHeight * Percent / 100;
-    LogFont.lfWeight = Bold ? FW_BOLD : FW_NORMAL;
-    Font.CreateFontIndirect(&LogFont);
-}
-
 NetplayLaunch CNetplayStartScreen::Run()
 {
     // The netplay windows use the link, tab, list and progress controls
@@ -73,12 +64,18 @@ static std::string WindowsVersion()
 
 BOOL CNetplayStartScreen::OnInitDialog(CWindow /*Focus*/, LPARAM /*InitParam*/)
 {
+    NetplayTheme::Apply(m_hWnd);
     m_Tips.Attach(m_hWnd);
-    CreateScaledFont(m_TitleFont, m_hWnd, 180, true);
-    CreateScaledFont(m_BigButtonFont, m_hWnd, 150, true);
-    GetDlgItem(IDC_NP_TITLE).SetFont(m_TitleFont);
-    GetDlgItem(IDC_NP_HOST).SetFont(m_BigButtonFont);
-    GetDlgItem(IDC_NP_JOIN).SetFont(m_BigButtonFont);
+    GetDlgItem(IDC_NP_TITLE).SetFont(NetplayTheme::Font(m_hWnd, NetplayTheme::Font_Title));
+    GetDlgItem(IDC_NP_HOST).SetFont(NetplayTheme::Font(m_hWnd, NetplayTheme::Font_Heading));
+    GetDlgItem(IDC_NP_JOIN).SetFont(NetplayTheme::Font(m_hWnd, NetplayTheme::Font_Heading));
+    NetplayTheme::SetPrimary(m_hWnd, IDC_NP_HOST);
+    NetplayTheme::SetPrimary(m_hWnd, IDC_NP_JOIN);
+    NetplayTheme::SetTextColour(m_hWnd, IDC_NP_SUBTITLE, NetplayTheme::Colour_Muted);
+    NetplayTheme::SetTextColour(m_hWnd, IDC_NP_PLAYING_AS, NetplayTheme::Colour_Muted);
+    NetplayTheme::SetTextColour(m_hWnd, IDC_NP_START_NICK_HINT, NetplayTheme::Colour_Muted);
+    NetplayTheme::SetTextColour(m_hWnd, IDC_NP_GAME_LABEL, NetplayTheme::Colour_Muted);
+    NetplayTheme::SetTextColour(m_hWnd, IDC_NP_FOLDER_LABEL, NetplayTheme::Colour_Muted);
 
     HICON Icon = LoadIcon(GetModuleHandle(nullptr), MAKEINTRESOURCE(IDI_PJ64_Icon));
     SetIcon(Icon, TRUE);
@@ -526,6 +523,8 @@ void CNetplayStartScreen::OnQuit(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)
 
 BOOL CNetplayJoinDlg::OnInitDialog(CWindow /*Focus*/, LPARAM /*InitParam*/)
 {
+    NetplayTheme::Apply(m_hWnd);
+    NetplayTheme::SetTextColour(m_hWnd, IDC_NP_JOIN_HINT, NetplayTheme::Colour_Warning);
     CEdit(GetDlgItem(IDC_NP_JOIN_CODE)).LimitText(64);
     GetDlgItem(IDC_NP_JOIN_CODE).SetFocus();
     return FALSE;

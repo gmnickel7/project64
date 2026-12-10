@@ -484,8 +484,10 @@ void PaintFrame(HWND Window)
     ::GetWindowRect(Window, &r);
     ::OffsetRect(&r, -r.left, -r.top);
     bool Focused = ::GetFocus() == Window && IsClass(Window, L"Edit");
-    COLORREF Edge = NetplayTheme::Get(!::IsWindowEnabled(Window) ? NetplayTheme::Colour_Border : Focused ? NetplayTheme::Colour_Accent
-                                                                                                         : NetplayTheme::Colour_InputBorder);
+    // Progress bars blend into their card: the track is the border colour
+    bool Progress = IsClass(Window, L"msctls_progress32");
+    COLORREF Edge = NetplayTheme::Get(!::IsWindowEnabled(Window) || Progress ? NetplayTheme::Colour_Border : Focused ? NetplayTheme::Colour_Accent
+                                                                                                                     : NetplayTheme::Colour_InputBorder);
     ::FrameRect(dc, &r, SolidBrush(Edge));
     if ((ExStyle & WS_EX_CLIENTEDGE) != 0)
     {
@@ -814,6 +816,8 @@ void NetplayTheme::Apply(HWND Dialog, bool Page)
         else if (_wcsicmp(Class, L"SysListView32") == 0)
         {
             ::SetWindowTheme(Child, L"DarkMode_Explorer", nullptr);
+            // Dark filler right of the last column (custom draw covers the rest)
+            ::SetWindowTheme((HWND)::SendMessageW(Child, LVM_GETHEADER, 0, 0), L"DarkMode_ItemsView", nullptr);
             ::SendMessageW(Child, LVM_SETBKCOLOR, 0, Get(Colour_Input));
             ::SendMessageW(Child, LVM_SETTEXTBKCOLOR, 0, Get(Colour_Input));
             ::SendMessageW(Child, LVM_SETTEXTCOLOR, 0, Get(Colour_Text));
@@ -829,7 +833,7 @@ void NetplayTheme::Apply(HWND Dialog, bool Page)
         {
             ::SetWindowTheme(Child, L"", L"");
             ::SendMessageW(Child, PBM_SETBARCOLOR, 0, Get(Colour_Accent));
-            ::SendMessageW(Child, PBM_SETBKCOLOR, 0, Get(Colour_Input));
+            ::SendMessageW(Child, PBM_SETBKCOLOR, 0, Get(Colour_Border));
             ::SetWindowSubclass(Child, FrameProc, SubclassId, 0);
         }
         else if (_wcsicmp(Class, L"SysLink") == 0)

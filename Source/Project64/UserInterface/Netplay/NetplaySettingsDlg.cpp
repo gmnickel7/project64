@@ -7,8 +7,21 @@
 
 #pragma comment(lib, "uxtheme.lib")
 
+// "Audio plugin: Name", without saying "plugin" twice when the plugin's own
+// name already does ("Project64 audio plugin: Dev-4.0")
+static std::string PluginLabel(const char * Label, const std::string & Name)
+{
+    std::string Lower = Name;
+    for (char & c : Lower)
+    {
+        c = (char)tolower((unsigned char)c);
+    }
+    return Lower.find("plugin") != std::string::npos ? Name : Label + Name;
+}
+
 BOOL CNetplaySettingsDlg::OnInitDialog(CWindow /*Focus*/, LPARAM /*InitParam*/)
 {
+    NetplayTheme::Apply(m_hWnd);
     CTabCtrl Tabs(GetDlgItem(IDC_NP_SETTINGS_TABS));
     const wchar_t * Names[] = {L"Controls", L"Audio", L"Video", L"Netplay"};
     for (int i = 0; i < 4; i++)
@@ -28,15 +41,15 @@ BOOL CNetplaySettingsDlg::OnInitDialog(CWindow /*Focus*/, LPARAM /*InitParam*/)
     Tabs.AdjustRect(FALSE, &Area);
     for (int i = 0; i < 4; i++)
     {
-        EnableThemeDialogTexture(m_Pages[i], ETDT_ENABLETAB);
+        NetplayTheme::Apply(m_Pages[i], true);
         ::SetWindowPos(m_Pages[i], Tabs, Area.left, Area.top, Area.Width(), Area.Height(), SWP_NOACTIVATE);
     }
 
     // Controls
-    m_Controls.GetDlgItem(IDC_NP_CONTROLS_PLUGIN).SetWindowText(stdstr("Controller plugin: " + PluginName(PLUGIN_TYPE_CONTROLLER)).ToUTF16().c_str());
+    m_Controls.GetDlgItem(IDC_NP_CONTROLS_PLUGIN).SetWindowText(stdstr(PluginLabel("Controller plugin: ", PluginName(PLUGIN_TYPE_CONTROLLER))).ToUTF16().c_str());
 
     // Audio
-    m_Audio.GetDlgItem(IDC_NP_AUDIO_PLUGIN).SetWindowText(stdstr("Audio plugin: " + PluginName(PLUGIN_TYPE_AUDIO)).ToUTF16().c_str());
+    m_Audio.GetDlgItem(IDC_NP_AUDIO_PLUGIN).SetWindowText(stdstr(PluginLabel("Audio plugin: ", PluginName(PLUGIN_TYPE_AUDIO))).ToUTF16().c_str());
 
     // Video: the plugin itself is locked so both players match
     std::string VideoText = std::string("Graphics plugin: ") + Netplay::LockedGfxPluginName + ". Both players use the same graphics plugin, so it can't be changed here.";
@@ -60,6 +73,15 @@ BOOL CNetplaySettingsDlg::OnInitDialog(CWindow /*Focus*/, LPARAM /*InitParam*/)
     Port.LimitText(5);
     Port.SetWindowText(stdstr_f("%u", UISettingsLoadDword(Netplay_DirectPort)).ToUTF16().c_str());
     CButton(m_Netplay.GetDlgItem(IDC_NP_HIDE_IP)).SetCheck(UISettingsLoadBool(Netplay_HideAddress) ? BST_CHECKED : BST_UNCHECKED);
+
+    const int MutedIds[] = {IDC_NP_NICK_HINT, IDC_NP_DELAY_HINT_S, IDC_NP_SERVER_HINT, IDC_NP_HIDE_IP_HINT};
+    for (int Id : MutedIds)
+    {
+        NetplayTheme::SetTextColour(m_Netplay, Id, NetplayTheme::Colour_Muted);
+    }
+    NetplayTheme::SetTextColour(m_Controls, IDC_NP_CONTROLS_PAK_INFO, NetplayTheme::Colour_Muted);
+    NetplayTheme::SetTextColour(m_Audio, IDC_NP_AUDIO_INFO, NetplayTheme::Colour_Muted);
+    NetplayTheme::SetTextColour(m_Video, IDC_NP_VIDEO_INFO, NetplayTheme::Colour_Muted);
 
     ShowPage(0);
     return TRUE;

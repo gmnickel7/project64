@@ -6,6 +6,7 @@
 #include <Project64-core/N64System/Netplay/NetplaySession.h>
 #include <Project64/UserInterface/Netplay/NetplayGames.h>
 #include <Project64/UserInterface/Netplay/NetplayResource.h>
+#include <Project64/UserInterface/Netplay/NetplayTheme.h>
 #include <map>
 #include <memory>
 
@@ -108,7 +109,6 @@ private:
     NetplayGameFile m_SingleFile;
     NetplayLaunch m_Launch;
     bool m_FixingNickname = false;
-    CFont m_TitleFont, m_BigButtonFont;
     CNetplayTips m_Tips;
 };
 
@@ -342,5 +342,4 @@ private:
     std::string m_LeaveMessage;
     CNetplayTips m_Tips;
     std::map<int, std::string> m_Texts;
-    CFont m_BoldFont;
 };

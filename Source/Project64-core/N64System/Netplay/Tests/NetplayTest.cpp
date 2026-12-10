@@ -1101,6 +1101,24 @@ static void RunGroupScenario(const char * Name, int Players, uint32_t Delay, dou
     CHECK(Different == 0);
 }
 
+// Boot script (Stadium 2): the first ticks press player 1's pad through to
+// the mode menu on every machine, fast-forwarded; then the players take over
+static void TestBootScript()
+{
+    CHECK(CNetplayLoop::BootScriptButtons(0, 604) == 0 && CNetplayLoop::BootScriptButtons(0, 605) == 0x80 && CNetplayLoop::BootScriptButtons(0, 614) == 0x80 &&
+          CNetplayLoop::BootScriptButtons(0, 615) == 0);
+    CHECK(CNetplayLoop::BootScriptButtons(0, 910) == 0x10 && CNetplayLoop::BootScriptButtons(0, 1080) == 0x80 && CNetplayLoop::BootScriptButtons(0, 1175) == 0x80);
+    CHECK(CNetplayLoop::BootScriptButtons(1, 605) == 0 && CNetplayLoop::BootScriptButtons(3, 910) == 0);
+    setenv("PJ64_NETPLAY_BOOT_SKIP", "1", 1);
+    std::chrono::steady_clock::time_point Start = std::chrono::steady_clock::now();
+    // Real time: 1360 boot ticks would take 22.7 s at 60 per second
+    RunGroupScenario("boot script, real time, 30 ms lag", 3, 2, 30, 5, 1, CNetplayLoop::StadiumBootScriptTicks + 300, true);
+    double Seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - Start).count();
+    printf("  took %.1f s (300 ticks after the script are real time: 5 s)\n", Seconds);
+    CHECK(Seconds < 15);
+    unsetenv("PJ64_NETPLAY_BOOT_SKIP");
+}
+
 // 3 players, one of whom diverges: the host catches it and names them, and
 // everyone's game ends
 static void TestGroupDesync()
@@ -1230,6 +1248,32 @@ static void TestGroupFreeze(int Frozen)
     }
 }
 
+static void TestDeadLinkEnds()
+{
+    // The connection goes away for good mid-game (every packet lost after the
+    // first second): both sides must end with a message, not wait forever
+    printf("Session: the connection dies mid-game\n");
+    SessionPair Pair;
+    if (!Connect(Pair, 2, 0, 0, 0))
+    {
+        CHECK(!"connect");
+        return;
+    }
+    Pair.Host->Link().SetSpikes(1, 0, 1200);
+    Pair.Joiner->Link().SetSpikes(1, 0, 1200);
+    CFakeMachine HostMachine("host", 1), JoinMachine("joiner", 1);
+    SIDE Host = {&HostMachine, Pair.Host, 100000000, true, nullptr, true, 0, 0};
+    SIDE Joiner = {&JoinMachine, Pair.Joiner, 100000000, true, nullptr, true, 0, 0};
+    std::chrono::steady_clock::time_point Start = std::chrono::steady_clock::now();
+    std::thread JoinThread(PlaySide, &Joiner);
+    PlaySide(&Host);
+    JoinThread.join();
+    double Seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - Start).count();
+    printf("  ended after %.1f s\n  host: %s\n  joiner: %s\n", Seconds, HostMachine.m_EndText.c_str(), JoinMachine.m_EndText.c_str());
+    CHECK(!HostMachine.m_EndText.empty() && !JoinMachine.m_EndText.empty());
+    CHECK(Seconds < 20);
+}
+
 int main(int argc, char ** argv)
 {
     bool Quick = argc > 1 && strcmp(argv[1], "quick") == 0;
@@ -1238,6 +1282,7 @@ int main(int argc, char ** argv)
     TestDtls();
     TestLinkAndLobby();
     TestConnectCode();
+    TestDeadLinkEnds();
     const Scenario Scenarios[] = {
         {"LAN", 2, 1, 0, 0, 3000, false},
         {"no delay, 30 ms lag", 0, 30, 0, 0, 3000, false},
@@ -1276,6 +1321,7 @@ int main(int argc, char ** argv)
         {"30 ms lag, jitter and loss", 4, 2, 30, 8, 3, 3000, false},
         {"no delay, 50 ms lag", 4, 0, 50, 5, 1, 2000, false},
         {"real time, 40 ms lag", 4, 2, 40, 8, 2, 900, true},
+        {"real time, very bad links (80 ms, 10% loss), delay 6", 4, 6, 80, 30, 10, 1800, true},
     };
     for (size_t i = 0; i < sizeof(Groups) / sizeof(Groups[0]); i++)
     {
@@ -1287,6 +1333,13 @@ int main(int argc, char ** argv)
         RunGroupScenario(Groups[i].Name, Groups[i].Players, Groups[i].Delay, Groups[i].LagMs, Groups[i].JitterMs, Groups[i].LossPercent, Groups[i].Ticks, Groups[i].Paced);
     }
     TestGroupWithCode(Quick);
+    {
+        const char * Only = getenv("NETPLAY_TEST_ONLY");
+        if (Only == nullptr || strstr("boot script", Only) != nullptr)
+        {
+            TestBootScript();
+        }
+    }
     TestGroupDesync();
     TestGroupFreeze(0);
     TestGroupFreeze(2);

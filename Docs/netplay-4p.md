@@ -30,3 +30,8 @@ Branch `netplay-v2-4p`. Everything in `netplay.md` still holds; this file lists 
 ## Known costs and next steps
 - Joiner-to-joiner inputs take two hops (through the host), so joiners roll back deeper than the host: in the 4-player real-time test (40 ms each way) joiners re-ran about 4 ticks per rollback, the host about 1.6. Direct joiner-to-joiner links (mesh, as Slippi does for doubles) would cut that if real matches need it.
 - The host removes a joiner by clicking their name on a player card (Yes/No question). The joiner goes back to the start screen with "The host removed you from the lobby." and the slot opens again.
+
+## Boot script (Pokemon Stadium 2, US)
+- Every player's game presses player 1's pad through the boot to the White City mode menu (A at tick 605 skips the intro, Start at 907, A at 1076 on the Game Pak Check, A at 1171 picks White City; each held 10 ticks). Mapped from a recording on the test PC.
+- The script's inputs are known everywhere, so ticks 1-1359 need no prediction: they run unpaced and draw 1 frame in 6. Time sync restarts at tick 1360, when the players' controllers take over.
+- The lobby turns it on when the game is Stadium 2 with country code E. `PJ64_NETPLAY_BOOT_SKIP=0` or `1` overrides (tests). The pad is still read during the script, so input recordings stay in step.

@@ -95,6 +95,7 @@ void RegisterUISettings(void)
     AddUISetting(Netplay_HideAddress, new CSettingTypeApplication("Netplay", "Hide My Address", false));
     AddUISetting(Netplay_RestoreSettings, new CSettingTypeApplication("Netplay", "Restore Game Settings", ""));
     AddUISetting(Netplay_ControllerSetUp, new CSettingTypeApplication("Netplay", "Controller Set Up", false));
+    AddUISetting(Netplay_NativeResolution, new CSettingTypeApplication("Netplay", "N64 Resolution", true));
 }
 
 float DPIScale(void)

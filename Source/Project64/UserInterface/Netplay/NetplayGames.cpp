@@ -513,21 +513,28 @@ void NetplayApplyLockedGfxPlugin()
         g_Settings->SaveString(Plugin_GFX_Default, Netplay::LockedGfxPlugin);
         g_Settings->SaveString(Plugin_GFX_Current, Netplay::LockedGfxPlugin);
     }
-    // Stadium 2 draws its menu boxes from pieces that are half a pixel apart:
-    // above the N64's own resolution GLideN64 shows thin black lines between
-    // them unless "Fix black lines between 2D elements" is forced (2). Only
-    // changes the picture, not the game, so both players needn't match.
+    NetplayApplyPictureSetting();
+}
+
+void NetplayApplyPictureSetting()
+{
+    // Stadium 2 draws its menu buttons from strips; above the N64's own
+    // resolution GLideN64 leaves a 1-pixel dark seam under each one (none of
+    // its texrect fixes help, checked 2026-12-10). Rendering at N64 resolution
+    // removes it but is softer. Each player picks (lobby "Picture"); it only
+    // changes the picture, not the game, so the players needn't match.
     std::string CustomIni = GlidenFolder() + "GLideN64.custom.ini";
-    const char * Section = "POKEMON%20STADIUM%202";
-    const char * Key = "graphics2D\\correctTexrectCoords";
-    char Value[16] = {0};
-    if (CPath(CustomIni).Exists())
+    if (!CPath(CustomIni).Exists())
     {
-        GetPrivateProfileStringA(Section, Key, "", Value, sizeof(Value), CustomIni.c_str());
-        if (strcmp(Value, "2") != 0 && WritePrivateProfileStringA(Section, Key, "2", CustomIni.c_str()))
-        {
-            NetplayLog("start: GLideN64 now fixes black lines between 2D elements for Stadium 2");
-        }
+        return;
+    }
+    const char * Section = "POKEMON%20STADIUM%202";
+    const char * Want = UISettingsLoadBool(Netplay_NativeResolution) ? "1" : "0";
+    char Value[16] = {0};
+    GetPrivateProfileStringA(Section, "frameBufferEmulation\\nativeResFactor", "", Value, sizeof(Value), CustomIni.c_str());
+    if (strcmp(Value, Want) != 0 && WritePrivateProfileStringA(Section, "frameBufferEmulation\\nativeResFactor", Want, CustomIni.c_str()))
+    {
+        NetplayLog("picture: %s", Want[0] == '1' ? "N64 resolution" : "sharp");
     }
 }
 

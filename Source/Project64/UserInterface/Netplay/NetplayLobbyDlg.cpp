@@ -60,6 +60,13 @@ BOOL CNetplayLobbyDlg::OnInitDialog(CWindow /*Focus*/, LPARAM /*InitParam*/)
     Delay.SetCurSel(m_InputDelay - Netplay::InputDelayMin);
     Delay.EnableWindow(m_IsHost);
 
+    // Each player's own choice: it only changes the picture
+    CComboBox Picture(GetDlgItem(IDC_NP_LOBBY_PICTURE_COMBO));
+    Picture.AddString(L"N64 resolution");
+    Picture.AddString(L"Sharp");
+    Picture.SetCurSel(UISettingsLoadBool(Netplay_NativeResolution) ? 0 : 1);
+    m_Tips.SetText(Picture, "N64 resolution: no thin lines under menu buttons, a bit softer. Sharp: crisper, with thin lines under menu buttons.");
+
     for (int p = 0; p < 2; p++)
     {
         CProgressBarCtrl(GetDlgItem(p == 0 ? IDC_NP_P1_PROGRESS : IDC_NP_P2_PROGRESS)).SetRange(0, 100);
@@ -157,6 +164,8 @@ void CNetplayLobbyDlg::Layout()
     }
     Place(m_hWnd, IDC_NP_LOBBY_GAME_LABEL, L.GameLabel);
     Place(m_hWnd, IDC_NP_LOBBY_GAME_NAME, L.GameName);
+    Place(m_hWnd, IDC_NP_LOBBY_PICTURE_LABEL, L.PictureLabel);
+    Place(m_hWnd, IDC_NP_LOBBY_PICTURE_COMBO, L.PictureCombo, u.Y(40));
     Place(m_hWnd, IDC_NP_LOBBY_ROM_CHECK, L.RomCheck);
     Place(m_hWnd, IDC_NP_LOBBY_SAVE_LABEL, L.SaveLabel);
     Place(m_hWnd, IDC_NP_LOBBY_SAVE_LIST, L.SaveList);
@@ -279,6 +288,7 @@ void CNetplayLobbyDlg::Refresh()
     GetDlgItem(IDC_NP_LOBBY_START).EnableWindow(Netplay::CanStartGame(s));
     GetDlgItem(IDC_NP_LOBBY_START).ShowWindow(m_IsHost ? SW_SHOW : SW_HIDE);
     GetDlgItem(IDC_NP_LOBBY_DELAY_COMBO).EnableWindow(m_IsHost && !s.Starting);
+    GetDlgItem(IDC_NP_LOBBY_PICTURE_COMBO).EnableWindow(!s.Starting);
     // Never reset the input delay list while it is open: that made the
     // highlighted number jump back and forth under the mouse.
     CComboBox Delay(GetDlgItem(IDC_NP_LOBBY_DELAY_COMBO));
@@ -781,6 +791,12 @@ void CNetplayLobbyDlg::OnStart(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)
         m_Session->SendStart((uint32_t)m_InputDelay);
         Launch();
     }
+}
+
+void CNetplayLobbyDlg::OnPictureChange(UINT /*Code*/, int /*Id*/, CWindow Control)
+{
+    UISettingsSaveBool(Netplay_NativeResolution, CComboBox(Control).GetCurSel() == 0);
+    NetplayApplyPictureSetting();
 }
 
 void CNetplayLobbyDlg::OnDelayChange(UINT /*Code*/, int /*Id*/, CWindow Control)

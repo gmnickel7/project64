@@ -278,6 +278,7 @@ public:
         COMMAND_ID_HANDLER_EX(IDC_NP_LOBBY_START, OnStart);
         COMMAND_ID_HANDLER_EX(IDC_NP_LOBBY_CONTROLLER, OnController);
         COMMAND_HANDLER_EX(IDC_NP_LOBBY_DELAY_COMBO, CBN_SELCHANGE, OnDelayChange);
+        COMMAND_HANDLER_EX(IDC_NP_LOBBY_PICTURE_COMBO, CBN_SELCHANGE, OnPictureChange);
     }
     END_MSG_MAP()
 
@@ -304,6 +305,7 @@ private:
     void OnController(UINT Code, int Id, CWindow Control);
     void ReturnToStart(const std::string & Message);
     void OnDelayChange(UINT Code, int Id, CWindow Control);
+    void OnPictureChange(UINT Code, int Id, CWindow Control);
 
     Netplay::DialogUnits Units();
     void Layout();

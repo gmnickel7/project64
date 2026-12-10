@@ -754,10 +754,13 @@ LobbyLayout ComputeLobbyLayout(int ClientWidth, int ClientHeight, const DialogUn
     y += CardH + GapY;
 
     // Game strip: GAME  Pokemon Stadium 2 (U)        ROM check: Match
-    L.GameLabel = MakeRect(Left, y, u.X(30), TextH);
-    L.RomCheck = MakeRect(Right - u.X(130), y, u.X(130), TextH);
-    L.GameName = MakeRect(L.GameLabel.Right + GapX, y, L.RomCheck.Left - GapX - (L.GameLabel.Right + GapX), TextH);
-    y += TextH + u.Y(6);
+    // (Picture: [N64 resolution v] sits left of the ROM check)
+    L.GameLabel = MakeRect(Left, y + TextOffset, u.X(30), TextH);
+    L.RomCheck = MakeRect(Right - u.X(130), y + TextOffset, u.X(130), TextH);
+    L.PictureCombo = MakeRect(L.RomCheck.Left - GapX - u.X(100), y, u.X(100), ButtonH);
+    L.PictureLabel = MakeRect(L.PictureCombo.Left - GapX - u.X(38), y + TextOffset, u.X(38), TextH);
+    L.GameName = MakeRect(L.GameLabel.Right + GapX, y + TextOffset, L.PictureLabel.Left - GapX - (L.GameLabel.Right + GapX), TextH);
+    y += ButtonH + GapY;
 
     // Footer, pinned to the bottom
     int FooterTop = H - MarginY - ButtonH;
@@ -796,6 +799,8 @@ std::vector<NamedRect> LobbyLeafControls(const LobbyLayout & L)
         {"Progress2", L.Progress[1], 1},
         {"GameLabel", L.GameLabel, -1},
         {"GameName", L.GameName, -1},
+        {"PictureLabel", L.PictureLabel, -1},
+        {"PictureCombo", L.PictureCombo, -1},
         {"RomCheck", L.RomCheck, -1},
         {"SaveLabel", L.SaveLabel, -1},
         {"SaveList", L.SaveList, -1},

@@ -114,6 +114,13 @@ CNetplayDriver::~CNetplayDriver()
                      (unsigned long long)m_Loop->Rollbacks(), (unsigned long long)m_Loop->RollbackTicks(), (unsigned long long)m_Loop->Stalls()));
     LogLine(stdstr_f("stats,%llu,%llu,%llu,,skipped rollbacks (game didn't read the pad) / snapshots taken / live tick", (unsigned long long)m_Loop->SkippedRollbacks(),
                      (unsigned long long)m_Loop->Snapshots(), (unsigned long long)m_Loop->LiveTick()));
+    // Every player gets the smoothness row, also one who closes the game
+    // (the loop only writes it when the session ends by itself)
+    if (!m_Loop->Ended())
+    {
+        LogLine(stdstr_f("smooth,%llu,%llu,%.0f,%.0f,late ticks (over 33 ms since the one before) / ms lost to them / longest gap ms", (unsigned long long)m_Loop->LiveTick(),
+                         (unsigned long long)m_Loop->LateTicks(), m_Loop->FrozenMs(), m_Loop->LongestGapMs()));
+    }
     m_Loop.reset();
     m_Session->Leave("left the game");
     CNetplaySession::SetActive(std::shared_ptr<CNetplaySession>());

@@ -132,6 +132,10 @@ public:
     // for HoldMs and then all arrive at once, then for DropMs more they are
     // lost. 0 turns it off.
     void SetSpikes(double EverySec, double HoldMs, double DropMs);
+    // Tests: a PC that crashed or lost its internet for good. Nothing is
+    // sent or received from here on (a hub mutes its children too).
+    void SetMute(bool Mute);
+    bool Muted() const;
 
     // Microseconds on a steady clock, the same clock every netplay timer uses
     static double NowUs();
@@ -261,5 +265,6 @@ private:
     double m_SpikeHoldUs;
     double m_SpikeDropUs;
     double m_SimStartUs;
+    std::atomic<bool> m_SimMute;
     std::multimap<double, std::pair<NetAddress, std::vector<uint8_t>>> m_SimHeld;
 };

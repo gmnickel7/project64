@@ -10,6 +10,7 @@
 #include "NetplayLoop.h"
 #include <Project64-core/N64System/N64System.h>
 #include <Project64-core/N64System/Rollback/RollbackDriver.h>
+#include <Project64-core/N64System/Rollback/RollbackProfile.h>
 #include <stdio.h>
 
 // Diagnostics for bug reports from real matches (no IP addresses kept),
@@ -43,6 +44,19 @@ public:
     bool PacesFrames() const override
     {
         return true;
+    }
+    bool ShowsFrameEarly() const override
+    {
+        return m_Loop->ShowsEarly();
+    }
+    bool NextFrameHidden() const override
+    {
+        return m_Loop->NextFrameHidden();
+    }
+    void WaitToPresent() override;
+    void OnFramePresented(bool BeforeViRefresh) override
+    {
+        m_Loop->OnFrameShown(BeforeViRefresh);
     }
 
 private:
@@ -88,5 +102,12 @@ private:
     std::vector<std::pair<uint32_t, uint32_t>> m_HashSkip;
     // A once-a-minute summary in the events log
     uint64_t m_SummaryTick, m_SummaryRollbacks, m_SummaryStalls, m_SummaryRollbackTicks;
+    // PJ64_NETPLAY_SHOTS="folder|first tick|last tick": the graphics plugin
+    // saves a screenshot of every frame shown for those ticks (to measure
+    // how many ticks a game takes to show a button press)
+    std::string m_ShotFolder;
+    uint64_t m_ShotFirst, m_ShotLast;
+    RollbackProfile m_TimingLast; // g_RollbackLiveProfile at the last "timing" row
+    void LogTiming(uint64_t Live);
     void KeepMatchLog();
 };

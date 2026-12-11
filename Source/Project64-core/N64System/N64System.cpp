@@ -2425,6 +2425,23 @@ void CN64System::RefreshScreen()
         ResearchTrace::Init();
         ResearchTrace::OnVi();
     }
+    // Netplay: the frame the game has just finished goes on screen now,
+    // before the wait for the next tick's time (in OnViRefresh), so the
+    // picture for a button press is up most of a tick sooner
+    const bool ShowEarly = m_RollbackTest != nullptr && !m_SyncSystem && m_RollbackTest->ShowsFrameEarly();
+    if (ShowEarly)
+    {
+        static const bool DrawResimEarly = getenv("PJ64_ROLLBACK_RESIM_DRAW") != nullptr; // diagnostic
+        if (!m_RollbackTest->NextFrameHidden() || DrawResimEarly)
+        {
+            m_RollbackTest->WaitToPresent();
+            double PresentStartUs = RollbackNowUs();
+            m_Plugins->Gfx()->UpdateScreen();
+            g_RollbackLiveProfile.PresentUs += RollbackNowUs() - PresentStartUs;
+            g_RollbackLiveProfile.Presents += 1;
+            m_RollbackTest->OnFramePresented(true);
+        }
+    }
     if (m_RollbackTest != nullptr && !m_SyncSystem)
     {
         // Records live input, or replays recorded input while re-simulating, then
@@ -2442,9 +2459,16 @@ void CN64System::RefreshScreen()
     bool Resimulating = IsRollbackResimulating();
     static const bool DrawResim = getenv("PJ64_ROLLBACK_RESIM_DRAW") != nullptr; // diagnostic
     WriteTrace(TraceVideoPlugin, TraceDebug, "UpdateScreen starting");
-    if (!Resimulating || DrawResim)
+    if (!ShowEarly && (!Resimulating || DrawResim))
     {
+        double PresentStartUs = m_RollbackTest != nullptr ? RollbackNowUs() : 0;
         m_Plugins->Gfx()->UpdateScreen();
+        if (m_RollbackTest != nullptr && !m_SyncSystem)
+        {
+            g_RollbackLiveProfile.PresentUs += RollbackNowUs() - PresentStartUs;
+            g_RollbackLiveProfile.Presents += 1;
+            m_RollbackTest->OnFramePresented(false);
+        }
     }
     if (g_Debugger != nullptr && g_DebugSettings.haveDebugger)
     {

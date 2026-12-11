@@ -2,6 +2,7 @@
 
 #include "NetplayLoop.h"
 #include <algorithm>
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -69,6 +70,23 @@ CNetplayLoop::CNetplayLoop(INetplayMachine & Machine, const std::shared_ptr<CNet
         m_ReadTick[i] = UINT64_MAX;
         m_Read[i] = -1;
     }
+    for (size_t i = 0; i < PadSlots; i++)
+    {
+        m_PadTick[i] = UINT64_MAX;
+        m_PadUs[i] = 0;
+    }
+    memset(m_LagHist, 0, sizeof(m_LagHist));
+    const char * Present = getenv("PJ64_NETPLAY_PRESENT");
+    if (Present != nullptr && strcmp(Present, "late") == 0)
+    {
+        m_ShowMode = Show_Late;
+    }
+    else if (Present != nullptr && strcmp(Present, "early") == 0)
+    {
+        m_ShowMode = Show_Early;
+    }
+    const char * TapHold = getenv("PJ64_NETPLAY_TAP_HOLD");
+    m_TapHold = TapHold != nullptr && TapHold[0] == '1';
     memset(m_AdvantageSamples, 0, sizeof(m_AdvantageSamples));
     m_Session->Link().SetTimeoutMs(BootStallLimitMs);
     Log("start,0,%u,%u,%u,%s vs %s", m_Session->InputDelay(), m_Session->Seed(), (unsigned)CNetplaySession::MaxRollbackTicks,
@@ -94,6 +112,7 @@ void CNetplayLoop::EndSession(const std::string & Message)
     m_Ended = true;
     Log("ended,%llu,%llu,%llu,%llu,%s", (unsigned long long)m_LiveTick, (unsigned long long)m_Rollbacks, (unsigned long long)m_RollbackTicks,
         (unsigned long long)m_Stalls, Message.c_str());
+    LogLag();
     m_Session->Leave("the game ended");
     m_Machine.SessionEnded(Message);
 }
@@ -405,6 +424,171 @@ bool CNetplayLoop::ShouldSnapshot(uint64_t Tick)
 }
 
 // ---------------------------------------------------------------------------
+// Lag as the player feels it
+// ---------------------------------------------------------------------------
+
+bool CNetplayLoop::NextFrameHidden() const
+{
+    // The same answer IsResimulating() gives once OnTickStart has moved on
+    // to the next tick: a replay, or the live tick again (already shown)
+    return m_Tick + 1 <= m_LiveTick;
+}
+
+void CNetplayLoop::OnFrameShown(bool BeforeTickStart)
+{
+    // The frame is the work of the newest tick the machine finished; that
+    // tick used the controller reading taken input-delay ticks before it
+    uint64_t FrameTick = BeforeTickStart ? m_LiveTick : (m_LiveTick > 0 ? m_LiveTick - 1 : 0);
+    if (m_Unpaced || m_Ended || FrameTick <= m_Inputs.InputDelay())
+    {
+        m_LastShownUs = 0;
+        return;
+    }
+    double Now = CNetplayLink::NowUs();
+    uint64_t PadTick = FrameTick - m_Inputs.InputDelay();
+    if (m_PadTick[PadTick % PadSlots] == PadTick)
+    {
+        double Ms = (Now - m_PadUs[PadTick % PadSlots]) / 1000.0;
+        size_t Bin = Ms <= 0 ? 0 : (size_t)(Ms * 2.0);
+        m_LagHist[Bin < (size_t)LagBins ? Bin : (size_t)LagBins - 1] += 1;
+        m_LagCount += 1;
+        m_LagSumMs += Ms;
+        m_LagMaxMs = (std::max)(m_LagMaxMs, Ms);
+    }
+    if (m_LastShownUs != 0)
+    {
+        double GapMs = (Now - m_LastShownUs) / 1000.0;
+        if (GapMs < 100)
+        {
+            m_ShownGapSum += GapMs;
+            m_ShownGapSquares += GapMs * GapMs;
+            m_ShownGaps += 1;
+        }
+        // More than 5 ms off the even pace either way
+        if (fabs(GapMs * 1000.0 - m_PeriodUs) > 5000)
+        {
+            m_UnevenFrames += 1;
+        }
+    }
+    m_LastShownUs = Now;
+}
+
+void CNetplayLoop::WaitToShow()
+{
+    // Called when the live tick's frame is ready. How long that takes after
+    // the tick started varies (a replay first, a heavy scene), so frames
+    // shown at once would come unevenly. They go up a fixed time after
+    // their tick started instead: as long as the slow frames lately took
+    // (followed at once, at most 12 ms), easing back down when frames come
+    // quicker again.
+    if (m_ShowMode != Show_Steady || m_Unpaced || m_Ended || m_StartedTick != m_LiveTick)
+    {
+        return;
+    }
+    double Now = CNetplayLink::NowUs();
+    double ReadyUs = Now - m_StartedTickUs;
+    const double MostUs = 12000;
+    if (ReadyUs > m_ShowOffsetUs)
+    {
+        m_ShowOffsetUs = (std::min)(ReadyUs, MostUs);
+    }
+    else
+    {
+        m_ShowOffsetUs -= (m_ShowOffsetUs - ReadyUs) * 0.02;
+    }
+    double Target = m_StartedTickUs + m_ShowOffsetUs;
+    while (Now < Target && !m_Ended && !m_Machine.StopRequested())
+    {
+        if (Target - Now > 2500)
+        {
+            m_Session->Link().WaitForMessage(1);
+            Receive();
+        }
+        else
+        {
+            std::this_thread::yield();
+        }
+        Now = CNetplayLink::NowUs();
+    }
+}
+
+double CNetplayLoop::PadToScreenMs(double Percentile) const
+{
+    if (m_LagCount == 0)
+    {
+        return 0;
+    }
+    uint64_t Want = (uint64_t)(Percentile * (double)m_LagCount), Seen = 0;
+    for (size_t i = 0; i < (size_t)LagBins; i++)
+    {
+        Seen += m_LagHist[i];
+        if (Seen > Want)
+        {
+            return (double)(i + 1) / 2.0;
+        }
+    }
+    return (double)LagBins / 2.0;
+}
+
+void CNetplayLoop::LogLag()
+{
+    double GapMean = m_ShownGaps != 0 ? m_ShownGapSum / (double)m_ShownGaps : 0;
+    double GapSpread = m_ShownGaps != 0 ? sqrt((std::max)(0.0, m_ShownGapSquares / (double)m_ShownGaps - GapMean * GapMean)) : 0;
+    Log("lag,%llu,%.1f,%.1f,%.1f,ms from reading the controller to its frame on screen: typical / slowest 5%% / average; worst %.0f; frames %llu; uneven frames (over 5 ms off pace) %llu; frame pace spread %.2f ms; short taps held %llu; delay %u; frames shown %s",
+        (unsigned long long)m_LiveTick, PadToScreenMs(0.5), PadToScreenMs(0.95), PadToScreenAvgMs(), m_LagMaxMs, (unsigned long long)m_LagCount, (unsigned long long)m_UnevenFrames, GapSpread,
+        (unsigned long long)m_HeldTaps, m_Inputs.InputDelay(), m_ShowMode == Show_Late ? "late" : (m_ShowMode == Show_Early ? "early" : "steady"));
+}
+
+uint32_t CNetplayLoop::ProtectTaps(uint32_t Pad)
+{
+    // How often the game reads the controllers, from the last ticks: every
+    // tick (menus of some games), every 2nd (30 frames a second) or 3rd. A
+    // button pressed for fewer ticks than that can fall between two reads
+    // and never reach the game; it is held until one read has seen it.
+    // (Buttons are the low 16 bits; the stick is left as it is.)
+    uint32_t Known = 0, Reads = 0;
+    for (uint64_t Back = 1; Back <= 12 && Back < m_Tick; Back++)
+    {
+        int Read = PadRead(m_Tick - Back);
+        if (Read >= 0)
+        {
+            Known += 1;
+            Reads += Read != 0 ? 1 : 0;
+        }
+    }
+    uint32_t MinHold = 1;
+    if (Known >= 6 && Reads > 0)
+    {
+        MinHold = (Known + Reads / 2) / Reads;
+        MinHold = MinHold > 4 ? 4 : (MinHold < 1 ? 1 : MinHold);
+    }
+    return HoldShortTaps(Pad, MinHold, m_HeldTicks, m_HeldTaps);
+}
+
+uint32_t CNetplayLoop::HoldShortTaps(uint32_t Pad, uint32_t MinHold, uint8_t HeldTicks[16], uint64_t & Held)
+{
+    for (int Bit = 0; Bit < 16; Bit++)
+    {
+        uint32_t Mask = 1u << Bit;
+        if ((Pad & Mask) != 0)
+        {
+            HeldTicks[Bit] = HeldTicks[Bit] < 250 ? HeldTicks[Bit] + 1 : 250;
+        }
+        else if (HeldTicks[Bit] != 0 && HeldTicks[Bit] < MinHold)
+        {
+            Pad |= Mask;
+            HeldTicks[Bit] += 1;
+            Held += 1;
+        }
+        else
+        {
+            HeldTicks[Bit] = 0;
+        }
+    }
+    return Pad;
+}
+
+// ---------------------------------------------------------------------------
 // The two hooks
 // ---------------------------------------------------------------------------
 
@@ -444,7 +628,14 @@ void CNetplayLoop::OnTickStart(uint32_t Buttons[4])
     m_StartedTickUs = CNetplayLink::NowUs();
 
     // Read the controller after waiting, so the input is as fresh as it can be
-    m_Inputs.AddLocalInput(m_Tick, m_Machine.ReadLocalController());
+    uint32_t Pad = m_Machine.ReadLocalController();
+    if (m_TapHold)
+    {
+        Pad = ProtectTaps(Pad);
+    }
+    m_PadTick[m_Tick % PadSlots] = m_Tick;
+    m_PadUs[m_Tick % PadSlots] = CNetplayLink::NowUs();
+    m_Inputs.AddLocalInput(m_Tick, Pad);
     SendInputs();
     m_Inputs.InputsForTick(m_Tick, Buttons);
 

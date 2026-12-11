@@ -303,7 +303,7 @@ public:
     bool StateSendPending(size_t Peer) const;
     // Returning player: waits for it (Progress, if given, is called with
     // the percentage as it arrives). False on timeout or a closed link.
-    bool ReceiveState(uint64_t & Tick, uint64_t & Hash, uint32_t Words[4], uint32_t & Extra, std::vector<uint8_t> & Data, int TimeoutMs, std::string & Error, void (*Progress)(void *, int) = nullptr,
+    bool ReceiveState(uint64_t & Tick, uint64_t & Hash, uint32_t Words[4], uint32_t & Extra, std::vector<uint8_t> & Data, int TimeoutMs, std::string & Error, bool (*Progress)(void *, int) = nullptr,
                       void * Context = nullptr);
 
     // Host: sends its frozen save to every joiner. An empty image means "no

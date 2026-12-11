@@ -980,12 +980,11 @@ void CNetplaySession::SendStateChunks()
     }
 }
 
-bool CNetplaySession::ReceiveState(uint64_t & Tick, uint64_t & Hash, uint32_t Words[4], uint32_t & Extra, std::vector<uint8_t> & Data, int TimeoutMs, std::string & Error, void (*Progress)(void *, int),
+bool CNetplaySession::ReceiveState(uint64_t & Tick, uint64_t & Hash, uint32_t Words[4], uint32_t & Extra, std::vector<uint8_t> & Data, int TimeoutMs, std::string & Error, bool (*Progress)(void *, int),
                                    void * Context)
 {
     double Deadline = CNetplayLink::NowUs() + TimeoutMs * 1000.0;
     std::vector<uint8_t> Message;
-    int Shown = -1;
     while (!m_StateDone)
     {
         while (!m_StateDone && m_Link.PopReliable(Message))
@@ -1007,10 +1006,10 @@ bool CNetplaySession::ReceiveState(uint64_t & Tick, uint64_t & Hash, uint32_t Wo
             return false;
         }
         int Percent = m_StateImage.empty() ? 0 : (int)(m_StateGot * 100 / m_StateImage.size());
-        if (Progress != nullptr && Percent != Shown)
+        if (Progress != nullptr && !Progress(Context, Percent))
         {
-            Shown = Percent;
-            Progress(Context, Percent);
+            Error = "Stopped.";
+            return false;
         }
         m_Link.WaitForMessage(20);
     }

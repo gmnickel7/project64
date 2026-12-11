@@ -10,6 +10,7 @@
 #include <Project64-core/Plugin.h>
 #include <Project64-core/Plugins/ControllerPlugin.h>
 #include <algorithm>
+#include <chrono>
 #include <thread>
 #include <time.h>
 
@@ -101,6 +102,7 @@ CNetplayDriver::CNetplayDriver(CN64System & System, const std::shared_ptr<CNetpl
 
     CControl_Plugin::SetNetplayLayout(true);
     m_Loop.reset(new CNetplayLoop(*this, m_Session));
+    FetchServerSide(true);
     SyncSave();
 }
 
@@ -124,7 +126,7 @@ CNetplayDriver::~CNetplayDriver()
         m_Log = nullptr;
         KeepMatchLog();
     }
-    FetchServerSide();
+    FetchServerSide(false);
     if (m_InputFile != nullptr)
     {
         fclose(m_InputFile);
@@ -448,18 +450,47 @@ void CNetplayDriver::RescueUnfinishedLog(const char * Path)
     time_t Now = time(nullptr);
     char Stamp[32];
     strftime(Stamp, sizeof(Stamp), "%Y%m%d-%H%M%S", gmtime(&Now));
-    CPath Copy(History.GetDriveDirectory(), stdstr_f("%s-unfinished-%s.csv", Stamp, m_Session->IsHost() ? "host" : "joiner").c_str());
+    // Named by when that match started and its code, from its first lines
+    size_t Info = Data.find("\ninfo,0,,,,");
+    if (Info != std::string::npos && Data.size() > Info + 30)
+    {
+        std::string Started = Data.substr(Info + 11, 19); // "2026-01-02 03:04:05"
+        if (Started.size() == 19 && Started[4] == '-' && Started[13] == ':')
+        {
+            snprintf(Stamp, sizeof(Stamp), "%.4s%.2s%.2s-%.2s%.2s%.2s", Started.c_str(), Started.c_str() + 5, Started.c_str() + 8, Started.c_str() + 11, Started.c_str() + 14, Started.c_str() + 17);
+        }
+    }
+    std::vector<std::string> Codes = NetplayMatch::FindCodes(Data.substr(0, 4096));
+    CPath Copy(History.GetDriveDirectory(), stdstr_f("%s-%s-%s-unfinished.csv", Stamp, Codes.empty() ? "address" : Codes[0].c_str(), m_Session->IsHost() ? "host" : "joiner").c_str());
     CPath(Path).CopyTo(Copy);
     KeepNewest(History.GetDriveDirectory(), "*.csv", 10);
     NetplayLog("game: the last match's log was cut off (app closed?), kept as netplay-history/%s", Copy.GetNameExtension().c_str());
 }
 
-void CNetplayDriver::FetchServerSide()
+static void SaveServerSide(const NetAddress & Server, const std::string & Code, const std::string & Path, const char * When, int WaitMs)
 {
-    // What the connect-code server logged about this match, saved right
-    // away (the server only keeps it for a while) in Logs/netplay-server.log,
-    // so a bug report made later still has it. Runs in the background: the
-    // server can take a few seconds to answer.
+    std::vector<std::string> Codes(1, Code);
+    std::string Answer = NetplayScrubAddresses(NetplayMatch::FetchServerLog(Server, Codes, WaitMs));
+    time_t Now = time(nullptr);
+    char Stamp[32];
+    strftime(Stamp, sizeof(Stamp), "%Y-%m-%d %H:%M:%S", gmtime(&Now));
+    std::string Text = std::string("---- ") + Stamp + " UTC, " + When + " a match with code " + Code + "\r\n" + Answer;
+    if (Text.back() != '\n')
+    {
+        Text += "\r\n";
+    }
+    NetplayAppendFile(Path, Text, 512 * 1024);
+}
+
+void CNetplayDriver::FetchServerSide(bool MatchStarting)
+{
+    // What the connect-code server logged about this match (how the players
+    // were introduced, direct or relay), saved in Logs/netplay-server.log
+    // because the server only keeps it for a while. Asked twice: in the
+    // background 15 s into the match (so a crash still leaves it), and when
+    // the match ends. The window closing ends the match and the app right
+    // after, so that second ask waits here, briefly (the server normally
+    // answers within a ping).
     NetAddress Server;
     std::string Code = m_Session->Link().MatchCode();
     if (Code.empty() || !m_Session->Link().ServerAddress(Server))
@@ -467,19 +498,17 @@ void CNetplayDriver::FetchServerSide()
         return;
     }
     std::string Path = (const char *)CPath(g_Settings->LoadStringVal(Directory_Log).c_str(), "netplay-server.log");
-    std::thread([Server, Code, Path]() {
-        std::vector<std::string> Codes(1, Code);
-        std::string Answer = NetplayScrubAddresses(NetplayMatch::FetchServerLog(Server, Codes, 3000));
-        time_t Now = time(nullptr);
-        char Stamp[32];
-        strftime(Stamp, sizeof(Stamp), "%Y-%m-%d %H:%M:%S", gmtime(&Now));
-        std::string Text = std::string("---- ") + Stamp + " UTC, after a match with code " + Code + "\r\n" + Answer;
-        if (Text.back() != '\n')
-        {
-            Text += "\r\n";
-        }
-        NetplayAppendFile(Path, Text, 512 * 1024);
-    }).detach();
+    if (MatchStarting)
+    {
+        std::thread([Server, Code, Path]() {
+            std::this_thread::sleep_for(std::chrono::seconds(15));
+            SaveServerSide(Server, Code, Path, "15 s into", 3000);
+        }).detach();
+    }
+    else
+    {
+        SaveServerSide(Server, Code, Path, "after", 1500);
+    }
 }
 
 void CNetplayDriver::KeepMatchLog()

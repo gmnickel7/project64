@@ -183,7 +183,7 @@ void CNetplaySettingsDlg::OnNicknameChange(UINT /*Code*/, int /*Id*/, CWindow Co
         MessageBeep(MB_OK);
         m_FixingNickname = false;
     }
-    m_Netplay.GetDlgItem(IDC_NP_NICK_HINT).SetWindowText(Netplay::IsValidNickname(Filtered) ? L"3 to 16 letters (A-Z) and digits (0-9)." : L"Needs 3 to 16 letters or digits.");
+    m_Netplay.GetDlgItem(IDC_NP_NICK_HINT).SetWindowText(Netplay::IsValidNickname(Filtered) || Filtered.empty() ? L"3 to 16 letters (A-Z) and digits (0-9)." : L"Needs 3 to 16 letters or digits.");
     NetplayTheme::SetTextColour(m_Netplay, IDC_NP_NICK_HINT, Netplay::IsValidNickname(Filtered) || Filtered.empty() ? NetplayTheme::Colour_Muted : NetplayTheme::Colour_Warning);
 }
 

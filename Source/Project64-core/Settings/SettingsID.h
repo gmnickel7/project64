@@ -337,6 +337,9 @@ enum SettingID
     Logging_LogRomHeader,
     Logging_LogUnknown,
 
+    // A netplay match is running (plugins find it by name, "NetplayActive")
+    Setting_NetplayActive,
+
     FirstUISettings = MaxPluginSetting + 1,
     LastUISettings = FirstUISettings + MaxPluginSetting,
     FirstRSPDefaultSet,

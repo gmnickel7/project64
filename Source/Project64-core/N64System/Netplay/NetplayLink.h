@@ -124,6 +124,15 @@ public:
     void SendUnreliable(const std::vector<uint8_t> & Message);
     bool PopUnreliable(std::vector<uint8_t> & Message);
 
+    // Joiner, 3-4 players: direct packets to and from the other joiners on
+    // this link's socket (so their routers already know the port the host
+    // told them). Sealed and opened by the session (CNetplayDtls::SealMesh);
+    // the link only moves them. Off until the host sends the other
+    // joiners' addresses.
+    void SetMeshOpen(bool Open);
+    void SendMesh(const NetAddress & To, const std::vector<uint8_t> & Packet);
+    bool PopMesh(std::vector<uint8_t> & Packet);
+
     // Testing a bad connection on one PC: every packet this side receives is
     // held back LagMs plus up to JitterMs (so packets can arrive out of order),
     // and LossPercent of them are dropped. Also read from the environment
@@ -257,6 +266,8 @@ private:
     std::map<uint32_t, std::vector<uint8_t>> m_OutOfOrder;
     std::deque<std::vector<uint8_t>> m_ReliableIn;
     std::deque<std::vector<uint8_t>> m_UnreliableIn;
+    bool m_MeshOpen = false;
+    std::deque<std::vector<uint8_t>> m_MeshIn;
 
     // Simulated bad connection (receive side)
     double m_SimLagMs;

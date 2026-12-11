@@ -67,6 +67,26 @@ public:
 
     static bool IsDtlsRecord(const uint8_t * Data, size_t Size);
 
+    // ---- Direct joiner-to-joiner input packets (3-4 players) ----
+    // The host hands each pair of joiners a fresh 32-byte key over their
+    // secure links. Packets are ChaCha20-Poly1305 with the header (first
+    // byte MeshPacketType, sender's port, receiver's port, 64-bit sequence)
+    // as associated data; the nonce is the ports and the sequence, so the
+    // two directions never share one. No handshake is needed, so the first
+    // packet already carries inputs.
+    enum
+    {
+        MeshPacketType = 0x40, // not a link packet (1-10), DTLS record (20-25) or server packet (0x30-0x3F)
+        MeshKeySize = 32,
+        MeshHeaderSize = 11,
+        MeshTagSize = 16,
+    };
+    static void SealMesh(const uint8_t Key[MeshKeySize], int FromPort, int ToPort, uint64_t Seq, const std::vector<uint8_t> & Plain, std::vector<uint8_t> & Packet);
+    // False if the packet is damaged or made with another key
+    static bool OpenMesh(const uint8_t Key[MeshKeySize], const uint8_t * Packet, size_t Size, std::vector<uint8_t> & Plain);
+    // The header of a mesh packet (before opening it): sender, receiver, sequence
+    static bool MeshHeader(const uint8_t * Packet, size_t Size, int & FromPort, int & ToPort, uint64_t & Seq);
+
 private:
     CNetplayDtls(const CNetplayDtls &);
     CNetplayDtls & operator=(const CNetplayDtls &);

@@ -773,8 +773,10 @@ void CNetplayLink::CloseLocked(const std::string & Reason, bool SayBye)
     static const char * const Names[] = {"idle", "listening", "connecting", "securing", "connected", "closed"};
     if (m_State == State_Connected || m_State == State_Securing)
     {
-        NetplayLog("link: closed while %s%s: %s (heard from the other player %.1f s ago, ping %.0f ms)", Names[m_State], m_Relay ? " through the relay" : "", Reason.c_str(),
-                   (NowUs() - m_LastHeardUs) / 1000000.0, m_RttMs);
+        // SayBye: this side closed it and Reason is what the other player
+        // is told (the host dropping a joiner logs that joiner's message)
+        NetplayLog("link: closed while %s%s: %s%s (heard from the other player %.1f s ago, ping %.0f ms)", Names[m_State], m_Relay ? " through the relay" : "", SayBye ? "this side closed it, telling the other player: " : "",
+                   Reason.c_str(), (NowUs() - m_LastHeardUs) / 1000000.0, m_RttMs);
     }
     else
     {
@@ -853,12 +855,44 @@ void CNetplayLink::SetTimeoutMs(double Ms)
 bool CNetplayLink::WaitForMessage(int TimeoutMs)
 {
     std::unique_lock<std::recursive_mutex> Guard(m_Lock);
-    if (!m_ReliableIn.empty() || !m_UnreliableIn.empty() || m_State == State_Closed)
+    if (!m_ReliableIn.empty() || !m_UnreliableIn.empty() || !m_MeshIn.empty() || m_State == State_Closed)
     {
-        return !m_ReliableIn.empty() || !m_UnreliableIn.empty();
+        return !m_ReliableIn.empty() || !m_UnreliableIn.empty() || !m_MeshIn.empty();
     }
     m_Arrived.wait_for(Guard, std::chrono::milliseconds(TimeoutMs));
-    return !m_ReliableIn.empty() || !m_UnreliableIn.empty();
+    return !m_ReliableIn.empty() || !m_UnreliableIn.empty() || !m_MeshIn.empty();
+}
+
+void CNetplayLink::SetMeshOpen(bool Open)
+{
+    std::lock_guard<std::recursive_mutex> Guard(m_Lock);
+    m_MeshOpen = Open;
+    if (!Open)
+    {
+        m_MeshIn.clear();
+    }
+}
+
+void CNetplayLink::SendMesh(const NetAddress & To, const std::vector<uint8_t> & Packet)
+{
+    std::lock_guard<std::recursive_mutex> Guard(m_Lock);
+    if (!m_MeshOpen || m_State != State_Connected || m_Relay || !To.Valid())
+    {
+        return;
+    }
+    SendDatagramTo(To, Packet.data(), Packet.size());
+}
+
+bool CNetplayLink::PopMesh(std::vector<uint8_t> & Packet)
+{
+    std::lock_guard<std::recursive_mutex> Guard(m_Lock);
+    if (m_MeshIn.empty())
+    {
+        return false;
+    }
+    Packet.swap(m_MeshIn.front());
+    m_MeshIn.pop_front();
+    return true;
 }
 
 void CNetplayLink::SendDatagram(const uint8_t * Data, size_t Size)
@@ -1218,6 +1252,16 @@ void CNetplayLink::HandlePacket(const NetAddress & From, const uint8_t * Data, s
 {
     if (!m_Children.empty() && !m_InRelay && DispatchToChild(From, Data, Size))
     {
+        return;
+    }
+    if (Size > 0 && Data[0] == CNetplayDtls::MeshPacketType)
+    {
+        // Another joiner's inputs, straight from them (opened by the session)
+        if (m_MeshOpen && !m_InRelay && m_State == State_Connected && m_MeshIn.size() < 256)
+        {
+            m_MeshIn.push_back(std::vector<uint8_t>(Data, Data + Size));
+            m_Arrived.notify_all();
+        }
         return;
     }
     if (CNetplayDtls::IsDtlsRecord(Data, Size))

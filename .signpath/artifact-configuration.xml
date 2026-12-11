@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  SignPath artifact configuration for the netplay workflow. Paste this into
+  the SignPath project (Artifact configurations > default). The workflow uploads
+  Bin/NetplayPackage/, so the GitHub artifact is a zip with a
+  Project64-Netplay folder inside. Only Project64.exe is signed; the plugin
+  DLLs stay unsigned. Keep product-name in step with VER_PRODUCTNAME_STR in
+  Source/Project64-core/Version.h.in and with the SignPath project name.
+-->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <zip-file>
+    <directory path="Project64-Netplay">
+      <pe-file path="Project64.exe" product-name="Project64" max-matches="1">
+        <authenticode-sign />
+      </pe-file>
+    </directory>
+  </zip-file>
+</artifact-configuration>

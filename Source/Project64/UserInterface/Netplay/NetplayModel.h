@@ -216,12 +216,42 @@ private:
 int ClampInputDelay(int Frames);
 // The input delay the lobby picks (or suggests, once the host has chosen by
 // hand) for the measured pings. Based on the slowest path an input takes:
-// host to joiner, or with two or more joiners, joiner to host to joiner
-// (inputs between joiners go through the host). Delay is felt on every
+// host to joiner, or joiner to joiner (sent straight between them, taken
+// as the slower of their two pings). Delay is felt on every
 // press, so only the lag beyond three frames (left to rollback) is covered:
 // one-way time in 60 Hz frames, plus one, minus three; never below the
 // default, at most 4 (5 with 3-4 players). No pings yet: the default.
 int SuggestedInputDelay(const std::vector<double> & JoinerPingsMs);
+
+// Netcode settings that depend on the game. A game needs a few ticks from
+// reading the controller to showing the first frame that reacts (its own
+// lag, measured per game with PJ64_NETPLAY_SHOTS). A rollback shorter than
+// that is never seen, because no frame showing the wrong guess was drawn
+// yet, so that much of the network lag is left to rollback and only the
+// rest is covered with input delay. Netplay only takes its own lag away:
+// nothing here makes a game react differently than it does on a console.
+struct GameTuning
+{
+    int DelayFloor;     // the lowest delay the automatic choice picks
+    int RollbackFrames; // network lag, in ticks, left to rollback
+};
+GameTuning TuningFor(StadiumGame Game);
+int SuggestedInputDelay(const std::vector<double> & JoinerPingsMs, const GameTuning & Tuning);
+
+// The automatic delay follows SuggestedInputDelay, but a change only counts
+// once the new suggestion has held for AutoDelaySettleMs (pings move by a few
+// ms all the time; one slow ping made the lobby flip between 2 and 3 several
+// times a second). Returns the delay to use now.
+struct AutoDelayState
+{
+    int Pending = -1;   // a suggestion that differs from the current delay
+    double SinceMs = 0; // when it first appeared
+};
+enum
+{
+    AutoDelaySettleMs = 4000,
+};
+int SettleAutoDelay(AutoDelayState & State, int Suggested, int Current, double NowMs);
 
 // ---------------------------------------------------------------------------
 // Lobby state: which buttons are enabled and what the player cards say

@@ -183,6 +183,15 @@ void CNetplayDriver::SyncSave()
     // The host's save is read once, here, and both players run from this copy
     // in memory. Nothing is ever written back to disk on either side.
     std::vector<uint8_t> Image;
+    if (m_Session->Rejoining() && !m_Session->IsHost())
+    {
+        // Coming back into a running match: the save chip's contents arrive
+        // inside the game's state, so nothing is waited for here
+        m_SaveReceived = true;
+        CFlashRam::SetNetplayImage(&Image);
+        LogLine("save,0,0,,,rejoining: the save comes with the game's state");
+        return;
+    }
     if (m_Session->IsHost())
     {
         if (!CFlashRam::ReadSaveFile(Image))
@@ -297,6 +306,50 @@ bool CNetplayDriver::SaveState(std::vector<uint8_t> & Data)
 bool CNetplayDriver::LoadState(const std::vector<uint8_t> & Data)
 {
     return m_System.LoadStateFromBuffer(Data);
+}
+
+bool CNetplayDriver::ExportState(const std::vector<uint8_t> & Snapshot, std::vector<uint8_t> & Data, uint32_t & Extra)
+{
+    // For a player coming back: the snapshot, packed (most of the console's
+    // memory compresses to a fraction), and the save chip the game settled
+    // on, which a machine that never ran the earlier ticks can't know.
+    // (On a helper thread: nothing here touches the running game.)
+    Extra = (uint32_t)m_System.m_SaveUsing;
+    uLongf Packed = compressBound((uLong)Snapshot.size());
+    Data.resize(4 + Packed);
+    uint32_t Size = (uint32_t)Snapshot.size();
+    memcpy(Data.data(), &Size, 4);
+    if (Snapshot.empty() || compress2(Data.data() + 4, &Packed, Snapshot.data(), (uLong)Snapshot.size(), 1) != Z_OK)
+    {
+        Data.clear();
+        return false;
+    }
+    Data.resize(4 + Packed);
+    return true;
+}
+
+bool CNetplayDriver::ImportState(const std::vector<uint8_t> & Data, uint32_t Extra)
+{
+    // The size comes from the other PC: never trusted beyond what a console
+    // with the expansion pak can need
+    uint32_t Size = 0;
+    if (Data.size() < 5)
+    {
+        return false;
+    }
+    memcpy(&Size, Data.data(), 4);
+    if (Size == 0 || Size > 32 * 1024 * 1024 || (Extra > (uint32_t)SaveChip_FlashRam && Extra != (uint32_t)SaveChip_Auto))
+    {
+        return false;
+    }
+    std::vector<uint8_t> Snapshot(Size);
+    uLongf Got = Size;
+    if (uncompress(Snapshot.data(), &Got, Data.data() + 4, (uLong)(Data.size() - 4)) != Z_OK || Got != Size)
+    {
+        return false;
+    }
+    LogLine(stdstr_f("rejoin-import,0,%u,%u,%u,snapshot bytes / packed bytes / save type", (unsigned)Size, (unsigned)Data.size() - 4, Extra));
+    return m_System.LoadStateFromOtherMachine(Snapshot, Extra);
 }
 
 uint64_t CNetplayDriver::HashState(const std::vector<uint8_t> & Data)

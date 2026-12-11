@@ -109,6 +109,10 @@ public:
     bool SaveStateToBuffer(std::vector<uint8_t> & Buffer, ROLLBACK_SECTIONS * Sections = nullptr);
     // DirtyPages: RDRAM pages restored; CodePages: those of them that held compiled code
     bool LoadStateFromBuffer(const std::vector<uint8_t> & Buffer, uint32_t * DirtyPages = nullptr, uint32_t * CodePages = nullptr);
+    // Loads a snapshot made by another process of the same game (a player
+    // rejoining a netplay match): this machine has nothing in common with
+    // it yet, so the save chip choice comes along and all compiled code goes
+    bool LoadStateFromOtherMachine(const std::vector<uint8_t> & Buffer, uint32_t SaveUsing);
     bool NoteRdramWrites(uint64_t Generation);
     void RollbackFrameEvent();
     // True while replaying frames behind the current one after a rollback: nothing is

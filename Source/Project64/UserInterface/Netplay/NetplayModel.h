@@ -125,10 +125,11 @@ std::string FolderOfFile(const std::string & FilePath);
 
 struct SyncedSetting
 {
-    std::string Key;   // Stable id sent over the network, e.g. "CounterFactor"
-    std::string Label; // Shown to the player, e.g. "Counter factor"
-    std::string Value; // Display value, e.g. "2"
-    uint32_t Raw = 0;  // Value as Project64 stores it, used to apply it
+    std::string Key;    // Stable id sent over the network, e.g. "CounterFactor"
+    std::string Label;  // Shown to the player, e.g. "Counter factor"
+    std::string Value;  // Display value, e.g. "2"
+    uint32_t Raw = 0;   // Value as Project64 stores it, used to apply it
+    bool HasRaw = true; // false: the other player's build didn't send Raw
 };
 
 struct CompatInfo
@@ -354,5 +355,32 @@ struct NamedRect
 };
 // Every control that holds content (cards themselves excluded), for checks.
 std::vector<NamedRect> LobbyLeafControls(const LobbyLayout & Layout);
+
+// ---------------------------------------------------------------------------
+// Rejoin
+// ---------------------------------------------------------------------------
+
+// What a joiner keeps on disk while a match with 3 or 4 players runs, to get
+// back into it after a crash or a lost connection: the host lets in only the
+// player whose token this is.
+struct RejoinTicket
+{
+    std::string Token;    // hex, from the host at the start of the match
+    std::string JoinText; // the connect code or address the lobby was joined with
+    std::string RomPath;
+    uint32_t Crc1 = 0, Crc2 = 0;
+    int64_t SavedAt = 0;                 // seconds (time())
+    std::vector<SyncedSetting> Settings; // the host's settings this player took over (Key and Raw)
+};
+enum
+{
+    RejoinTicketMaxAgeSeconds = 2 * 60 * 60,
+};
+std::string FormatRejoinTicket(const RejoinTicket & Ticket);
+bool ParseRejoinTicket(const std::string & Text, RejoinTicket & Ticket);
+// Not older than two hours (and not from the future)
+bool RejoinTicketFresh(const RejoinTicket & Ticket, int64_t Now);
+std::string BytesToHex(const std::vector<uint8_t> & Bytes);
+bool HexToBytes(const std::string & Hex, std::vector<uint8_t> & Bytes);
 
 } // namespace Netplay

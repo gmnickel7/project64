@@ -257,6 +257,12 @@ uint64_t CNetplaySession::HashBytes(const uint8_t * Data, size_t Size, uint64_t 
     return Result;
 }
 
+size_t CNetplaySession::InputsPerPort(size_t PortCount)
+{
+    size_t PerPort = PortCount > 1 ? (size_t)MaxInputsPerPacketAll / PortCount : (size_t)MaxInputsPerPacket;
+    return PerPort > (size_t)MaxInputsPerPacket ? (size_t)MaxInputsPerPacket : PerPort;
+}
+
 void CNetplaySession::EncodeInputPacket(const NetplayInputPacket & Packet, std::vector<uint8_t> & Out)
 {
     Out.clear();
@@ -265,11 +271,7 @@ void CNetplaySession::EncodeInputPacket(const NetplayInputPacket & Packet, std::
     // Inputs per packet are capped (each port, and all ports together) so a
     // packet stays under the link's payload limit
     size_t PortCount = Packet.Ports.size() > (size_t)NetplayInputPacket::MaxPorts ? (size_t)NetplayInputPacket::MaxPorts : Packet.Ports.size();
-    size_t PerPort = PortCount > 1 ? (size_t)MaxInputsPerPacketAll / PortCount : (size_t)MaxInputsPerPacket;
-    if (PerPort > (size_t)MaxInputsPerPacket)
-    {
-        PerPort = MaxInputsPerPacket;
-    }
+    size_t PerPort = InputsPerPort(PortCount);
     w.U8((uint8_t)PortCount);
     for (size_t p = 0; p < PortCount; p++)
     {
@@ -738,6 +740,107 @@ void CNetplaySession::SendStart(uint32_t InputDelay)
         }
         m_GamePeers[i].Link->SendReliable(Message);
     }
+    SendMeshInfo();
+}
+
+void CNetplaySession::SendMeshInfo()
+{
+    const char * Mesh = getenv("PJ64_NETPLAY_MESH");
+    if (m_GamePeers.size() < 2 || (Mesh != nullptr && Mesh[0] == '0'))
+    {
+        return;
+    }
+    // One key per pair of joiners who both reach this host directly; their
+    // address is the one this host sees (their router's outside port, which
+    // the other joiner's packets can reach once both have sent)
+    std::random_device Random;
+    size_t Count = m_GamePeers.size();
+    std::vector<std::vector<uint8_t>> Keys(Count * Count);
+    for (size_t a = 0; a < Count; a++)
+    {
+        for (size_t b = a + 1; b < Count; b++)
+        {
+            std::vector<uint8_t> Key(32);
+            for (size_t i = 0; i < Key.size(); i += 4)
+            {
+                uint32_t Word = Random();
+                memcpy(&Key[i], &Word, 4);
+            }
+            Keys[a * Count + b] = Keys[b * Count + a] = Key;
+        }
+    }
+    int Offered = 0;
+    for (size_t a = 0; a < Count; a++)
+    {
+        CNetplayLink & Link = *m_GamePeers[a].Link;
+        if (Link.Relayed())
+        {
+            continue;
+        }
+        std::vector<uint8_t> Message;
+        CNetWriter w(Message);
+        w.U8(Msg_Mesh);
+        std::vector<size_t> Others;
+        for (size_t b = 0; b < Count; b++)
+        {
+            if (b != a && !m_GamePeers[b].Link->Relayed() && m_GamePeers[b].Link->PeerAddress().Valid())
+            {
+                Others.push_back(b);
+            }
+        }
+        w.U8((uint8_t)Others.size());
+        for (size_t i = 0; i < Others.size(); i++)
+        {
+            size_t b = Others[i];
+            NetAddress Address = m_GamePeers[b].Link->PeerAddress();
+            w.U8((uint8_t)m_GamePeers[b].Port);
+            w.U32(Address.Ip);
+            w.U16(Address.Port);
+            w.Bytes(Keys[a * Count + b].data(), 32);
+        }
+        if (!Others.empty())
+        {
+            Link.SendReliable(Message);
+            Offered += 1;
+        }
+    }
+    NetplayLog("link: %d players can send each other their inputs directly", Offered);
+}
+
+void CNetplaySession::SendMesh(size_t Index, const std::vector<uint8_t> & Plain)
+{
+    if (Index >= m_Mesh.size())
+    {
+        return;
+    }
+    MESH_PEER & Peer = m_Mesh[Index];
+    std::vector<uint8_t> Packet;
+    CNetplayDtls::SealMesh(Peer.Key, m_LocalPort, Peer.Port, ++Peer.SendSeq, Plain, Packet);
+    m_Link.SendMesh(Peer.Address, Packet);
+}
+
+bool CNetplaySession::ReceiveMesh(int & FromPort, std::vector<uint8_t> & Plain)
+{
+    std::vector<uint8_t> Packet;
+    while (m_Link.PopMesh(Packet))
+    {
+        int From = 0, To = 0;
+        uint64_t Seq = 0;
+        if (!CNetplayDtls::MeshHeader(Packet.data(), Packet.size(), From, To, Seq) || To != m_LocalPort)
+        {
+            continue;
+        }
+        for (size_t i = 0; i < m_Mesh.size(); i++)
+        {
+            if (m_Mesh[i].Port == From && CNetplayDtls::OpenMesh(m_Mesh[i].Key, Packet.data(), Packet.size(), Plain))
+            {
+                m_Mesh[i].Received += 1;
+                FromPort = From;
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 // ---------------------------------------------------------------------------
@@ -815,6 +918,30 @@ void CNetplaySession::HandleGameReliable(const std::vector<uint8_t> & Message)
             m_SaveDone = true;
         }
         break;
+    case Msg_Mesh:
+    {
+        int Count = r.U8();
+        std::vector<MESH_PEER> Mesh;
+        for (int i = 0; i < Count && !r.Bad(); i++)
+        {
+            MESH_PEER Peer;
+            Peer.Port = r.U8();
+            Peer.Address.Ip = r.U32();
+            Peer.Address.Port = r.U16();
+            r.Bytes(Peer.Key, sizeof(Peer.Key));
+            if (!r.Bad() && Peer.Port > 0 && Peer.Port < m_Players && Peer.Port != m_LocalPort)
+            {
+                Mesh.push_back(Peer);
+            }
+        }
+        if (!r.Bad() && m_Mesh.empty() && !Mesh.empty())
+        {
+            m_Mesh = Mesh;
+            m_Link.SetMeshOpen(true);
+            NetplayLog("link: sending inputs straight to %d other players too", (int)m_Mesh.size());
+        }
+        break;
+    }
     case Msg_PlayerLeft:
     {
         int Port = r.U8();

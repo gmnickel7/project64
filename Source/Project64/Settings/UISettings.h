@@ -83,6 +83,7 @@ enum UISettingID
     Netplay_RestoreSettings,
     Netplay_ControllerSetUp,
     Netplay_NativeResolution,
+    Netplay_FullScreen,
 };
 
 float DPIScale(void);

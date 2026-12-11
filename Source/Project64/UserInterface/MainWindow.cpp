@@ -235,7 +235,16 @@ void CMainGui::GameCpuRunning(CMainGui * Gui)
     {
         Gui->MakeWindowOnTop(UISettingsLoadBool(UserInterface_AlwaysOnTop));
         Gui->HideRomList();
-        if (UISettingsLoadBool(Setting_AutoFullscreen))
+        if (NetplayStartsFullScreen())
+        {
+            // Netplay matches start in full screen (lobby setting, on by
+            // default): switching later pauses every player for a moment
+            if (!UISettingsLoadBool(UserInterface_InFullScreen))
+            {
+                g_Notify->ChangeFullScreen();
+            }
+        }
+        else if (UISettingsLoadBool(Setting_AutoFullscreen))
         {
             WriteTrace(TraceUserInterface, TraceDebug, "15");
             CIniFile RomIniFile(g_Settings->LoadStringVal(SupportFile_RomDatabase).c_str());

@@ -1,7 +1,9 @@
 #include "stdafx.h"
 
 #include "NetplayLoop.h"
+#include "NetplayWire.h"
 #include <algorithm>
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -15,6 +17,12 @@ const double BootStallLimitMs = 60000; // both games loading and booting
 // the others are playing again before their own 7 s limit ends the game
 const double GroupDropMs = 5000;
 const uint64_t DroppedFillAhead = 30; // ticks of a dropped player's blank inputs known ahead
+// 3-4 players: everyone waits this long for a joiner whose game stopped,
+// then the host gives it blank inputs and the others play on. A short wait
+// covers ordinary internet hiccups (the joiner's own presses then count).
+const double FillAfterMs = 300;
+const uint64_t FillLeadTicks = 4; // filled this far past what the host itself needs (the others run a tick or two apart)
+const uint64_t CatchUpTicks = 6;  // joiner: this far behind the host, run unpaced until level
 const double ResendWhileStalledUs = 8000;
 const uint32_t TimeSyncInterval = 30; // ticks, SLIPPI_ONLINE_LOCKSTEP_INTERVAL
 const uint64_t FastSyncTicks = 120;   // first 2 s: line up quickly
@@ -76,6 +84,23 @@ CNetplayLoop::CNetplayLoop(INetplayMachine & Machine, const std::shared_ptr<CNet
         m_ReadTick[i] = UINT64_MAX;
         m_Read[i] = -1;
     }
+    for (size_t i = 0; i < PadSlots; i++)
+    {
+        m_PadTick[i] = UINT64_MAX;
+        m_PadUs[i] = 0;
+    }
+    memset(m_LagHist, 0, sizeof(m_LagHist));
+    const char * Present = getenv("PJ64_NETPLAY_PRESENT");
+    if (Present != nullptr && strcmp(Present, "late") == 0)
+    {
+        m_ShowMode = Show_Late;
+    }
+    else if (Present != nullptr && strcmp(Present, "early") == 0)
+    {
+        m_ShowMode = Show_Early;
+    }
+    const char * TapHold = getenv("PJ64_NETPLAY_TAP_HOLD");
+    m_TapHold = TapHold != nullptr && TapHold[0] == '1';
     for (size_t i = 0; i < m_Peers.size(); i++)
     {
         PEER & Peer = m_Peers[i];
@@ -95,6 +120,8 @@ CNetplayLoop::CNetplayLoop(INetplayMachine & Machine, const std::shared_ptr<CNet
     if (m_Session->Players() > 2)
     {
         Log("players,0,%d,%d,,players / local port", m_Session->Players(), m_Session->LocalPort());
+        const char * Fill = getenv("PJ64_NETPLAY_FILL");
+        m_HostFills = !(Fill != nullptr && Fill[0] == '0');
     }
     // PJ64_NETPLAY_BOOT_SKIP=0 or 1 overrides the lobby (tests). Every
     // player must agree: the lobby sets it from the shared game.
@@ -180,6 +207,7 @@ void CNetplayLoop::EndSession(const std::string & Message, const char * LeaveRea
         (unsigned long long)m_Stalls, Message.c_str());
     Log("smooth,%llu,%llu,%.0f,%.0f,late ticks (over 33 ms since the one before) / ms lost to them / longest gap ms", (unsigned long long)m_LiveTick, (unsigned long long)m_LateTicks,
         m_FrozenMs, m_LongestGapMs);
+    LogLag();
     m_Session->Leave(LeaveReason);
     m_Machine.SessionEnded(Message);
 }
@@ -220,11 +248,38 @@ void CNetplayLoop::Receive()
                 Log("connected,%llu,,,,first input packet", (unsigned long long)m_LiveTick);
             }
         }
+        bool OwnGap = false; // joiner: the host's run of our own port didn't follow on (out of order)
+        if (Peer.Filling && Packet.LiveTick > Peer.LiveSeen)
+        {
+            Peer.LiveSeen = Packet.LiveTick;
+        }
         for (size_t p = 0; p < Packet.Ports.size(); p++)
         {
             const NetplayPortInputs & Run = Packet.Ports[p];
             // A joiner only sends its own inputs; the host sends everyone's
-            // but the receiver's
+            // but the receiver's, and the receiver's own where the host
+            // filled them in while its game was stopped
+            if (!m_Session->IsHost() && Run.Port == m_Inputs.LocalPort() && m_HostFills)
+            {
+                uint64_t Base = (std::max)(m_OwnFromHost, m_Inputs.LocalConfirmed());
+                if (Run.FirstTick > Base + 1)
+                {
+                    OwnGap = true; // a gap: wait for the host to resend from what we acknowledged
+                    continue;
+                }
+                for (size_t i = 0; i < Run.Inputs.size(); i++)
+                {
+                    uint64_t Tick = Run.FirstTick + i;
+                    if (Tick > m_Inputs.LocalLatest() + 1)
+                    {
+                        break;
+                    }
+                    m_Inputs.OverrideLocal(Tick, Run.Inputs[i], m_LiveTick);
+                    m_OwnFromHost = (std::max)(m_OwnFromHost, Tick);
+                }
+                m_Inputs.SetLocalConfirmed(m_OwnFromHost);
+                continue;
+            }
             bool Allowed = m_Session->IsHost() ? Run.Port == From : (Run.Port != m_Inputs.LocalPort() && m_Inputs.IsRemotePort(Run.Port));
             if (!Allowed)
             {
@@ -233,6 +288,10 @@ void CNetplayLoop::Receive()
             uint64_t Before = m_Inputs.RemoteConfirmed(Run.Port);
             for (size_t i = 0; i < Run.Inputs.size(); i++)
             {
+                if (m_Session->IsHost() && Run.FirstTick + i <= Peer.FilledThrough)
+                {
+                    continue; // the host set this tick itself while the game was stopped
+                }
                 if (!m_Inputs.AddRemoteInput(Run.Port, Run.FirstTick + i, Run.Inputs[i]))
                 {
                     EndSession(m_Session->Players() > 2 ? Format("Netplay stopped: %s's game sent two different inputs for one moment.", m_Session->PlayerName(Run.Port).c_str())
@@ -246,15 +305,32 @@ void CNetplayLoop::Receive()
                 if (Run.Port == From)
                 {
                     Peer.InputUs = Peer.HeardUs;
+                    if (Peer.Filling && m_Inputs.RemoteConfirmed(From) > Peer.FilledThrough)
+                    {
+                        // Its own inputs arrive ahead of the host's blanks again
+                        Peer.Filling = false;
+                        Peer.SampleCount = 0;
+                        Log("fill-end,%llu,%d,%.0f,,player / ms filled in: their game runs again", (unsigned long long)m_LiveTick, From + 1, (Peer.HeardUs - Peer.FillSinceUs) / 1000.0);
+                    }
                 }
             }
         }
         for (int Port = 0; Port < NetplayInputPacket::MaxPorts; Port++)
         {
+            if (OwnGap && Port == m_Inputs.LocalPort())
+            {
+                continue; // its ack of our port may cover the run we skipped
+            }
             if (Packet.AckTick[Port] > Peer.Ack[Port])
             {
                 Peer.Ack[Port] = Packet.AckTick[Port];
             }
+        }
+        if (!m_Session->IsHost() && m_HostFills)
+        {
+            // The host has our inputs up to its ack: final from there back
+            int Local = m_Inputs.LocalPort();
+            m_Inputs.SetLocalConfirmed((std::min)(Peer.Ack[Local], m_Inputs.LocalLatest()));
         }
         if (Packet.HashTick > Peer.MatchedTick)
         {
@@ -262,7 +338,95 @@ void CNetplayLoop::Receive()
         }
         TimeSyncSample(PeerIndex, Packet);
     }
+    ReceiveMesh();
     CheckPeers();
+}
+
+// Direct joiner-to-joiner packets: our own newest inputs (from what that
+// player has acknowledged, at most MeshRunTicks) and how far we have theirs.
+// They are hints only (CNetplayInputs::AddHint): the host's forwarded copy
+// still confirms every tick.
+namespace
+{
+const uint64_t MeshRunTicks = 32;
+}
+
+void CNetplayLoop::SendMesh()
+{
+    if (m_Session->IsHost() || m_Session->MeshPeerCount() == 0)
+    {
+        return;
+    }
+    uint64_t Latest = m_Inputs.LocalLatest();
+    for (size_t i = 0; i < m_Session->MeshPeerCount(); i++)
+    {
+        int To = m_Session->MeshPeerPort(i);
+        uint64_t First = m_MeshAck[To] + 1;
+        if (Latest >= MeshRunTicks && First < Latest - MeshRunTicks + 1)
+        {
+            First = Latest - MeshRunTicks + 1;
+        }
+        std::vector<uint8_t> Plain;
+        CNetWriter w(Plain);
+        w.U8(1); // version
+        w.U64(m_Inputs.HintedThrough(To));
+        w.U64(m_LiveTick);
+        w.U64(First);
+        uint8_t Count = First <= Latest ? (uint8_t)(Latest - First + 1) : 0;
+        w.U8(Count);
+        for (uint8_t k = 0; k < Count; k++)
+        {
+            uint32_t Buttons = 0;
+            m_Inputs.LocalInput(First + k, Buttons);
+            w.U32(Buttons);
+        }
+        m_Session->SendMesh(i, Plain);
+    }
+}
+
+void CNetplayLoop::ReceiveMesh()
+{
+    int From = 0;
+    std::vector<uint8_t> Plain;
+    while (!m_Ended && m_Session->ReceiveMesh(From, Plain))
+    {
+        if (!m_Inputs.IsRemotePort(From) || From == 0 || From >= NetplayInputPacket::MaxPorts)
+        {
+            continue;
+        }
+        CNetReader r(Plain);
+        if (r.U8() != 1)
+        {
+            continue;
+        }
+        uint64_t Ack = r.U64();
+        r.U64(); // their live tick (not used yet)
+        uint64_t First = r.U64();
+        uint8_t Count = r.U8();
+        std::vector<uint32_t> Inputs(Count);
+        for (uint8_t k = 0; k < Count; k++)
+        {
+            Inputs[k] = r.U32();
+        }
+        if (r.Bad())
+        {
+            continue;
+        }
+        m_MeshHints[From] += 1;
+        if (!m_MeshLogged[From])
+        {
+            m_MeshLogged[From] = true;
+            Log("mesh,%llu,%d,,,player: their inputs come straight from them too", (unsigned long long)m_LiveTick, From + 1);
+        }
+        if (Ack > m_MeshAck[From] && Ack <= m_Inputs.LocalLatest())
+        {
+            m_MeshAck[From] = Ack;
+        }
+        for (uint8_t k = 0; k < Count; k++)
+        {
+            m_Inputs.AddHint(From, First + k, Inputs[k]);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -315,7 +479,7 @@ void CNetplayLoop::CheckPeers()
     int Port = 0;
     while (!m_Ended && m_Session->TakePlayerLeft(Port))
     {
-        Log("player-left,%llu,%d,,,port: out of the game, their controller is left alone from here", (unsigned long long)m_LiveTick, Port);
+        Log("player-left,%llu,%d,,,player: %s is out of the game, their controller is left alone from here", (unsigned long long)m_LiveTick, Port + 1, m_Session->PlayerName(Port).c_str());
         m_WaitShown = true;
         m_Machine.ShowStatus(Format("Netplay: %s left the game. Play goes on without them.", m_Session->PlayerName(Port).c_str()));
     }
@@ -333,7 +497,7 @@ void CNetplayLoop::DropPeer(size_t PeerIndex, const std::string & Why, const std
     // The player's last input that arrived stands; every tick after it is a
     // blank pad. The other joiners get those like any forwarded input, so
     // every game agrees on the tick the controller went quiet.
-    Log("player-left,%llu,%d,%llu,,port / last tick with their input: %s", (unsigned long long)m_LiveTick, Port, (unsigned long long)m_Inputs.RemoteConfirmed(Port), Why.c_str());
+    Log("player-left,%llu,%d,%llu,,player / last tick with their input: %s (%s)", (unsigned long long)m_LiveTick, Port + 1, (unsigned long long)m_Inputs.RemoteConfirmed(Port), m_Session->PlayerName(Port).c_str(), Why.c_str());
     m_Session->DropPeer(PeerIndex, TellThem.empty() ? std::string("the game went on without you") : TellThem);
     FillDropped();
     // Everyone was held up by this player: the others get the full time
@@ -367,6 +531,69 @@ void CNetplayLoop::FillDropped()
     }
 }
 
+void CNetplayLoop::StartFilling(size_t PeerIndex)
+{
+    PEER & Peer = m_Peers[PeerIndex];
+    Peer.Filling = true;
+    Peer.FillSinceUs = CNetplayLink::NowUs();
+    Peer.LiveSeen = 0;
+    m_Fills += 1;
+    int Port = m_Session->PeerPort(PeerIndex);
+    Log("fill,%llu,%d,%llu,,player / last tick with their input: %s's game stopped; blank inputs until it runs again", (unsigned long long)m_LiveTick, Port + 1,
+        (unsigned long long)m_Inputs.RemoteConfirmed(Port), m_Session->PlayerName(Port).c_str());
+}
+
+void CNetplayLoop::FillFrozen()
+{
+    if (!m_HostFills || !m_Session->IsHost())
+    {
+        return;
+    }
+    double Now = CNetplayLink::NowUs();
+    for (size_t i = 0; i < m_Peers.size(); i++)
+    {
+        PEER & Peer = m_Peers[i];
+        if (!Peer.Filling || Peer.Dropped)
+        {
+            continue;
+        }
+        if (Now - (std::max)(Peer.InputUs, Peer.FillSinceUs - FillAfterMs * 1000.0) > GroupDropMs * 1000.0 && CanDrop(i))
+        {
+            // Still nothing of its own after 5 s: out of the game
+            Peer.Filling = false;
+            DropPeer(i, "no inputs for 5 seconds", "the game went on without you: your game stopped answering");
+            continue;
+        }
+        int Port = m_Session->PeerPort(i);
+        if (Peer.LiveSeen != 0 && Peer.LiveSeen + m_MaxRollback >= Peer.FilledThrough)
+        {
+            // Its game runs close behind the blanks again (it caught up, or
+            // its link was only slow): stop here; its own inputs count from
+            // the next tick on and the host waits for them as usual
+            Peer.Filling = false;
+            Peer.SampleCount = 0;
+            Log("fill-end,%llu,%d,%.0f,,player / ms filled in: their game runs again", (unsigned long long)m_LiveTick, Port + 1, (Now - Peer.FillSinceUs) / 1000.0);
+            continue;
+        }
+        // Just enough for everyone to keep playing: the tick the host needs
+        // now plus a few for the joiners, who run a tick or two apart
+        uint64_t Through = m_Tick + FillLeadTicks > m_MaxRollback ? m_Tick + FillLeadTicks - m_MaxRollback : 0;
+        for (uint64_t Tick = m_Inputs.RemoteConfirmed(Port) + 1; Tick <= Through; Tick++)
+        {
+            m_Inputs.AddRemoteInput(Port, Tick, 0);
+            Peer.FilledThrough = Tick;
+            m_ForwardPending = true;
+        }
+    }
+}
+
+bool CNetplayLoop::BehindHost() const
+{
+    // The host's inputs arrive about as soon as it plays them: when they
+    // are this far ahead of us, our game stopped and the others went on
+    return !m_Session->IsHost() && m_Inputs.RemoteConfirmed(0) > m_LiveTick + m_Inputs.InputDelay() + CatchUpTicks;
+}
+
 void CNetplayLoop::SendInputs()
 {
     int Players = m_Inputs.Players();
@@ -381,17 +608,42 @@ void CNetplayLoop::SendInputs()
         }
         int To = m_Session->PeerPort(PeerIndex);
         NetplayInputPacket Packet;
+        uint64_t OwnSentThrough = 0; // host: the filled-in run of the joiner's own port ends here
         for (int Port = 0; Port < Players; Port++)
         {
             // Our own inputs to everyone; the host also passes on each
             // joiner's to the others
+            if (Port == To && m_Session->IsHost() && Peer.FilledThrough > Peer.Ack[To])
+            {
+                // The joiner's own inputs where the host filled them in, from
+                // what it has acknowledged, in order (it can't skip any)
+                NetplayPortInputs Own;
+                Own.Port = To;
+                Own.FirstTick = Peer.Ack[To] + 1;
+                uint64_t Last = (std::min)(Peer.FilledThrough, Own.FirstTick + 119);
+                for (uint64_t Tick = Own.FirstTick; Tick <= Last; Tick++)
+                {
+                    uint32_t Buttons = 0;
+                    m_Inputs.KnownInput(To, Tick, Buttons);
+                    Own.Inputs.push_back(Buttons);
+                }
+                Packet.Ports.push_back(Own);
+                OwnSentThrough = Last;
+                continue;
+            }
             if (Port == To || (Port != Local && !m_Session->IsHost()))
             {
                 continue;
             }
             uint64_t Latest = m_Inputs.RemoteConfirmed(Port); // the local port: LocalLatest
             uint64_t First = Peer.Ack[Port] + 1;
-            if (Latest >= 120 && First < Latest - 119)
+            if (m_HostFills && Latest >= First + 120)
+            {
+                // A joiner whose game stopped catches up from where it is,
+                // 120 ticks a packet (each packet moves its ack on)
+                Latest = First + 119;
+            }
+            else if (Latest >= 120 && First < Latest - 119)
             {
                 First = Latest - 119; // the peer is far behind; it stalls until it catches up
             }
@@ -409,9 +661,30 @@ void CNetplayLoop::SendInputs()
                 Packet.Ports.push_back(Run);
             }
         }
+        if (OwnSentThrough != 0)
+        {
+            // What the packet really carries of that run (a packet with
+            // several runs holds fewer inputs of each)
+            size_t PerPort = CNetplaySession::InputsPerPort(Packet.Ports.size());
+            uint64_t OwnFirst = Peer.Ack[To] + 1;
+            if (OwnSentThrough >= OwnFirst + PerPort)
+            {
+                OwnSentThrough = OwnFirst + PerPort - 1;
+            }
+        }
         for (int Port = 0; Port < Players && Port < NetplayInputPacket::MaxPorts; Port++)
         {
             Packet.AckTick[Port] = m_Inputs.IsRemotePort(Port) ? m_Inputs.RemoteConfirmed(Port) : 0;
+            if (Port == Local && !m_Session->IsHost() && m_HostFills)
+            {
+                Packet.AckTick[Port] = m_Inputs.LocalConfirmed(); // own inputs the host's word is known for
+            }
+            if (Port == To && OwnSentThrough != 0 && OwnSentThrough < Peer.FilledThrough && Packet.AckTick[Port] > OwnSentThrough)
+            {
+                // The joiner takes our ack of its port as final: never past
+                // the filled-in ticks it has been sent
+                Packet.AckTick[Port] = OwnSentThrough;
+            }
         }
         Packet.LiveTick = m_LiveTick;
         Packet.SentUs = Now;
@@ -420,6 +693,7 @@ void CNetplayLoop::SendInputs()
         Packet.Hash = m_LastHash;
         m_Session->SendInputPacket(PeerIndex, Packet);
     }
+    SendMesh();
     m_LastSendUs = Now;
     m_ForwardPending = false;
 }
@@ -455,16 +729,28 @@ std::string CNetplayLoop::WaitingFor(double Now) const
     return m_Session->PlayerName(Quiet < m_Peers.size() ? m_Session->PeerPort(Quiet) : m_Inputs.SlowestRemotePort());
 }
 
+bool CNetplayLoop::MustWait() const
+{
+    if (m_Tick > m_Inputs.RemoteConfirmed() + m_MaxRollback)
+    {
+        return true;
+    }
+    // Joiner, 3-4 players: the host may still replace our own inputs (if it
+    // thinks our game stopped), so never run further past what it has of
+    // ours than a rollback can undo
+    return m_HostFills && !m_Session->IsHost() && m_Tick > m_Inputs.LocalConfirmed() + m_MaxRollback;
+}
+
 bool CNetplayLoop::WaitForRemote()
 {
-    if (m_Tick <= m_Inputs.RemoteConfirmed() + m_MaxRollback)
+    if (!MustWait())
     {
         return true;
     }
     m_Stalls += 1;
     double StartUs = CNetplayLink::NowUs();
     bool Shown = false;
-    while (m_Tick > m_Inputs.RemoteConfirmed() + m_MaxRollback)
+    while (MustWait())
     {
         if (m_Ended || m_Machine.StopRequested())
         {
@@ -497,6 +783,34 @@ bool CNetplayLoop::WaitForRemote()
         // While booting (or just after a fast-forwarded boot script, when a
         // slower machine is still catching up) the long limit applies
         bool Booting = !m_HeardInputs || (m_BootScriptEnd != 0 && m_LiveTick < m_BootScriptEnd + 600);
+        if (m_HostFills && m_Session->IsHost() && m_HeardInputs && m_LiveTick > m_BootScriptEnd && WaitedMs > FillAfterMs)
+        {
+            // 3-4 players: the joiner everyone waits for gets blank inputs
+            // from the host and the others play on
+            // Only when that one joiner holds everyone up: when several
+            // do, the trouble is more likely the host's own (and nobody
+            // would be left to play on)
+            int Blocking = -1, Blockers = 0, Playing = 0;
+            for (size_t i = 0; i < m_Peers.size(); i++)
+            {
+                if (m_Peers[i].Dropped || m_Peers[i].Filling)
+                {
+                    continue;
+                }
+                Playing += 1;
+                if (m_Tick > m_Inputs.RemoteConfirmed(m_Session->PeerPort(i)) + m_MaxRollback)
+                {
+                    Blocking = (int)i;
+                    Blockers += 1;
+                }
+            }
+            if (Blockers == 1 && Playing >= 2)
+            {
+                StartFilling((size_t)Blocking);
+                FillFrozen();
+                continue;
+            }
+        }
         if (!Booting && WaitedMs > GroupDropMs && m_Session->IsHost() && m_Peers.size() > 1)
         {
             // 3-4 players: the joiner everyone is waiting for is dropped
@@ -546,6 +860,30 @@ void CNetplayLoop::Pace()
     if (m_Unpaced)
     {
         return;
+    }
+    if (m_HostFills && BehindHost())
+    {
+        // Our game stopped and the host filled in for us: run as fast as
+        // this PC can (most frames not drawn) until we are level again
+        if (!m_CatchingUp)
+        {
+            m_CatchingUp = true;
+            m_CatchUps += 1;
+            Log("catchup,%llu,%llu,,,ticks behind the host: this game stopped, catching up", (unsigned long long)m_LiveTick,
+                (unsigned long long)(m_Inputs.RemoteConfirmed(0) - m_LiveTick - m_Inputs.InputDelay()));
+        }
+        m_NextDeadlineUs = 0;
+        return;
+    }
+    if (m_CatchingUp)
+    {
+        m_CatchingUp = false;
+        for (size_t p = 0; p < m_Peers.size(); p++)
+        {
+            m_Peers[p].SampleCount = 0; // timing taken while catching up means nothing
+        }
+        Log("catchup-done,%llu,,,,level with the host again", (unsigned long long)m_LiveTick);
+        m_NextDeadlineUs = 0;
     }
     double Now = CNetplayLink::NowUs();
     if (m_NextDeadlineUs == 0)
@@ -625,7 +963,7 @@ void CNetplayLoop::TimeSyncUpdate()
     for (size_t p = 0; p < m_Peers.size(); p++)
     {
         PEER & Peer = m_Peers[p];
-        if (Peer.Dropped || Peer.SampleCount < TimeSamples / 2)
+        if (Peer.Dropped || Peer.Filling || Peer.SampleCount < TimeSamples / 2)
         {
             continue;
         }
@@ -753,7 +1091,7 @@ bool CNetplayLoop::ShouldSnapshot(uint64_t Tick)
     // input, so a rollback never has to start before that tick. Re-run ticks
     // older than it (most of a rollback) don't need a snapshot; the
     // confirmed tick itself always gets one.
-    uint64_t Confirmed = m_Inputs.RemoteConfirmed();
+    uint64_t Confirmed = (std::min)(m_Inputs.RemoteConfirmed(), m_Inputs.LocalConfirmed());
     if (Tick == Confirmed)
     {
         return true;
@@ -767,6 +1105,185 @@ bool CNetplayLoop::ShouldSnapshot(uint64_t Tick)
         return true;
     }
     return PadRead(Tick - 2) != 0;
+}
+
+// ---------------------------------------------------------------------------
+// Lag as the player feels it
+// ---------------------------------------------------------------------------
+
+bool CNetplayLoop::NextFrameHidden() const
+{
+    // The same answer IsResimulating() gives once OnTickStart has moved on
+    // to the next tick
+    uint64_t Next = m_Tick + 1;
+    if (Next <= m_LiveTick)
+    {
+        return true; // a replay, or the live tick again (already shown)
+    }
+    if (m_Ended)
+    {
+        return false;
+    }
+    if (Next < m_BootScriptEnd)
+    {
+        return (Next % 6) != 0;
+    }
+    return m_CatchingUp && (Next % 6) != 0;
+}
+
+void CNetplayLoop::OnFrameShown(bool BeforeTickStart)
+{
+    // The frame is the work of the newest tick the machine finished; that
+    // tick used the controller reading taken input-delay ticks before it
+    uint64_t FrameTick = BeforeTickStart ? m_LiveTick : (m_LiveTick > 0 ? m_LiveTick - 1 : 0);
+    if (m_Unpaced || m_Ended || FrameTick <= m_BootScriptEnd + m_Inputs.InputDelay() || m_CatchingUp)
+    {
+        m_LastShownUs = 0;
+        return;
+    }
+    double Now = CNetplayLink::NowUs();
+    uint64_t PadTick = FrameTick - m_Inputs.InputDelay();
+    if (m_PadTick[PadTick % PadSlots] == PadTick)
+    {
+        double Ms = (Now - m_PadUs[PadTick % PadSlots]) / 1000.0;
+        size_t Bin = Ms <= 0 ? 0 : (size_t)(Ms * 2.0);
+        m_LagHist[Bin < (size_t)LagBins ? Bin : (size_t)LagBins - 1] += 1;
+        m_LagCount += 1;
+        m_LagSumMs += Ms;
+        m_LagMaxMs = (std::max)(m_LagMaxMs, Ms);
+    }
+    if (m_LastShownUs != 0)
+    {
+        double GapMs = (Now - m_LastShownUs) / 1000.0;
+        if (GapMs < 100)
+        {
+            m_ShownGapSum += GapMs;
+            m_ShownGapSquares += GapMs * GapMs;
+            m_ShownGaps += 1;
+        }
+        // More than 5 ms off the even pace either way
+        if (fabs(GapMs * 1000.0 - m_PeriodUs) > 5000)
+        {
+            m_UnevenFrames += 1;
+        }
+    }
+    m_LastShownUs = Now;
+}
+
+void CNetplayLoop::WaitToShow()
+{
+    // Called when the live tick's frame is ready. How long that takes after
+    // the tick started varies (a replay first, a heavy scene), so frames
+    // shown at once would come unevenly. They go up a fixed time after
+    // their tick started instead: as long as the slow frames lately took
+    // (followed at once, at most 12 ms), easing back down when frames come
+    // quicker again.
+    if (m_ShowMode != Show_Steady || m_Unpaced || m_Ended || m_CatchingUp || m_LiveTick < m_BootScriptEnd || m_StartedTick != m_LiveTick)
+    {
+        return;
+    }
+    double Now = CNetplayLink::NowUs();
+    double ReadyUs = Now - m_StartedTickUs;
+    const double MostUs = 12000;
+    if (ReadyUs > m_ShowOffsetUs)
+    {
+        m_ShowOffsetUs = (std::min)(ReadyUs, MostUs);
+    }
+    else
+    {
+        m_ShowOffsetUs -= (m_ShowOffsetUs - ReadyUs) * 0.02;
+    }
+    double Target = m_StartedTickUs + m_ShowOffsetUs;
+    while (Now < Target && !m_Ended && !m_Machine.StopRequested())
+    {
+        if (Target - Now > 2500)
+        {
+            m_Session->WaitForMessage(1);
+            Receive();
+            ForwardIfNeeded();
+        }
+        else
+        {
+            std::this_thread::yield();
+        }
+        Now = CNetplayLink::NowUs();
+    }
+}
+
+double CNetplayLoop::PadToScreenMs(double Percentile) const
+{
+    if (m_LagCount == 0)
+    {
+        return 0;
+    }
+    uint64_t Want = (uint64_t)(Percentile * (double)m_LagCount), Seen = 0;
+    for (size_t i = 0; i < (size_t)LagBins; i++)
+    {
+        Seen += m_LagHist[i];
+        if (Seen > Want)
+        {
+            return (double)(i + 1) / 2.0;
+        }
+    }
+    return (double)LagBins / 2.0;
+}
+
+void CNetplayLoop::LogLag()
+{
+    double GapMean = m_ShownGaps != 0 ? m_ShownGapSum / (double)m_ShownGaps : 0;
+    double GapSpread = m_ShownGaps != 0 ? sqrt((std::max)(0.0, m_ShownGapSquares / (double)m_ShownGaps - GapMean * GapMean)) : 0;
+    Log("lag,%llu,%.1f,%.1f,%.1f,ms from reading the controller to its frame on screen: typical / slowest 5%% / average; worst %.0f; frames %llu; uneven frames (over 5 ms off pace) %llu; frame pace spread %.2f ms; short taps held %llu; delay %u; frames shown %s",
+        (unsigned long long)m_LiveTick, PadToScreenMs(0.5), PadToScreenMs(0.95), PadToScreenAvgMs(), m_LagMaxMs, (unsigned long long)m_LagCount, (unsigned long long)m_UnevenFrames, GapSpread,
+        (unsigned long long)m_HeldTaps, m_Inputs.InputDelay(), m_ShowMode == Show_Late ? "late" : (m_ShowMode == Show_Early ? "early" : "steady"));
+}
+
+uint32_t CNetplayLoop::ProtectTaps(uint32_t Pad)
+{
+    // How often the game reads the controllers, from the last ticks: every
+    // tick (menus of some games), every 2nd (30 frames a second) or 3rd. A
+    // button pressed for fewer ticks than that can fall between two reads
+    // and never reach the game; it is held until one read has seen it.
+    // (Buttons are the low 16 bits; the stick is left as it is.)
+    uint32_t Known = 0, Reads = 0;
+    for (uint64_t Back = 1; Back <= 12 && Back < m_Tick; Back++)
+    {
+        int Read = PadRead(m_Tick - Back);
+        if (Read >= 0)
+        {
+            Known += 1;
+            Reads += Read != 0 ? 1 : 0;
+        }
+    }
+    uint32_t MinHold = 1;
+    if (Known >= 6 && Reads > 0)
+    {
+        MinHold = (Known + Reads / 2) / Reads;
+        MinHold = MinHold > 4 ? 4 : (MinHold < 1 ? 1 : MinHold);
+    }
+    return HoldShortTaps(Pad, MinHold, m_HeldTicks, m_HeldTaps);
+}
+
+uint32_t CNetplayLoop::HoldShortTaps(uint32_t Pad, uint32_t MinHold, uint8_t HeldTicks[16], uint64_t & Held)
+{
+    for (int Bit = 0; Bit < 16; Bit++)
+    {
+        uint32_t Mask = 1u << Bit;
+        if ((Pad & Mask) != 0)
+        {
+            HeldTicks[Bit] = HeldTicks[Bit] < 250 ? HeldTicks[Bit] + 1 : 250;
+        }
+        else if (HeldTicks[Bit] != 0 && HeldTicks[Bit] < MinHold)
+        {
+            Pad |= Mask;
+            HeldTicks[Bit] += 1;
+            Held += 1;
+        }
+        else
+        {
+            HeldTicks[Bit] = 0;
+        }
+    }
+    return Pad;
 }
 
 // ---------------------------------------------------------------------------
@@ -811,6 +1328,7 @@ void CNetplayLoop::OnTickStart(uint32_t Buttons[4])
     {
         Pace();
     }
+    m_CatchUpShowing = m_CatchingUp && (m_LiveTick % 6) == 0;
     if (m_LiveTick == m_BootScriptEnd && m_BootScriptEnd != 0)
     {
         // Players take over: time sync starts afresh (samples taken while
@@ -827,6 +1345,7 @@ void CNetplayLoop::OnTickStart(uint32_t Buttons[4])
     {
         FillDropped();
     }
+    FillFrozen();
     if (!WaitForRemote())
     {
         m_Inputs.InputsForTick(m_Tick, Buttons);
@@ -862,6 +1381,12 @@ void CNetplayLoop::OnTickStart(uint32_t Buttons[4])
     {
         Pad = BootScriptButtons(m_Inputs.LocalPort(), m_Tick + m_Inputs.InputDelay());
     }
+    else if (m_TapHold)
+    {
+        Pad = ProtectTaps(Pad);
+    }
+    m_PadTick[m_Tick % PadSlots] = m_Tick;
+    m_PadUs[m_Tick % PadSlots] = CNetplayLink::NowUs();
     m_Inputs.AddLocalInput(m_Tick, Pad);
     SendInputs();
     m_Inputs.InputsForTick(m_Tick, Buttons);
@@ -880,6 +1405,7 @@ void CNetplayLoop::OnTickEnd()
 {
     m_SkipDraw = false;
     m_BootShowing = false;
+    m_CatchUpShowing = false;
     double SaveStartUs = CNetplayLink::NowUs();
     if (ShouldSnapshot(m_Tick))
     {
@@ -933,8 +1459,9 @@ void CNetplayLoop::OnTickEnd()
         }
         else if (Tick < m_Tick && PadRead(Tick) != 0)
         {
-            From = Tick;
-            break;
+            // The earliest one (a correction of our own port from the host
+            // can come after other ports' later ones)
+            From = From == 0 || Tick < From ? Tick : From;
         }
         else if (Tick < m_Tick)
         {

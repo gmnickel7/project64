@@ -12,6 +12,9 @@ public:
     inline uint32_t GetBuffer(void) const { return m_Buffer; }
     inline bool SyncAudio(void) const { return m_SyncAudio; }
     inline bool FullSpeed(void) const { return m_FullSpeed; }
+    // A netplay match is running: sound never holds the game up (see
+    // SoundDriverBase::NetplayPush)
+    inline bool NetplayActive(void) const { return m_NetplayActive; }
     inline bool FlushLogs(void) const { return m_FlushLogs; }
     inline const char * log_dir(void) const { return m_log_dir; }
 
@@ -38,6 +41,7 @@ private:
 	short m_Set_EnableAudio;
     short m_Set_SyncAudio;
     short m_Set_FullSpeed;
+    short m_Set_NetplayActive;
     short m_Set_LimitFPS;
     short m_Set_basic_mode;
     short m_Set_debugger;
@@ -52,6 +56,7 @@ private:
     uint32_t m_Buffer;
     bool m_SyncAudio;
     bool m_FullSpeed;
+    bool m_NetplayActive;
 };
 
 extern CSettings * g_settings;

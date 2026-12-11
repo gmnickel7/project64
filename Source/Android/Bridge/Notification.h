@@ -32,6 +32,7 @@ public:
     void AppInitDone(void);
     bool ProcessGuiMessages(void) const;
     void ChangeFullScreen(void) const;
+    void ExitFullScreen(void) const;
 
 private:
     CNotificationImp(const CNotificationImp &);

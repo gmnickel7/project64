@@ -41,6 +41,7 @@ A joiner whose game crashed or whose connection went away can get back into the 
 - Meanwhile the host keeps that controller blank, exactly as while the player was away. Once the returning game runs close behind the others, the player's own buttons count again from an agreed tick, everyone is told (`Msg_PlayerBack`), and the returned player and the other joiners get fresh keys to send each other inputs directly (`Msg_MeshPeer`).
 - A returning player who goes silent for 15 seconds or is not caught up after 2 minutes is dropped again without a message to the others, and may try again.
 - Not covered: 2-player matches, the host (the host leaving ends the match), and the last remaining joiner.
+- Known flaw (picture only): what the game drew once into an off-screen image before the return is missing on the returned player's screen until the game draws it again. Seen on the test PC in Pokemon Stadium 2: the two portrait boxes of a running battle are grey for the returned player. Those images live only in the graphics card of each PC (GLideN64 frame buffer emulation with copies to RDRAM off, which netplay needs), so the host cannot send them. The games themselves match (all hashes agree). Loading a saved state in normal Project64 has the same effect.
 - Tests: `netplay_test rejoin [delay] [kind]` (0 comes back, 1 first try goes silent, 2 dies again and comes back again, 3 with the connect code). Unattended on Windows: `PJ64_NETPLAY_AUTO=rejoin` presses the button.
 
 ## A joiner's game stops for a moment (3-4 players)

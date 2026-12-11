@@ -772,6 +772,7 @@ public:
         m_PadRead(false),
         m_ResimCostUs(0),
         m_Style(0),
+        m_Imports(0),
         m_Loop(nullptr)
     {
         m_State.Acc = 0x1234;
@@ -815,6 +816,35 @@ public:
     void SetTickInputs(const uint32_t Buttons[4]) override
     {
         memcpy(m_State.Latched, Buttons, sizeof(m_State.Latched));
+    }
+    // For a returning player: the snapshot plus what a real machine adds
+    // (here 300 KB that must arrive intact, and a value like the save type)
+    bool ExportState(const std::vector<uint8_t> & Snapshot, std::vector<uint8_t> & Data, uint32_t & Extra) override
+    {
+        Data = Snapshot;
+        for (uint32_t i = 0; i < 300000; i++)
+        {
+            Data.push_back((uint8_t)((i * 2654435761u) >> 24));
+        }
+        Extra = 0xABCD0004;
+        return true;
+    }
+    bool ImportState(const std::vector<uint8_t> & Data, uint32_t Extra) override
+    {
+        if (Extra != 0xABCD0004 || Data.size() != sizeof(m_State) + 300000)
+        {
+            return false;
+        }
+        for (uint32_t i = 0; i < 300000; i++)
+        {
+            if (Data[sizeof(m_State) + i] != (uint8_t)((i * 2654435761u) >> 24))
+            {
+                return false;
+            }
+        }
+        memcpy(&m_State, Data.data(), sizeof(m_State));
+        m_Imports += 1;
+        return true;
     }
     int TakePadRead() override
     {
@@ -911,6 +941,7 @@ public:
         }
         m_State.Memory[m_State.Acc % 64] += (uint32_t)(m_State.Acc >> 40);
         m_History[m_Loop->Tick()] = m_State.Acc;
+        m_Pads[m_Loop->Tick()] = m_State.Latched[2];
     }
 
     const char * m_Name;
@@ -919,10 +950,12 @@ public:
     bool m_PadRead;
     int m_ResimCostUs;
     int m_Style; // 0 a person playing, 1 idle, 2 mashing, 3 holding, 4 stick wiggling
+    int m_Imports;
     CNetplayLoop * m_Loop;
     STATE m_State;
     std::string m_EndText;
     std::map<uint64_t, uint64_t> m_History; // final timeline: tick -> state after its work
+    std::map<uint64_t, uint32_t> m_Pads;    // final timeline: tick -> the third player's buttons
 };
 
 struct Scenario
@@ -2012,6 +2045,228 @@ static void TestRejoinSession()
     }
 }
 
+// A whole rejoin through the game loops: P3's PC dies, the host drops it and
+// the others play on; a new program with P3's token comes back, is handed the
+// running game and plays in step with everyone from then on.
+// Kind 1: the first program that comes back goes silent as soon as it is let
+// in; the host gives up on it without a word and the next try gets in.
+// Kind 2: the returned player's PC dies again later, and comes back again.
+static void TestRejoinLoop(uint32_t Delay, int Kind = 0)
+{
+    const uint64_t Ticks = Kind == 0 ? 2400 : 3300;
+    printf("Rejoin, 4 players in real time (delay %u): P3's PC dies, P3 comes back%s\n", Delay,
+           Kind == 1 ? " (the first try goes silent while loading)" : (Kind == 2 ? ", dies again and comes back again" : ""));
+    Group g;
+    if (!ConnectGroup(g, 4, Delay, 0, 0, 0))
+    {
+        CHECK(!"connect group");
+        return;
+    }
+    static const char * const Names[] = {"host", "P2", "P3", "P4", "P3back", "P3again"};
+    const uint64_t QuitTick = 400, SecondQuit = 1300;
+    const int Final = Kind == 2 ? 5 : 4; // who plays P3 at the end
+    std::vector<uint8_t> Token = g.Joiners[1]->RejoinToken();
+    std::vector<std::unique_ptr<CFakeMachine>> Machines;
+    std::vector<SIDE> Sides(6);
+    std::vector<uint8_t> Save(0x20000, 0x5A);
+    std::atomic<int> Done(0);
+    for (int p = 0; p < 6; p++)
+    {
+        Machines.emplace_back(new CFakeMachine(Names[p], 0x1111u * (p + 1)));
+        Machines[p]->m_ResimCostUs = 2400;
+        if (p < 4)
+        {
+            (p == 0 ? g.Host->Link() : g.Joiners[p - 1]->Link()).SetSimulation(20, 4, 1);
+        }
+        else
+        {
+            // A new program starts with nothing of the old one's game
+            Machines[p]->m_State.Acc = 0xDEAD + p;
+            Machines[p]->m_LiveReads = 5000 * p;
+        }
+        bool Dies = p == 2 || (p == 4 && Kind == 2);
+        SIDE Side = {Machines[p].get(), p == 0 ? g.Host : (p < 4 ? g.Joiners[p - 1] : nullptr), Ticks, true, p == 0 || p >= 4 ? nullptr : &Save, true, 0, 0, 0, 0, 0, Dies ? (p == 2 ? QuitTick : SecondQuit) : 0, Dies ? 2 : 0, 0, 0, 0, &Done, 4, 0, 0, 0, 0, 0, 0};
+        Sides[p] = Side;
+    }
+    g.Host->SendSave(Save);
+    std::vector<std::thread> Threads;
+    for (int p = 1; p < 4; p++)
+    {
+        Threads.emplace_back(PlaySide, &Sides[p]);
+    }
+    std::string Why;
+    std::vector<std::shared_ptr<CNetplaySession>> Tried;
+    // Knocks until the host lets P3's token in (it refuses while it still
+    // counts P3 as playing)
+    auto Come = [&](int MaxTries) -> std::shared_ptr<CNetplaySession> {
+        NetAddress Address;
+        NetParseAddress("127.0.0.1", g.Host->Link().LocalPort(), Address);
+        for (int Try = 0; Try < MaxTries; Try++)
+        {
+            std::shared_ptr<CNetplaySession> Back(new CNetplaySession(CNetplaySession::Role_Joiner));
+            Back->SetRejoin(Token, 0, 0);
+            Back->Link().SetSimulation(20, 4, 1);
+            if (!Back->Join(Address))
+            {
+                Why = "no join";
+                break;
+            }
+            CNetplaySession::Event e;
+            double End = CNetplayLink::NowUs() + 8000000;
+            bool Closed = false;
+            while (CNetplayLink::NowUs() < End && !Closed)
+            {
+                while (Back->PollEvent(e))
+                {
+                    if (e.Kind == CNetplaySession::Ev_Start && e.Flag)
+                    {
+                        return Back;
+                    }
+                    if (e.Kind == CNetplaySession::Ev_Closed)
+                    {
+                        Closed = true;
+                        Why = e.Text;
+                    }
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            }
+            Tried.push_back(Back);
+            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        }
+        return std::shared_ptr<CNetplaySession>();
+    };
+    int Returns = 0;
+    Threads.emplace_back([&]() {
+        // Long enough for the host to have given up on the dead PC
+        std::this_thread::sleep_for(std::chrono::milliseconds((int)(QuitTick * 1000 / 60) + 6500));
+        if (Kind == 1)
+        {
+            std::shared_ptr<CNetplaySession> Silent = Come(20);
+            if (Silent)
+            {
+                Silent->Link().SetMute(true);
+                Tried.push_back(Silent);
+                printf("  the first program back went silent\n");
+            }
+        }
+        for (int p = 4; p <= Final; p++)
+        {
+            Sides[p].Session = Come(60);
+            if (!Sides[p].Session)
+            {
+                break;
+            }
+            Returns++;
+            PlaySide(&Sides[p]);
+            std::this_thread::sleep_for(std::chrono::milliseconds(6000));
+        }
+        if (Returns != Final - 3)
+        {
+            Done += 1; // nobody waits for a player who never came
+        }
+    });
+    PlaySide(&Sides[0]);
+    for (size_t i = 0; i < Threads.size(); i++)
+    {
+        Threads[i].join();
+    }
+    CHECK(Returns == Final - 3);
+    if (Returns != Final - 3)
+    {
+        printf("  P3 was not let back in: %s\n", Why.c_str());
+    }
+    for (int p = 0; p <= Final; p++)
+    {
+        if (!Machines[p]->m_EndText.empty())
+        {
+            printf("  %s ended at tick %llu: %s\n", Names[p], (unsigned long long)Sides[p].Reached, Machines[p]->m_EndText.c_str());
+        }
+        if (p == 2 || (p == 4 && Kind == 2))
+        {
+            continue;
+        }
+        printf("  %-7s reached %llu, longest pause %.0f ms, %llu hashes matched\n", Names[p], (unsigned long long)Sides[p].Reached, Sides[p].LongestGapMs, (unsigned long long)Sides[p].HashesMatched);
+        CHECK(Sides[p].Reached >= Ticks);
+        CHECK(Sides[p].HashesMatched > 0);
+        CHECK(Machines[p]->m_EndText.empty() || Sides[p].Reached >= Ticks);
+        if (p < 4)
+        {
+            // Nobody waits for the returning player: the only pause is the
+            // short one when the PC died
+            CHECK(Sides[p].LongestGapMs < 900);
+        }
+    }
+    uint64_t First = Machines[4]->m_History.empty() ? 0 : Machines[4]->m_History.begin()->first;
+    uint64_t Last = Machines[Final]->m_History.empty() ? 0 : Machines[Final]->m_History.begin()->first;
+    printf("  P3 back in the game from tick %llu", (unsigned long long)First);
+    printf(Kind == 2 ? ", and again from tick %llu\n" : "\n", (unsigned long long)Last);
+    CHECK(First > QuitTick && Last >= First);
+    CHECK(Machines[4]->m_Imports == 1 && Machines[Final]->m_Imports == 1);
+    uint64_t Compared = 0, Different = 0, WithBack = 0;
+    for (uint64_t Tick = 1; Tick + 18 < Ticks; Tick++)
+    {
+        bool Same = true, Any = false;
+        uint64_t Value = 0;
+        int Have = 0;
+        for (int p = 0; p <= Final; p++)
+        {
+            if ((p == 2 && Tick + 40 >= QuitTick) || (p == 4 && Kind == 2 && Tick + 40 >= SecondQuit))
+            {
+                continue;
+            }
+            std::map<uint64_t, uint64_t>::iterator j = Machines[p]->m_History.find(Tick);
+            if (j == Machines[p]->m_History.end())
+            {
+                continue;
+            }
+            Have++;
+            WithBack += p == Final ? 1 : 0;
+            if (!Any)
+            {
+                Any = true;
+                Value = j->second;
+            }
+            else if (j->second != Value)
+            {
+                Same = false;
+            }
+        }
+        if (Have < 2)
+        {
+            continue;
+        }
+        Compared++;
+        if (!Same)
+        {
+            if (Different == 0)
+            {
+                printf("  first difference at tick %llu\n", (unsigned long long)Tick);
+            }
+            Different++;
+        }
+    }
+    printf("  compared %llu ticks (%llu with the returned player), %llu different\n", (unsigned long long)Compared, (unsigned long long)WithBack, (unsigned long long)Different);
+    CHECK(Different == 0);
+    CHECK(Compared + 20 >= Ticks);
+    CHECK(Last != 0 && WithBack + Last + 20 >= Ticks);
+    // Nobody's buttons while P3 was away; the returned player's count again
+    // in everyone's game
+    for (int p = 0; p <= Final; p++)
+    {
+        uint64_t Away = 0, Back = 0;
+        for (std::map<uint64_t, uint32_t>::iterator j = Machines[p]->m_Pads.begin(); p != 2 && j != Machines[p]->m_Pads.end(); j++)
+        {
+            Away += j->first > QuitTick + 60 && j->first + 60 < First && j->second != 0 ? 1 : 0;
+            Back += j->first > Last + 120 && j->second != 0 ? 1 : 0;
+        }
+        if (p != 2 && !(p == 4 && Kind == 2))
+        {
+            printf("  %-7s saw P3's buttons pressed on %llu ticks while away, %llu after the return\n", Names[p], (unsigned long long)Away, (unsigned long long)Back);
+            CHECK(Away == 0 && Back > 200);
+        }
+    }
+}
+
 int main(int argc, char ** argv)
 {
     bool Quick = argc > 1 && strcmp(argv[1], "quick") == 0;
@@ -2021,6 +2276,13 @@ int main(int argc, char ** argv)
         // "smooth [players] [delay] [ticks]": the smoothness benchmark
         setvbuf(stdout, nullptr, _IOLBF, 0);
         TestSmooth(argc > 2 ? atoi(argv[2]) : 0, argc > 3 ? (uint32_t)atoi(argv[3]) : 99, argc > 4 ? (uint64_t)atoi(argv[4]) : 1800);
+        return g_Failures == 0 ? 0 : 1;
+    }
+    if (argc > 1 && strcmp(argv[1], "rejoin") == 0)
+    {
+        // "rejoin [delay] [kind]": a dropped player comes back into the running game
+        TestRejoinLoop(argc > 2 ? (uint32_t)atoi(argv[2]) : 0, argc > 3 ? atoi(argv[3]) : 0);
+        printf(g_Failures == 0 ? "Rejoin run passed\n" : "%d rejoin check(s) FAILED\n", g_Failures);
         return g_Failures == 0 ? 0 : 1;
     }
     if (argc > 1 && strcmp(argv[1], "fuzz") == 0)
@@ -2112,6 +2374,8 @@ int main(int argc, char ** argv)
         TestChaos(false, "PC dies mid-match");
         TestChaos(false, "two joiners go");
         TestChaos(false, "freezes for 2 s");
+        TestRejoinLoop(0);
+        TestRejoinLoop(2, 2);
     }
     TestDesyncDetected();
     printf(g_Failures == 0 ? "All netplay tests passed\n" : "%d netplay check(s) FAILED\n", g_Failures);

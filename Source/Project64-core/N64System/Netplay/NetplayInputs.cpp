@@ -53,6 +53,42 @@ CNetplayInputs::CNetplayInputs(int LocalPort, uint32_t InputDelay, int Players) 
     m_LocalLatest = Blank;
 }
 
+void CNetplayInputs::StartAt(uint64_t Tick, const uint32_t Words[4])
+{
+    for (size_t i = 0; i < RingSize; i++)
+    {
+        m_Local[i].Tick = UINT64_MAX;
+        m_Local[i].Buttons = 0;
+    }
+    for (int Port = 0; Port < MaxPlayers; Port++)
+    {
+        m_RemoteConfirmed[Port] = Tick;
+        if (!IsRemotePort(Port))
+        {
+            continue;
+        }
+        for (size_t i = 0; i < RingSize; i++)
+        {
+            m_Remote[Port][i].Tick = m_UsedRemote[Port][i].Tick = m_Hint[Port][i].Tick = UINT64_MAX;
+            m_Remote[Port][i].Buttons = m_UsedRemote[Port][i].Buttons = m_Hint[Port][i].Buttons = 0;
+        }
+        SLOT & Remote = m_Remote[Port][Tick % RingSize];
+        Remote.Tick = Tick;
+        Remote.Buttons = Words[Port];
+    }
+    for (uint64_t t = Tick; t <= Tick + m_Delay; t++)
+    {
+        SLOT & Local = m_Local[t % RingSize];
+        Local.Tick = t;
+        Local.Buttons = t == Tick ? Words[m_LocalPort] : 0;
+    }
+    m_LocalLatest = Tick + m_Delay;
+    m_LocalConfirmed = Tick;
+    m_LocalConfirmedSet = true;
+    m_RollbackFrom = 0;
+    m_MispredictedTicks.clear();
+}
+
 uint64_t CNetplayInputs::AddLocalInput(uint64_t Tick, uint32_t Buttons)
 {
     uint64_t Target = Tick + m_Delay;

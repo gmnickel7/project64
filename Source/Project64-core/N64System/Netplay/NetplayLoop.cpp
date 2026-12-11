@@ -16,6 +16,10 @@ const double BootStallLimitMs = 60000; // both games loading and booting
 // 3-4 players: the host drops a joiner who is silent or stuck this long, so
 // the others are playing again before their own 7 s limit ends the game
 const double GroupDropMs = 5000;
+// A player coming back gets this long to load the game and catch up, and
+// may be silent this long while loading, before the host gives up on it
+const double RejoinLimitMs = 120000;
+const double RejoinSilenceMs = 15000;
 const uint64_t DroppedFillAhead = 30; // ticks of a dropped player's blank inputs known ahead
 // 3-4 players: everyone waits this long for a joiner whose game stopped,
 // then the host gives it blank inputs and the others play on. A short wait
@@ -130,6 +134,11 @@ CNetplayLoop::CNetplayLoop(INetplayMachine & Machine, const std::shared_ptr<CNet
     if (Override != nullptr && (Override[0] == '0' || Override[0] == '1'))
     {
         BootSkip = Override[0] == '1';
+    }
+    m_RejoinPending = m_Session->Rejoining() && !m_Session->IsHost();
+    if (m_RejoinPending)
+    {
+        Log("rejoin,0,%d,,,port: coming back into a running game", m_Session->LocalPort() + 1);
     }
     if (BootSkip)
     {
@@ -288,6 +297,10 @@ void CNetplayLoop::Receive()
             uint64_t Before = m_Inputs.RemoteConfirmed(Run.Port);
             for (size_t i = 0; i < Run.Inputs.size(); i++)
             {
+                if (!m_Session->IsHost() && Run.FirstTick + i > m_Tick + CNetplayInputs::RingSize / 4)
+                {
+                    break; // far behind (rejoining): no further ahead than the history holds; the host sends it again
+                }
                 if (m_Session->IsHost() && Run.FirstTick + i <= Peer.FilledThrough)
                 {
                     continue; // the host set this tick itself while the game was stopped
@@ -308,9 +321,7 @@ void CNetplayLoop::Receive()
                     if (Peer.Filling && m_Inputs.RemoteConfirmed(From) > Peer.FilledThrough)
                     {
                         // Its own inputs arrive ahead of the host's blanks again
-                        Peer.Filling = false;
-                        Peer.SampleCount = 0;
-                        Log("fill-end,%llu,%d,%.0f,,player / ms filled in: their game runs again", (unsigned long long)m_LiveTick, From + 1, (Peer.HeardUs - Peer.FillSinceUs) / 1000.0);
+                        EndFill(PeerIndex, Peer.HeardUs);
                     }
                 }
             }
@@ -452,6 +463,38 @@ bool CNetplayLoop::CanDrop(size_t Peer) const
 
 void CNetplayLoop::CheckPeers()
 {
+    if (m_Session->IsHost() && m_Peers.size() > 1 && m_HostFills && !m_Ended)
+    {
+        // A dropped player connecting again
+        size_t Back = 0;
+        if (m_DroppedPlayers != 0 && m_Session->PollRejoin(Back) && Back < m_Peers.size())
+        {
+            m_Peers[Back].RejoinWaiting = true;
+        }
+        for (size_t i = 0; i < m_Peers.size(); i++)
+        {
+            if (!m_Peers[i].RejoinWaiting)
+            {
+                continue;
+            }
+            std::string Why;
+            if (m_Session->PeerLinkClosed(i, Why))
+            {
+                m_Peers[i].RejoinWaiting = false;
+                if (m_ExportRunning && m_ExportPeer == i)
+                {
+                    m_ExportJob.wait();
+                    m_ExportRunning = false;
+                }
+                m_Session->DropPeer(i, Why, false); // gone again before the game was sent: keep listening
+            }
+            else
+            {
+                StartRejoin(i);
+            }
+        }
+        m_Session->SendStateChunks();
+    }
     for (size_t i = 0; i < m_Peers.size() && !m_Ended; i++)
     {
         std::string Why;
@@ -461,7 +504,8 @@ void CNetplayLoop::CheckPeers()
         }
         if (CanDrop(i))
         {
-            DropPeer(i, Why, "");
+            // (one who was still on the way back in was never announced)
+            DropPeer(i, Why, "", !m_Peers[i].Rejoining);
         }
         else
         {
@@ -485,11 +529,15 @@ void CNetplayLoop::CheckPeers()
     }
 }
 
-void CNetplayLoop::DropPeer(size_t PeerIndex, const std::string & Why, const std::string & TellThem)
+void CNetplayLoop::DropPeer(size_t PeerIndex, const std::string & Why, const std::string & TellThem, bool TellOthers)
 {
     PEER & Peer = m_Peers[PeerIndex];
     int Port = m_Session->PeerPort(PeerIndex);
     Peer.Dropped = true;
+    bool WasRejoining = Peer.Rejoining;
+    Peer.Rejoining = false;
+    Peer.Filling = WasRejoining ? false : Peer.Filling;
+    Peer.LastOwnInput = m_Inputs.RemoteConfirmed(Port);
     Peer.SampleCount = 0;
     Peer.Advantage = 0;
     Peer.Hashes.clear();
@@ -498,7 +546,7 @@ void CNetplayLoop::DropPeer(size_t PeerIndex, const std::string & Why, const std
     // blank pad. The other joiners get those like any forwarded input, so
     // every game agrees on the tick the controller went quiet.
     Log("player-left,%llu,%d,%llu,,player / last tick with their input: %s (%s)", (unsigned long long)m_LiveTick, Port + 1, (unsigned long long)m_Inputs.RemoteConfirmed(Port), m_Session->PlayerName(Port).c_str(), Why.c_str());
-    m_Session->DropPeer(PeerIndex, TellThem.empty() ? std::string("the game went on without you") : TellThem);
+    m_Session->DropPeer(PeerIndex, TellThem.empty() ? std::string("the game went on without you") : TellThem, TellOthers);
     FillDropped();
     // Everyone was held up by this player: the others get the full time
     // again before anyone thinks they are stuck too
@@ -512,7 +560,7 @@ void CNetplayLoop::DropPeer(size_t PeerIndex, const std::string & Why, const std
     m_HeardInputs = m_HeardInputs || All;
     m_ForwardPending = true;
     m_WaitShown = true;
-    m_Machine.ShowStatus(Format("Netplay: %s left the game. Play goes on without them.", m_Session->PlayerName(Port).c_str()));
+    m_Machine.ShowStatus(Format(WasRejoining ? "Netplay: %s could not rejoin. Play goes on without them." : "Netplay: %s left the game. Play goes on without them.", m_Session->PlayerName(Port).c_str()));
 }
 
 void CNetplayLoop::FillDropped()
@@ -557,7 +605,21 @@ void CNetplayLoop::FillFrozen()
         {
             continue;
         }
-        if (Now - (std::max)(Peer.InputUs, Peer.FillSinceUs - FillAfterMs * 1000.0) > GroupDropMs * 1000.0 && CanDrop(i))
+        if (Peer.Rejoining)
+        {
+            // Loading the game and catching up takes a while; give up when
+            // it takes too long or falls further behind than the input
+            // history reaches
+            bool TooFar = m_LiveTick > Peer.Ack[0] + CNetplayInputs::RingSize - 600;
+            if ((Now - Peer.FillSinceUs > RejoinLimitMs * 1000.0 || TooFar) && CanDrop(i))
+            {
+                Peer.Filling = false;
+                Peer.Rejoining = false;
+                DropPeer(i, "did not catch up after rejoining", "rejoining took too long; you can try again", false);
+                continue;
+            }
+        }
+        else if (Now - (std::max)(Peer.InputUs, Peer.FillSinceUs - FillAfterMs * 1000.0) > GroupDropMs * 1000.0 && CanDrop(i))
         {
             // Still nothing of its own after 5 s: out of the game
             Peer.Filling = false;
@@ -570,9 +632,7 @@ void CNetplayLoop::FillFrozen()
             // Its game runs close behind the blanks again (it caught up, or
             // its link was only slow): stop here; its own inputs count from
             // the next tick on and the host waits for them as usual
-            Peer.Filling = false;
-            Peer.SampleCount = 0;
-            Log("fill-end,%llu,%d,%.0f,,player / ms filled in: their game runs again", (unsigned long long)m_LiveTick, Port + 1, (Now - Peer.FillSinceUs) / 1000.0);
+            EndFill(i, Now);
             continue;
         }
         // Just enough for everyone to keep playing: the tick the host needs
@@ -585,6 +645,176 @@ void CNetplayLoop::FillFrozen()
             m_ForwardPending = true;
         }
     }
+}
+
+void CNetplayLoop::EndFill(size_t PeerIndex, double Now)
+{
+    PEER & Peer = m_Peers[PeerIndex];
+    int Port = m_Session->PeerPort(PeerIndex);
+    Peer.Filling = false;
+    Peer.SampleCount = 0;
+    Log("fill-end,%llu,%d,%.0f,,player / ms filled in: their game runs again", (unsigned long long)m_LiveTick, Port + 1, (Now - Peer.FillSinceUs) / 1000.0);
+    if (Peer.Rejoining)
+    {
+        Peer.Rejoining = false;
+        m_Session->PeerLink(PeerIndex).SetTimeoutMs(GroupDropMs);
+        Log("rejoin-done,%llu,%d,%llu,%.0f,player / first tick with their own inputs again / ms it took: %s is back", (unsigned long long)m_LiveTick, Port + 1,
+            (unsigned long long)Peer.FilledThrough + 1, (Now - Peer.FillSinceUs) / 1000.0, m_Session->PlayerName(Port).c_str());
+        m_WaitShown = true;
+        m_Machine.ShowStatus(Format("Netplay: %s is back in the game.", m_Session->PlayerName(Port).c_str()));
+    }
+}
+
+void CNetplayLoop::StartRejoin(size_t PeerIndex)
+{
+    PEER & Peer = m_Peers[PeerIndex];
+    int Port = m_Session->PeerPort(PeerIndex);
+    // The newest tick every player's inputs are final for and whose snapshot
+    // was checked: nothing of the returning player's own is in or after it
+    uint64_t Tick = m_LastHashTick;
+    if (Tick == 0 || Tick < m_BootScriptEnd || Tick <= Peer.LastOwnInput || m_LastHashedSnapshot.empty())
+    {
+        return; // not yet: asked again next tick
+    }
+    uint32_t Words[4] = {0, 0, 0, 0};
+    for (int p = 0; p < m_Inputs.Players(); p++)
+    {
+        m_Inputs.KnownInput(p, Tick, Words[p]);
+    }
+    double Now = CNetplayLink::NowUs();
+    if (!m_ExportRunning)
+    {
+        // Packing the game takes tens of milliseconds for a real console:
+        // done beside the game, so the host's own frames keep their pace
+        // like everyone else's
+        m_ExportRunning = true;
+        m_ExportPeer = PeerIndex;
+        m_ExportTick = Tick;
+        m_ExportHash = m_LastHash;
+        memcpy(m_ExportWords, Words, sizeof(Words));
+        m_ExportSnapshot = m_LastHashedSnapshot;
+        m_ExportData.clear();
+        m_ExportExtra = 0;
+        m_ExportJob = std::async(std::launch::async, [this]() { return m_Machine.ExportState(m_ExportSnapshot, m_ExportData, m_ExportExtra); });
+        return;
+    }
+    if (m_ExportPeer != PeerIndex || m_ExportJob.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+    {
+        return; // asked again next tick
+    }
+    m_ExportRunning = false;
+    Peer.RejoinWaiting = false;
+    Tick = m_ExportTick;
+    memcpy(Words, m_ExportWords, sizeof(Words));
+    std::vector<uint8_t> Data;
+    Data.swap(m_ExportData);
+    uint32_t Extra = m_ExportExtra;
+    std::vector<uint8_t>().swap(m_ExportSnapshot);
+    if (!m_ExportJob.get())
+    {
+        m_Session->DropPeer(PeerIndex, "the host could not hand the game over", false);
+        return;
+    }
+    m_Session->BeginStateSend(PeerIndex, Tick, m_ExportHash, Words, Extra, Data);
+    Peer.Dropped = false;
+    Peer.Rejoining = true;
+    Peer.Filling = true;
+    Peer.FillSinceUs = Now;
+    Peer.LiveSeen = 0;
+    Peer.FilledThrough = m_Inputs.RemoteConfirmed(Port);
+    for (int p = 0; p < NetplayInputPacket::MaxPorts; p++)
+    {
+        Peer.Ack[p] = Tick;
+    }
+    Peer.HeardUs = Now;
+    Peer.InputUs = Now;
+    Peer.SampleCount = 0;
+    Peer.Advantage = 0;
+    Peer.Hashes.clear();
+    Peer.MatchedTick = Tick;
+    m_DroppedPlayers -= 1;
+    m_Rejoins += 1;
+    m_Session->PeerLink(PeerIndex).SetTimeoutMs(RejoinSilenceMs);
+    Log("rejoin,%llu,%d,%llu,%u,player / tick of the game they get / bytes: %s is coming back", (unsigned long long)m_LiveTick, Port + 1, (unsigned long long)Tick, (unsigned)Data.size(),
+        m_Session->PlayerName(Port).c_str());
+    m_WaitShown = true;
+    m_Machine.ShowStatus(Format("Netplay: %s is rejoining.", m_Session->PlayerName(Port).c_str()));
+}
+
+void CNetplayLoop::RejoinProgress(void * Context, int Percent)
+{
+    CNetplayLoop * Loop = (CNetplayLoop *)Context;
+    Loop->m_Machine.ShowStatus(Format("Netplay: rejoining, receiving the game %d%%", Percent));
+}
+
+void CNetplayLoop::TakeOverRunningGame()
+{
+    uint64_t Tick = 0, Hash = 0;
+    uint32_t Words[4] = {0, 0, 0, 0}, Extra = 0;
+    std::vector<uint8_t> Data;
+    std::string Error;
+    double StartUs = CNetplayLink::NowUs();
+    m_Machine.ShowStatus("Netplay: rejoining, waiting for the host...");
+    if (!m_Session->ReceiveState(Tick, Hash, Words, Extra, Data, (int)RejoinLimitMs, Error, &CNetplayLoop::RejoinProgress, this))
+    {
+        m_RejoinPending = false;
+        EndSession("Netplay ended. Rejoining did not work: " + Error);
+        return;
+    }
+    double GotUs = CNetplayLink::NowUs();
+    m_RejoinPending = false;
+    if (!m_Machine.ImportState(Data, Extra))
+    {
+        EndSession("Netplay ended. Rejoining did not work: the game from the host could not be loaded (different settings?).");
+        return;
+    }
+    m_Machine.SetTickInputs(Words);
+    for (size_t i = 0; i < m_Ring.size(); i++)
+    {
+        m_Ring[i].Tick = UINT64_MAX;
+    }
+    // Our own snapshot of it (the host's buffer carries the host's
+    // bookkeeping), which must be the game the host checked
+    m_Machine.SaveState(m_Scratch);
+    m_Ring[0].Tick = Tick;
+    m_Ring[0].Data.swap(m_Scratch);
+    if (m_Machine.HashState(m_Ring[0].Data) != Hash)
+    {
+        EndSession("Netplay ended. Rejoining did not work: the game that arrived is not the one the host is playing.");
+        return;
+    }
+    m_Tick = m_LiveTick = m_LastSnapshotTick = Tick;
+    m_Inputs.StartAt(Tick, Words);
+    m_NextHashTick = (Tick / CNetplaySession::HashIntervalTicks + 1) * CNetplaySession::HashIntervalTicks;
+    m_LastHashTick = Tick;
+    m_LastHash = Hash;
+    m_LastHashedSnapshot = m_Ring[0].Data;
+    m_LocalHashes.clear();
+    m_LocalHashes[Tick] = Hash;
+    m_OwnFromHost = Tick;
+    for (size_t i = 0; i < ReadSlots; i++)
+    {
+        m_ReadTick[i] = UINT64_MAX;
+        m_Read[i] = -1;
+    }
+    m_Machine.TakePadRead();
+    for (size_t p = 0; p < m_Peers.size(); p++)
+    {
+        for (int Port = 0; Port < NetplayInputPacket::MaxPorts; Port++)
+        {
+            m_Peers[p].Ack[Port] = Tick;
+        }
+        m_Peers[p].SampleCount = 0;
+        m_Peers[p].Hashes.clear();
+        m_Peers[p].MatchedTick = Tick;
+    }
+    m_StartedTick = 0;
+    m_NextDeadlineUs = 0;
+    m_Rejoins += 1;
+    Log("rejoin-loaded,%llu,%.0f,%.0f,%u,tick of the game / ms receiving / ms loading / bytes", (unsigned long long)Tick, (GotUs - StartUs) / 1000.0, (CNetplayLink::NowUs() - GotUs) / 1000.0,
+        (unsigned)m_Ring[0].Data.size());
+    m_WaitShown = true;
+    m_Machine.ShowStatus("Netplay: rejoining, catching up...");
 }
 
 bool CNetplayLoop::BehindHost() const
@@ -1313,6 +1543,13 @@ void CNetplayLoop::OnTickStart(uint32_t Buttons[4])
         m_Inputs.InputsForTick(m_Tick, Buttons);
         return;
     }
+    if (m_RejoinPending)
+    {
+        // Rejoining: this machine's own first tick means nothing; at its
+        // safe point (OnTickEnd) the running game takes its place
+        Buttons[0] = Buttons[1] = Buttons[2] = Buttons[3] = 0;
+        return;
+    }
 
     m_Machine.PrepareLiveTick();
     bool Booting = m_LiveTick < m_BootScriptEnd;
@@ -1406,6 +1643,11 @@ void CNetplayLoop::OnTickEnd()
     m_SkipDraw = false;
     m_BootShowing = false;
     m_CatchUpShowing = false;
+    if (m_RejoinPending && !m_Ended)
+    {
+        TakeOverRunningGame();
+        return;
+    }
     double SaveStartUs = CNetplayLink::NowUs();
     if (ShouldSnapshot(m_Tick))
     {

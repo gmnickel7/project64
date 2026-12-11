@@ -133,6 +133,8 @@ static void TestRomHeader()
     CHECK(RomDisplayName(Other) == "Pokemon Puzzle League (U)");
     CHECK(RomIniKey(Other) == "19C553A7-A70F4B52-C:45");
     CHECK(MaxPlayersForGame(Game_PuzzleLeague) == 2);
+    // Its built-in lag isn't measured: default tuning (delay floor 2, 3 frames left to rollback)
+    CHECK(TuningFor(Game_PuzzleLeague).DelayFloor == InputDelayDefault && TuningFor(Game_PuzzleLeague).RollbackFrames == 3);
     CHECK(MaxPlayersForGame(Game_Stadium2) == 4 && MaxPlayersForGame(Game_Stadium1) == 4);
     CHECK(HasRomExtension("Stadium 2.Z64"));
     CHECK(HasRomExtension("a.v64"));

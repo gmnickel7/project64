@@ -692,6 +692,10 @@ GameTuning TuningFor(StadiumGame Game)
         Tuning.DelayFloor = 0;
         Tuning.RollbackFrames = 4;
         break;
+    case Game_PuzzleLeague:
+        // Not measured yet (how many ticks the game takes to show a press):
+        // the default tuning until it is
+        break;
     default:
         break;
     }

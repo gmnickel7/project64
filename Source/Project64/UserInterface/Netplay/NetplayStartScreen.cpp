@@ -684,6 +684,10 @@ void CNetplayStartScreen::OnSaveLogs(UINT /*Code*/, int /*Id*/, CWindow /*Contro
 
 void CNetplayStartScreen::OnQuit(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)
 {
+    if ((::GetKeyState(VK_ESCAPE) & 0x8000) != 0)
+    {
+        return; // a stray Esc doesn't close the app; Quit and the X do
+    }
     m_Launch = NetplayLaunch();
     EndDialog(IDCANCEL);
 }

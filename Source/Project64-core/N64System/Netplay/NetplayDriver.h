@@ -12,9 +12,13 @@
 #include <Project64-core/N64System/Rollback/RollbackDriver.h>
 #include <stdio.h>
 
-// Diagnostics for bug reports from real matches (no IP addresses kept):
-// Logs/netplay-events.log (what happened, with UTC times) and the last
-// matches' detailed logs in Logs/netplay-history.
+// Diagnostics for bug reports from real matches (no IP addresses kept),
+// always written as things happen in the Logs folder next to Project64.exe,
+// so nothing depends on the player clicking anything:
+// Logs/netplay-events.log (what happened, with UTC times), the last
+// matches' detailed logs in Logs/netplay-history (a match cut off by a
+// crash is kept too), and Logs/netplay-server.log (what the connect-code
+// server saw of each match, fetched when it ends). Each is size-capped.
 // Opens the events log; call once when the app starts.
 void NetplayOpenEventLog(const std::string & AppInfo);
 // Zips the netplay logs, what the connect-code server logged about the
@@ -58,6 +62,8 @@ private:
     void ShowStatus(const std::string & Text) override;
     void SessionEnded(const std::string & Text) override;
     void LogLine(const std::string & Line) override;
+    void RescueUnfinishedLog(const char * Path);
+    void FetchServerSide();
     void DumpDesync(uint64_t Tick, const std::vector<uint8_t> & Snapshot) override;
 
     void SyncSave();

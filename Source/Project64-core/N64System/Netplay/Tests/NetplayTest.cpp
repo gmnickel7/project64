@@ -177,13 +177,26 @@ static void TestWire()
     Info.RomName = "Pokemon Stadium 2 (U)";
     Info.RomCrc1 = 0x03571182;
     Info.RomCrc2 = 0x892FD06D;
-    NetplaySetting Setting = {"CounterFactor", "Counter factor", "2"};
+    NetplaySetting Setting;
+    Setting.Key = "CounterFactor";
+    Setting.Label = "Counter factor";
+    Setting.Value = "2";
+    Setting.Raw = 2;
+    Info.Settings.push_back(Setting);
+    Setting.Key = "RDRAMSize";
+    Setting.Value = "8 MB";
+    Setting.Raw = 0x800000;
     Info.Settings.push_back(Setting);
     CNetplaySession::EncodeInfo(Info, Data);
     NetplayPeerInfo Back;
     CHECK(CNetplaySession::DecodeInfo(Data, Back));
     CHECK(Back.Nickname == Info.Nickname && Back.GfxPlugin == Info.GfxPlugin && Back.RomCrc2 == Info.RomCrc2);
-    CHECK(Back.Settings.size() == 1 && Back.Settings[0].Value == "2");
+    CHECK(Back.Settings.size() == 2 && Back.Settings[0].Value == "2");
+    // The stored values travel too (a joiner who accepts the host's settings
+    // applies these), and a message without them still reads
+    CHECK(Back.Settings[0].HasRaw && Back.Settings[0].Raw == 2 && Back.Settings[1].HasRaw && Back.Settings[1].Raw == 0x800000);
+    Data.resize(Data.size() - 8);
+    CHECK(CNetplaySession::DecodeInfo(Data, Back) && Back.Settings.size() == 2 && !Back.Settings[1].HasRaw && Back.Settings[1].Value == "8 MB");
 
     uint8_t Bytes[1000];
     for (int i = 0; i < 1000; i++)

@@ -26,6 +26,10 @@ struct NetplaySetting
     std::string Key;
     std::string Label;
     std::string Value;
+    // Value as Project64 stores it, so a joiner can apply the host's
+    // settings (HasRaw false: from a build that didn't send it)
+    uint32_t Raw = 0;
+    bool HasRaw = false;
 };
 
 struct NetplayPeerInfo

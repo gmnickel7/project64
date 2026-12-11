@@ -125,10 +125,11 @@ std::string FolderOfFile(const std::string & FilePath);
 
 struct SyncedSetting
 {
-    std::string Key;   // Stable id sent over the network, e.g. "CounterFactor"
-    std::string Label; // Shown to the player, e.g. "Counter factor"
-    std::string Value; // Display value, e.g. "2"
-    uint32_t Raw = 0;  // Value as Project64 stores it, used to apply it
+    std::string Key;    // Stable id sent over the network, e.g. "CounterFactor"
+    std::string Label;  // Shown to the player, e.g. "Counter factor"
+    std::string Value;  // Display value, e.g. "2"
+    uint32_t Raw = 0;   // Value as Project64 stores it, used to apply it
+    bool HasRaw = true; // false: the other player's build didn't send Raw
 };
 
 struct CompatInfo

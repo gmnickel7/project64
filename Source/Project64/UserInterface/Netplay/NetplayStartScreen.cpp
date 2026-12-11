@@ -178,6 +178,8 @@ void CNetplayStartScreen::OnNicknameChange(UINT /*Code*/, int /*Id*/, CWindow Co
     }
     bool Valid = Netplay::IsValidNickname(Filtered);
     GetDlgItem(IDC_NP_START_NICK_HINT).SetWindowText(Valid ? L"3 to 16 letters (A-Z) and digits (0-9)." : L"Needs 3 to 16 letters or digits.");
+    // (a name that is typed but too short stands out; an empty box just shows the rule)
+    NetplayTheme::SetTextColour(m_hWnd, IDC_NP_START_NICK_HINT, Valid || Filtered.empty() ? NetplayTheme::Colour_Muted : NetplayTheme::Colour_Warning);
     if (Valid)
     {
         UISettingsSaveString(Netplay_Nickname, Filtered);

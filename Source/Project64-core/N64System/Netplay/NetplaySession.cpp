@@ -43,7 +43,7 @@ CNetplaySession::CNetplaySession(Role SessionRole) :
 {
     if (m_Role == Role_Joiner)
     {
-        GAME_PEER Peer = {&m_Link, 0};
+        GAME_PEER Peer = {&m_Link, 0, false};
         m_GamePeers.push_back(Peer);
     }
 }
@@ -406,6 +406,20 @@ bool CNetplaySession::PollEvent(Event & Out)
 bool CNetplaySession::PollJoinerEvent(Event & Out)
 {
     CNetplayLink::State State = m_Link.GetState();
+    if (State == CNetplayLink::State_Connected && m_Rejoining && !m_SentRejoin)
+    {
+        // A returning player says who it is before anything else
+        m_SentRejoin = true;
+        std::vector<uint8_t> Hello;
+        CNetWriter w(Hello);
+        w.U8(Msg_Rejoin);
+        std::vector<uint8_t> Token = m_RejoinToken;
+        Token.resize(RejoinTokenSize);
+        w.Bytes(Token.data(), RejoinTokenSize);
+        w.U32(m_RejoinCrc1);
+        w.U32(m_RejoinCrc2);
+        m_Link.SendReliable(Hello);
+    }
     if (State == CNetplayLink::State_Connected && !m_SentConnected)
     {
         m_SentConnected = true;
@@ -461,6 +475,7 @@ bool CNetplaySession::PollJoinerEvent(Event & Out)
             break;
         }
         case Msg_Start:
+        case Msg_RejoinAccept:
         {
             uint32_t Seed = r.U32();
             uint32_t Delay = r.U8();
@@ -471,8 +486,12 @@ bool CNetplaySession::PollJoinerEvent(Event & Out)
             {
                 Names.push_back(r.Str());
             }
-            if (!r.Bad() && Players >= 2 && Players <= MaxPlayers && Port >= 1 && Port < Players)
+            std::vector<uint8_t> Token(RejoinTokenSize);
+            r.Bytes(Token.data(), Token.size());
+            if (!r.Bad() && Players >= 2 && Players <= MaxPlayers && Port >= 1 && Port < Players && (Type == Msg_Start) != m_Rejoining)
             {
+                m_RejoinToken = Token;
+                Out.Flag = Type == Msg_RejoinAccept;
                 m_Seed = Seed;
                 m_InputDelay = Delay;
                 m_Players = Players;
@@ -713,7 +732,7 @@ void CNetplaySession::SendStart(uint32_t InputDelay)
     for (size_t i = 0; i < Slots.size(); i++)
     {
         m_PlayerNames.push_back(m_Slots[Slots[i]].Nickname);
-        GAME_PEER Peer = {m_Slots[Slots[i]].Link.get(), (int)i + 1};
+        GAME_PEER Peer = {m_Slots[Slots[i]].Link.get(), (int)i + 1, false};
         m_GamePeers.push_back(Peer);
     }
     m_Started = true;
@@ -725,22 +744,142 @@ void CNetplaySession::SendStart(uint32_t InputDelay)
         }
     }
     m_Link.SetCodeOpen(false);
+    // Each joiner's token for coming back after being dropped
+    m_Tokens.assign(m_Players, std::vector<uint8_t>());
+    for (int Port = 1; Port < m_Players; Port++)
+    {
+        m_Tokens[Port].resize(RejoinTokenSize);
+        for (size_t i = 0; i < (size_t)RejoinTokenSize; i += 4)
+        {
+            uint32_t Word = Random();
+            memcpy(&m_Tokens[Port][i], &Word, 4);
+        }
+    }
     for (size_t i = 0; i < m_GamePeers.size(); i++)
     {
         std::vector<uint8_t> Message;
-        CNetWriter w(Message);
-        w.U8(Msg_Start);
-        w.U32(m_Seed);
-        w.U8((uint8_t)m_InputDelay);
-        w.U8((uint8_t)m_Players);
-        w.U8((uint8_t)m_GamePeers[i].Port);
-        for (int Port = 0; Port < m_Players; Port++)
-        {
-            w.Str(m_PlayerNames[Port]);
-        }
+        WriteStart(Message, Msg_Start, i);
         m_GamePeers[i].Link->SendReliable(Message);
     }
     SendMeshInfo();
+}
+
+void CNetplaySession::WriteStart(std::vector<uint8_t> & Message, uint8_t Type, size_t Peer)
+{
+    CNetWriter w(Message);
+    w.U8(Type);
+    w.U32(m_Seed);
+    w.U8((uint8_t)m_InputDelay);
+    w.U8((uint8_t)m_Players);
+    w.U8((uint8_t)m_GamePeers[Peer].Port);
+    for (int Port = 0; Port < m_Players; Port++)
+    {
+        w.Str(m_PlayerNames[Port]);
+    }
+    w.Bytes(m_Tokens[m_GamePeers[Peer].Port].data(), RejoinTokenSize);
+}
+
+void CNetplaySession::SetRejoin(const std::vector<uint8_t> & Token, uint32_t RomCrc1, uint32_t RomCrc2)
+{
+    m_Rejoining = true;
+    m_RejoinToken = Token;
+    m_RejoinCrc1 = RomCrc1;
+    m_RejoinCrc2 = RomCrc2;
+}
+
+bool CNetplaySession::PollRejoin(size_t & Peer)
+{
+    if (m_Role != Role_Host || !m_Started)
+    {
+        return false;
+    }
+    bool Waiting = false;
+    for (size_t i = 0; i < m_GamePeers.size(); i++)
+    {
+        Waiting = Waiting || m_GamePeers[i].Dropped;
+    }
+    if (!Waiting)
+    {
+        if (m_RejoinLink)
+        {
+            m_RejoinLink->Close("nobody is missing");
+            m_RejoinLink.reset();
+            m_Link.SetCodeOpen(false);
+        }
+        return false;
+    }
+    if (!m_RejoinLink || m_RejoinLink->GetState() == CNetplayLink::State_Closed)
+    {
+        // Listen on the hub's port again; the connect code works again too
+        m_RejoinLink.reset(new CNetplayLink);
+        m_RejoinLink->AttachToHub(m_Link);
+        m_RejoinSinceUs = 0;
+        m_Link.SetCodeOpen(true);
+        return false;
+    }
+    if (m_RejoinLink->GetState() != CNetplayLink::State_Connected)
+    {
+        return false;
+    }
+    double Now = CNetplayLink::NowUs();
+    if (m_RejoinSinceUs == 0)
+    {
+        m_RejoinSinceUs = Now;
+        m_Link.SetCodeOpen(false);
+    }
+    std::vector<uint8_t> Message;
+    if (!m_RejoinLink->PopReliable(Message))
+    {
+        if (Now - m_RejoinSinceUs > 5000000)
+        {
+            NetplayLog("rejoin: someone connected and sent no token for 5 s, turned away");
+            m_RejoinLink->Close("this match is running; only a player who dropped out of it can come back");
+        }
+        return false;
+    }
+    CNetReader r(Message);
+    uint8_t Type = r.U8();
+    uint8_t Token[RejoinTokenSize] = {0};
+    r.Bytes(Token, sizeof(Token));
+    uint32_t Crc1 = r.U32(), Crc2 = r.U32();
+    size_t Found = m_GamePeers.size();
+    for (size_t i = 0; i < m_GamePeers.size() && Type == Msg_Rejoin && !r.Bad(); i++)
+    {
+        // (every byte is compared whatever the result, so the time taken
+        // tells a guesser nothing)
+        const std::vector<uint8_t> & Mine = m_Tokens[m_GamePeers[i].Port];
+        uint8_t Diff = Mine.size() == sizeof(Token) ? 0 : 1;
+        for (size_t b = 0; b < sizeof(Token) && b < Mine.size(); b++)
+        {
+            Diff |= (uint8_t)(Mine[b] ^ Token[b]);
+        }
+        if (Diff == 0 && m_GamePeers[i].Dropped)
+        {
+            Found = i;
+        }
+    }
+    if (Found == m_GamePeers.size())
+    {
+        NetplayLog("rejoin: turned someone away (no dropped player has that token)");
+        m_RejoinLink->Close("this match is running; only a player who dropped out of it can come back");
+        return false;
+    }
+    if (Crc1 != m_LocalInfo.RomCrc1 || Crc2 != m_LocalInfo.RomCrc2)
+    {
+        NetplayLog("rejoin: player %d came back with a different ROM, turned away", m_GamePeers[Found].Port + 1);
+        m_RejoinLink->Close("your ROM is not the one this match is played with");
+        return false;
+    }
+    // Back in: the port gets the new link (the old one stays closed)
+    m_RejoinLinks.push_back(std::move(m_RejoinLink));
+    m_GamePeers[Found].Link = m_RejoinLinks.back().get();
+    m_GamePeers[Found].Dropped = false;
+    std::vector<uint8_t> Accept;
+    WriteStart(Accept, Msg_RejoinAccept, Found);
+    m_GamePeers[Found].Link->SendReliable(Accept);
+    NetplayLog("rejoin: player %d (%s) is connected again", m_GamePeers[Found].Port + 1, m_PlayerNames[m_GamePeers[Found].Port].c_str());
+    Peer = Found;
+    return true;
 }
 
 void CNetplaySession::SendMeshInfo()
@@ -1068,6 +1207,7 @@ void CNetplaySession::DropPeer(size_t Peer, const std::string & Reason)
         return;
     }
     m_GamePeers[Peer].Link->Close(Reason);
+    m_GamePeers[Peer].Dropped = true;
     std::vector<uint8_t> Message;
     CNetWriter w(Message);
     w.U8(Msg_PlayerLeft);

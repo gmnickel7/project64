@@ -105,7 +105,7 @@ public:
         Ev_PeerInfo,   // Info
         Ev_PeerReady,  // Flag
         Ev_InputDelay, // Value (from the host)
-        Ev_Start,      // the host started the game: Value = input delay, Seed
+        Ev_Start,      // the host started the game: Value = input delay, Seed (Flag: rejoined a running game)
         Ev_Closed,     // the session is over; Text says why
         Ev_PeerLeft,   // host: a joiner left the lobby (the others stay); Text says why
         Ev_Roster,     // joiner: who is in the lobby now (Roster)
@@ -254,6 +254,36 @@ public:
     // Joiner: a player the host said is out of the game (port), once each
     bool TakePlayerLeft(int & Port);
 
+    // ---- A dropped player rejoins (3-4 players) ----
+    // At the start the host gives every joiner a random token of its own.
+    // While a player is dropped the host listens again (and opens its
+    // connect code again); the only one let in is whoever shows the token
+    // of a dropped port and has the same ROM. That player's first message
+    // must be the token: anything else, or 5 s of silence, is turned away
+    // and the host goes on listening.
+    enum
+    {
+        RejoinTokenSize = 16,
+    };
+    // Joiner: the token the host gave this player (empty before the start)
+    const std::vector<uint8_t> & RejoinToken() const
+    {
+        return m_RejoinToken;
+    }
+    // Returning player, before Join or Link().JoinWithCode: this session
+    // asks to take its old port back instead of entering a lobby. The
+    // host's answer arrives as Ev_Start with Flag set (the game is
+    // running), or the link closes with the reason.
+    void SetRejoin(const std::vector<uint8_t> & Token, uint32_t RomCrc1, uint32_t RomCrc2);
+    bool Rejoining() const
+    {
+        return m_Rejoining;
+    }
+    // Host, from the game loop: looks after the listening link. True once
+    // when a dropped player is back: Peer is its entry again, with a new
+    // link (PeerLink(Peer)).
+    bool PollRejoin(size_t & Peer);
+
     // Host: sends its frozen save to every joiner. An empty image means "no
     // save yet".
     void SendSave(const std::vector<uint8_t> & Image);
@@ -323,6 +353,9 @@ private:
         Msg_Roster = 9,      // host to joiners
         Msg_PlayerLeft = 10, // host to joiners, in the game: a player is out, the rest play on
         Msg_Mesh = 11,       // host to joiners, at the start: the other joiners' addresses and keys
+        // A dropped player coming back (3-4 players):
+        Msg_Rejoin = 12,       // the returning player's first message: its token and ROM
+        Msg_RejoinAccept = 13, // host: what Msg_Start said (the game state follows from the game loop)
     };
 
     struct MESH_PEER
@@ -334,6 +367,7 @@ private:
         uint64_t Received = 0;
     };
     void SendMeshInfo();
+    void WriteStart(std::vector<uint8_t> & Message, uint8_t Type, size_t Peer);
 
     struct SLOT
     {
@@ -347,6 +381,7 @@ private:
     {
         CNetplayLink * Link;
         int Port;
+        bool Dropped; // host: out of the game for now (may rejoin)
     };
 
     void HandleGameReliable(const std::vector<uint8_t> & Message);
@@ -382,6 +417,16 @@ private:
     size_t m_NextPeer;              // round robin for ReceiveInputPacket
     std::vector<int> m_PlayersLeft; // joiner: ports from Msg_PlayerLeft not yet taken
     std::vector<MESH_PEER> m_Mesh;  // joiner: direct links to the other joiners
+
+    // Rejoin
+    std::vector<std::vector<uint8_t>> m_Tokens; // host: by port (index 0 unused)
+    std::vector<uint8_t> m_RejoinToken;         // joiner: its own
+    bool m_Rejoining = false;                   // returning player's session
+    bool m_SentRejoin = false;
+    uint32_t m_RejoinCrc1 = 0, m_RejoinCrc2 = 0;
+    std::unique_ptr<CNetplayLink> m_RejoinLink;               // host: listening for a returning player
+    double m_RejoinSinceUs = 0;                               // host: when that link connected
+    std::vector<std::unique_ptr<CNetplayLink>> m_RejoinLinks; // host: links of players who came back
 
     // Save transfer (joiner side)
     bool m_SaveBegun;

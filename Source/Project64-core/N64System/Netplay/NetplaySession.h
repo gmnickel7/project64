@@ -298,6 +298,9 @@ public:
 
     // Wire format, public for the tests
     static void EncodeInputPacket(const NetplayInputPacket & Packet, std::vector<uint8_t> & Out);
+    // Most inputs of one port that a packet with this many port runs carries
+    // (the rest of a longer run is left out)
+    static size_t InputsPerPort(size_t PortCount);
     static bool DecodeInputPacket(const std::vector<uint8_t> & Data, NetplayInputPacket & Packet);
     static void EncodeInfo(const NetplayPeerInfo & Info, std::vector<uint8_t> & Out);
     static bool DecodeInfo(const std::vector<uint8_t> & Data, NetplayPeerInfo & Info);

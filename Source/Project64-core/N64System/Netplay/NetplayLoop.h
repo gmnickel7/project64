@@ -78,7 +78,7 @@ public:
     // plugin would hold the game to real time) and most frames aren't drawn
     bool IsResimulating() const
     {
-        return m_Tick < m_LiveTick || m_SkipDraw || (m_LiveTick < m_BootScriptEnd && !m_BootShowing);
+        return m_Tick < m_LiveTick || m_SkipDraw || (m_LiveTick < m_BootScriptEnd && !m_BootShowing) || m_CatchUpHidden;
     }
     // At each VI refresh; fills the four controller words for the tick
     void OnTickStart(uint32_t Buttons[4]);
@@ -128,6 +128,14 @@ public:
     uint64_t Stalls() const
     {
         return m_Stalls;
+    }
+    uint64_t Fills() const
+    {
+        return m_Fills;
+    }
+    uint64_t CatchUps() const
+    {
+        return m_CatchUps;
     }
     // Smoothness, as the player sees it: a live tick that started more than
     // two tick periods after the one before (a pause for inputs, a long
@@ -218,7 +226,11 @@ private:
         bool Dropped;                               // host, 3-4 players: out of the game, the others play on
         double HeardUs;                             // when the last input packet came
         double InputUs;                             // when this player's newest input came (or play resumed after a drop)
-        double Samples[TimeSamples];                // ticks we are ahead (negative: behind)
+        bool Filling = false;                       // host, 3-4 players: its game stopped, the host gives it blank inputs
+        uint64_t FilledThrough = 0;                 // host: newest tick of this player's the host set itself
+        double FillSinceUs = 0;
+        uint64_t LiveSeen = 0;       // host, while filling: newest tick its game reported running
+        double Samples[TimeSamples]; // ticks we are ahead (negative: behind)
         uint32_t SampleCount;
         double Advantage;
         std::map<uint64_t, uint64_t> Hashes; // the peer's desync-check hashes
@@ -246,15 +258,26 @@ private:
     void DropPeer(size_t Peer, const std::string & Why, const std::string & TellThem);
     void FillDropped();
     void CheckPeers();
+    // Host, 3-4 players: a joiner everyone has waited FillAfterMs for gets
+    // blank inputs from the host (FillFrozen) instead of holding up the
+    // others; it catches up when its game runs again (joiner: CatchingUp)
+    void StartFilling(size_t Peer);
+    void FillFrozen();
+    bool MustWait() const;
+    bool BehindHost() const;
 
     INetplayMachine & m_Machine;
     std::shared_ptr<CNetplaySession> m_Session;
     CNetplayInputs m_Inputs;
     bool m_Ended;
     bool m_Unpaced;
-    uint64_t m_MaxRollback;   // MaxRollbackTicks, or MaxRollbackTicksGroup with 3-4 players
-    uint64_t m_BootScriptEnd; // first tick the players' own controllers count (0: no script)
-    bool m_BootShowing;       // boot script: this frame is drawn (until the tick's safe point)
+    uint64_t m_MaxRollback;       // MaxRollbackTicks, or MaxRollbackTicksGroup with 3-4 players
+    uint64_t m_BootScriptEnd;     // first tick the players' own controllers count (0: no script)
+    bool m_BootShowing;           // boot script: this frame is drawn (until the tick's safe point)
+    bool m_HostFills = false;     // 3-4 players: the host fills in a frozen joiner's inputs (PJ64_NETPLAY_FILL=0: off)
+    bool m_CatchingUp = false;    // joiner: behind the host after its game stopped; runs unpaced
+    bool m_CatchUpHidden = false; // catching up and this frame isn't drawn
+    uint64_t m_OwnFromHost = 0;   // joiner: own inputs the host has sent back, in a row
 
     // Timeline
     uint64_t m_Tick;              // tick being run now (lower than m_LiveTick while re-simulating)
@@ -300,6 +323,8 @@ private:
     uint64_t m_Snapshots;
     uint64_t m_RollbackTicks;
     uint64_t m_Stalls;
+    uint64_t m_Fills = 0;    // host: times a frozen joiner got blank inputs
+    uint64_t m_CatchUps = 0; // joiner: times this game caught up after stopping
     uint64_t m_LateTicks = 0;
     double m_FrozenMs = 0;
     double m_LongestGapMs = 0;

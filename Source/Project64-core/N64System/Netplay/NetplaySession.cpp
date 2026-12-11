@@ -257,6 +257,12 @@ uint64_t CNetplaySession::HashBytes(const uint8_t * Data, size_t Size, uint64_t 
     return Result;
 }
 
+size_t CNetplaySession::InputsPerPort(size_t PortCount)
+{
+    size_t PerPort = PortCount > 1 ? (size_t)MaxInputsPerPacketAll / PortCount : (size_t)MaxInputsPerPacket;
+    return PerPort > (size_t)MaxInputsPerPacket ? (size_t)MaxInputsPerPacket : PerPort;
+}
+
 void CNetplaySession::EncodeInputPacket(const NetplayInputPacket & Packet, std::vector<uint8_t> & Out)
 {
     Out.clear();
@@ -265,11 +271,7 @@ void CNetplaySession::EncodeInputPacket(const NetplayInputPacket & Packet, std::
     // Inputs per packet are capped (each port, and all ports together) so a
     // packet stays under the link's payload limit
     size_t PortCount = Packet.Ports.size() > (size_t)NetplayInputPacket::MaxPorts ? (size_t)NetplayInputPacket::MaxPorts : Packet.Ports.size();
-    size_t PerPort = PortCount > 1 ? (size_t)MaxInputsPerPacketAll / PortCount : (size_t)MaxInputsPerPacket;
-    if (PerPort > (size_t)MaxInputsPerPacket)
-    {
-        PerPort = MaxInputsPerPacket;
-    }
+    size_t PerPort = InputsPerPort(PortCount);
     w.U8((uint8_t)PortCount);
     for (size_t p = 0; p < PortCount; p++)
     {

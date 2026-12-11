@@ -924,7 +924,7 @@ void CNetplayLobbyDlg::CheckJoiner(int Slot)
     }
     else
     {
-        SetBanner(j.Info.Nickname + " can play. Press Ready, then Start when everyone is ready.");
+        SetBanner(j.Info.Nickname + " joined. Press Ready, then Start when everyone is ready.");
     }
     Refresh();
 }
@@ -1096,7 +1096,7 @@ void CNetplayLobbyDlg::ReadyBanner()
     }
     else
     {
-        SetBanner(m_State.LocalReady ? "You are ready. The host starts the game." : "Press Ready; the host starts the game.");
+        SetBanner(m_State.LocalReady ? "You are ready. The host starts the game." : "Ready to play. Press Ready; the host starts the game.");
     }
 }
 

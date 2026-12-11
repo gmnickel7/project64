@@ -325,6 +325,9 @@ private:
     void ShowConnectCode();
 
     bool m_IsHost;
+    // The last settings line logged for the other player, so a resent one
+    // isn't logged again
+    std::string m_LoggedInfo;
     NetplayGameFile m_Game;
     bool m_HaveGame;
     NetplayGameList m_Games;

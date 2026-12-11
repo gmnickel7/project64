@@ -263,6 +263,14 @@ void CNotificationImp::BringToTop(void)
     m_hWnd->BringToTop();
 }
 
+void CNotificationImp::ExitFullScreen(void) const
+{
+    if (m_hWnd != nullptr && InFullScreen())
+    {
+        ChangeFullScreen();
+    }
+}
+
 void CNotificationImp::ChangeFullScreen(void) const
 {
     if (m_hWnd == nullptr)

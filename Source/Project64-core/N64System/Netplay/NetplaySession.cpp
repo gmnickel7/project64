@@ -160,6 +160,11 @@ void CNetplaySession::EncodeInfo(const NetplayPeerInfo & Info, std::vector<uint8
         w.Str(Info.Settings[i].Label);
         w.Str(Info.Settings[i].Value);
     }
+    // After everything older builds read: the values as stored
+    for (size_t i = 0; i < Count; i++)
+    {
+        w.U32(Info.Settings[i].Raw);
+    }
 }
 
 bool CNetplaySession::DecodeInfo(const std::vector<uint8_t> & Data, NetplayPeerInfo & Info)
@@ -184,6 +189,14 @@ bool CNetplaySession::DecodeInfo(const std::vector<uint8_t> & Data, NetplayPeerI
         Setting.Label = r.Str();
         Setting.Value = r.Str();
         Info.Settings.push_back(Setting);
+    }
+    if (!r.Bad() && Count != 0 && r.Remaining() >= Count * 4)
+    {
+        for (size_t i = 0; i < Count; i++)
+        {
+            Info.Settings[i].Raw = r.U32();
+            Info.Settings[i].HasRaw = true;
+        }
     }
     return !r.Bad();
 }

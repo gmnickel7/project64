@@ -323,6 +323,8 @@ static Netplay::CompatInfo FromPeerInfo(const NetplayPeerInfo & Info)
         Setting.Key = Info.Settings[i].Key;
         Setting.Label = Info.Settings[i].Label;
         Setting.Value = Info.Settings[i].Value;
+        Setting.Raw = Info.Settings[i].Raw;
+        Setting.HasRaw = Info.Settings[i].HasRaw;
         Compat.Settings.push_back(Setting);
     }
     return Compat;
@@ -343,6 +345,8 @@ static NetplayPeerInfo ToPeerInfo(const Netplay::CompatInfo & Compat)
         Setting.Key = Compat.Settings[i].Key;
         Setting.Label = Compat.Settings[i].Label;
         Setting.Value = Compat.Settings[i].Value;
+        Setting.Raw = Compat.Settings[i].Raw;
+        Setting.HasRaw = true;
         Info.Settings.push_back(Setting);
     }
     return Info;

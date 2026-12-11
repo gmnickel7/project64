@@ -666,7 +666,40 @@ void SessionOverrides::Restore(std::vector<SyncedSetting> & Local)
     m_Active = false;
 }
 
+GameTuning TuningFor(StadiumGame Game)
+{
+    GameTuning Tuning = {InputDelayDefault, 3, 0};
+    switch (Game)
+    {
+    case Game_Stadium1:
+    case Game_Stadium2:
+        // Measured on the test PC (two runs that differ by one press,
+        // a screenshot of every tick): both games show a press 5 to 7 ticks
+        // after reading it, never sooner than 5. A rollback of up to 4
+        // ticks is therefore never seen, and on ordinary home links that
+        // covers all of the network lag: no input delay, as on a console.
+        // Run-ahead would make the game react sooner than a console does,
+        // so it stays off unless asked for (PJ64_NETPLAY_RUNAHEAD).
+        Tuning.DelayFloor = 0;
+        Tuning.RollbackFrames = 4;
+        break;
+    default:
+        break;
+    }
+    return Tuning;
+}
+
+int RunAheadFor(const GameTuning & Tuning, int InputDelay)
+{
+    return InputDelay == 0 && Tuning.RunAhead > 0 ? Tuning.RunAhead : 0;
+}
+
 int SuggestedInputDelay(const std::vector<double> & JoinerPingsMs)
+{
+    return SuggestedInputDelay(JoinerPingsMs, TuningFor(Game_NotStadium));
+}
+
+int SuggestedInputDelay(const std::vector<double> & JoinerPingsMs, const GameTuning & Tuning)
 {
     std::vector<double> Pings;
     for (size_t i = 0; i < JoinerPingsMs.size(); i++)
@@ -676,9 +709,10 @@ int SuggestedInputDelay(const std::vector<double> & JoinerPingsMs)
             Pings.push_back(JoinerPingsMs[i]);
         }
     }
+    const int Floor = ClampInputDelay(Tuning.DelayFloor);
     if (Pings.empty())
     {
-        return InputDelayDefault;
+        return Floor;
     }
     std::sort(Pings.begin(), Pings.end());
     // The slowest one-way trip an input takes that matters for rollback:
@@ -687,13 +721,12 @@ int SuggestedInputDelay(const std::vector<double> & JoinerPingsMs)
     // only confirms)
     double OneWayMs = Pings[Pings.size() - 1] / 2;
     // Delay is felt on every press, a short rollback mostly isn't: leave
-    // the first three frames of lag to rollback and only cover the rest
+    // the game's first frames of lag to rollback and only cover the rest
     // with delay (decided 2026-12-10: the lowest delay that stays smooth).
-    const int RollbackFrames = 3;
-    int Frames = (int)(OneWayMs / (1000.0 / 60.0) + 0.5) + 1 - RollbackFrames;
-    if (Frames < InputDelayDefault)
+    int Frames = (int)(OneWayMs / (1000.0 / 60.0) + 0.5) + 1 - Tuning.RollbackFrames;
+    if (Frames < Floor)
     {
-        Frames = InputDelayDefault;
+        Frames = Floor;
     }
     // Capped low for the same reason. 3-4 players get one more: inputs
     // between joiners cross two links (their rollback window is longer too)

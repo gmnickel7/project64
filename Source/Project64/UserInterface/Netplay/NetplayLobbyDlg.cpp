@@ -383,7 +383,7 @@ void CNetplayLobbyDlg::Refresh()
     // Automatic input delay: the host's delay follows the suggestion for the
     // measured pings (fewer rollbacks than a fixed 2 on slower links) until
     // the host picks a value by hand
-    const int Suggested = Netplay::SuggestedInputDelay(JoinerPings);
+    const int Suggested = Netplay::SuggestedInputDelay(JoinerPings, Netplay::TuningFor(m_Game.Game));
     const char * AutoOverride = getenv("PJ64_NETPLAY_DELAY_AUTO");
     const bool AutoDelay = m_IsHost && m_DelayAuto && NetplayAutoMode().empty() && !(AutoOverride != nullptr && AutoOverride[0] == '0');
     const int Settled = Netplay::SettleAutoDelay(m_AutoDelay, Suggested, m_InputDelay, (double)GetTickCount64());
@@ -988,6 +988,11 @@ void CNetplayLobbyDlg::Launch()
     bool BootSkip = m_Game.Game == Netplay::Game_Stadium2 && m_Game.Header.CountryCode == 'E';
     m_Session->SetBootSkip(BootSkip);
     NetplayLog("lobby: boot script to the mode menu %s", BootSkip ? "on" : "off (not Pokemon Stadium 2 US)");
+    // Run-ahead is a per-game value every player's lobby works out from the
+    // shared game and the host's delay, so all machines agree
+    const int RunAhead = Netplay::RunAheadFor(Netplay::TuningFor(m_Game.Game), m_InputDelay);
+    m_Session->SetRunAhead((uint32_t)RunAhead);
+    NetplayLog("lobby: run-ahead %d ticks", RunAhead);
     CNetplaySession::SetActive(m_Session);
     m_Result.Play = true;
     m_Result.IsHost = m_IsHost;

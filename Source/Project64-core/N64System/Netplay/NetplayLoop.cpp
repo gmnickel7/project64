@@ -527,6 +527,14 @@ void CNetplayLoop::CheckPeers()
         m_WaitShown = true;
         m_Machine.ShowStatus(Format("Netplay: %s left the game. Play goes on without them.", m_Session->PlayerName(Port).c_str()));
     }
+    while (!m_Ended && m_Session->TakePlayerBack(Port))
+    {
+        bool Me = Port == m_Session->LocalPort();
+        Log("player-back,%llu,%d,,,player: %s plays again", (unsigned long long)m_LiveTick, Port + 1, m_Session->PlayerName(Port).c_str());
+        m_PlayersBack += 1;
+        m_WaitShown = true;
+        m_Machine.ShowStatus(Me ? std::string("Netplay: you are back in the game.") : Format("Netplay: %s is back in the game.", m_Session->PlayerName(Port).c_str()));
+    }
 }
 
 void CNetplayLoop::DropPeer(size_t PeerIndex, const std::string & Why, const std::string & TellThem, bool TellOthers)
@@ -658,6 +666,7 @@ void CNetplayLoop::EndFill(size_t PeerIndex, double Now)
     {
         Peer.Rejoining = false;
         m_Session->PeerLink(PeerIndex).SetTimeoutMs(GroupDropMs);
+        m_Session->SendPlayerBack(PeerIndex);
         Log("rejoin-done,%llu,%d,%llu,%.0f,player / first tick with their own inputs again / ms it took: %s is back", (unsigned long long)m_LiveTick, Port + 1,
             (unsigned long long)Peer.FilledThrough + 1, (Now - Peer.FillSinceUs) / 1000.0, m_Session->PlayerName(Port).c_str());
         m_WaitShown = true;

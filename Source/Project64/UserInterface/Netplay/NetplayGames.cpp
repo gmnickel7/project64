@@ -8,6 +8,7 @@
 #include <shobjidl.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <time.h>
 #include <vector>
 
 bool NetplayTestOffscreen()
@@ -465,7 +466,7 @@ void NetplayApplySessionSettings(const NetplayGameFile & Game, const std::vector
     for (size_t i = 0; i < Host.size(); i++)
     {
         const NetplayGameSetting * Setting = FindGameSetting(Host[i].Key);
-        if (Setting == nullptr)
+        if (Setting == nullptr || !Host[i].HasRaw)
         {
             continue;
         }
@@ -585,6 +586,53 @@ void NetplayApplyPictureSetting()
             NetplayLog("GLideN64 per-game: [%s] %s=%s", Values[i].Section, Values[i].Key, Values[i].Want);
         }
     }
+}
+
+static std::string RejoinTicketPath()
+{
+    return (std::string)CPath(g_Settings->LoadStringVal(SupportFile_SettingsDirectory).c_str(), "netplay-rejoin");
+}
+
+void NetplaySaveRejoinTicket(const Netplay::RejoinTicket & Ticket)
+{
+    FILE * File = fopen(RejoinTicketPath().c_str(), "wb");
+    if (File == nullptr)
+    {
+        NetplayLog("rejoin: the ticket could not be saved");
+        return;
+    }
+    std::string Text = Netplay::FormatRejoinTicket(Ticket);
+    fwrite(Text.data(), 1, Text.size(), File);
+    fclose(File);
+}
+
+bool NetplayLoadRejoinTicket(Netplay::RejoinTicket & Ticket)
+{
+    FILE * File = fopen(RejoinTicketPath().c_str(), "rb");
+    if (File == nullptr)
+    {
+        return false;
+    }
+    std::string Text;
+    char Buffer[4096];
+    size_t Got = 0;
+    while (Text.size() < 65536 && (Got = fread(Buffer, 1, sizeof(Buffer), File)) > 0)
+    {
+        Text.append(Buffer, Got);
+    }
+    fclose(File);
+    if (!Netplay::ParseRejoinTicket(Text, Ticket) || !Netplay::RejoinTicketFresh(Ticket, (int64_t)time(nullptr)))
+    {
+        // Broken or too old: the match it was for is over
+        NetplayForgetRejoinTicket();
+        return false;
+    }
+    return CPath(Ticket.RomPath).Exists();
+}
+
+void NetplayForgetRejoinTicket()
+{
+    remove(RejoinTicketPath().c_str());
 }
 
 std::string NetplayAutoMode()

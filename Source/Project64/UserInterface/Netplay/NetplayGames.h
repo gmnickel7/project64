@@ -62,10 +62,17 @@ void NetplayApplyLockedGfxPlugin();
 // Picture choice, and frame buffer copies off for Stadium 1
 void NetplayApplyPictureSetting();
 
+// Rejoin: the ticket a joiner keeps while a match with 3 or 4 players runs
+// (Config folder, file netplay-rejoin; its contents are never logged).
+// Load gives it only while it is fresh and its game file is still there.
+void NetplaySaveRejoinTicket(const Netplay::RejoinTicket & Ticket);
+bool NetplayLoadRejoinTicket(Netplay::RejoinTicket & Ticket);
+void NetplayForgetRejoinTicket();
+
 // Unattended test runs (two copies on one PC): the environment variable
 // PJ64_NETPLAY_AUTO="host" hosts with the remembered game, "join:ADDRESS"
 // joins, and both press Ready and the host presses Start by themselves.
-// Empty when not set.
+// "rejoin" presses the start screen's Rejoin button. Empty when not set.
 std::string NetplayAutoMode();
 // Test switch PJ64_NETPLAY_OFFSCREEN=1: every netplay window (start screen,
 // lobby, game) opens far off-screen and never takes focus, so test runs on a

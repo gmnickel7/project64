@@ -203,13 +203,26 @@ static void TestWire()
     Info.RomName = "Pokemon Stadium 2 (U)";
     Info.RomCrc1 = 0x03571182;
     Info.RomCrc2 = 0x892FD06D;
-    NetplaySetting Setting = {"CounterFactor", "Counter factor", "2"};
+    NetplaySetting Setting;
+    Setting.Key = "CounterFactor";
+    Setting.Label = "Counter factor";
+    Setting.Value = "2";
+    Setting.Raw = 2;
+    Info.Settings.push_back(Setting);
+    Setting.Key = "RDRAMSize";
+    Setting.Value = "8 MB";
+    Setting.Raw = 0x800000;
     Info.Settings.push_back(Setting);
     CNetplaySession::EncodeInfo(Info, Data);
     NetplayPeerInfo Back;
     CHECK(CNetplaySession::DecodeInfo(Data, Back));
     CHECK(Back.Nickname == Info.Nickname && Back.GfxPlugin == Info.GfxPlugin && Back.RomCrc2 == Info.RomCrc2);
-    CHECK(Back.Settings.size() == 1 && Back.Settings[0].Value == "2");
+    CHECK(Back.Settings.size() == 2 && Back.Settings[0].Value == "2");
+    // The stored values travel too (a joiner who accepts the host's settings
+    // applies these), and a message without them still reads
+    CHECK(Back.Settings[0].HasRaw && Back.Settings[0].Raw == 2 && Back.Settings[1].HasRaw && Back.Settings[1].Raw == 0x800000);
+    Data.resize(Data.size() - 8);
+    CHECK(CNetplaySession::DecodeInfo(Data, Back) && Back.Settings.size() == 2 && !Back.Settings[1].HasRaw && Back.Settings[1].Value == "8 MB");
 
     uint8_t Bytes[1000];
     for (int i = 0; i < 1000; i++)
@@ -1001,6 +1014,7 @@ struct SIDE
     double FrozenMs, LongestGapMs;
     uint64_t RollbackCount;
     uint64_t Fills, CatchUps; // host fills for a frozen joiner; times this joiner caught up
+    uint64_t Backs;           // times this joiner was told a dropped player plays again
 };
 
 static void PlaySide(SIDE * Side)
@@ -1101,6 +1115,7 @@ static void PlaySide(SIDE * Side)
     Side->Stalls = Loop.Stalls();
     Side->Fills = Loop.Fills();
     Side->CatchUps = Loop.CatchUps();
+    Side->Backs = Loop.PlayersBack();
     if (Side->Done != nullptr && !Quit && !Loop.Ended())
     {
         *Side->Done += 1;
@@ -1210,6 +1225,7 @@ struct Group
 {
     std::shared_ptr<CNetplaySession> Host;
     std::vector<std::shared_ptr<CNetplaySession>> Joiners;
+    std::string Code; // the connect code, when a server is used
 };
 
 // Everyone joins by address (or by code through Server), sends info and
@@ -1231,6 +1247,7 @@ static bool ConnectGroup(Group & g, int Players, uint32_t Delay, double LagMs, d
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
         Code = g.Host->Link().ConnectCode();
     }
+    g.Code = Code;
     NetAddress Address;
     NetParseAddress("127.0.0.1", g.Host->Link().LocalPort(), Address);
     CNetplaySession::Event e;
@@ -2051,17 +2068,47 @@ static void TestRejoinSession()
 // Kind 1: the first program that comes back goes silent as soon as it is let
 // in; the host gives up on it without a word and the next try gets in.
 // Kind 2: the returned player's PC dies again later, and comes back again.
+// Kind 3: everyone joined with the connect code, and so does the return.
 static void TestRejoinLoop(uint32_t Delay, int Kind = 0)
 {
-    const uint64_t Ticks = Kind == 0 ? 2400 : 3300;
+    const uint64_t Ticks = Kind == 0 || Kind == 3 ? 2400 : 3300;
     printf("Rejoin, 4 players in real time (delay %u): P3's PC dies, P3 comes back%s\n", Delay,
-           Kind == 1 ? " (the first try goes silent while loading)" : (Kind == 2 ? ", dies again and comes back again" : ""));
+           Kind == 1 ? " (the first try goes silent while loading)" : (Kind == 2 ? ", dies again and comes back again" : (Kind == 3 ? " with the connect code" : "")));
+    CMatchServer Server;
+    std::atomic<bool> StopServer(false);
+    NetAddress ServerAddress;
+    std::thread ServerThread;
+    if (Kind == 3)
+    {
+        CHECK(Server.Open(0));
+        NetParseAddress("127.0.0.1", Server.LocalPort(), ServerAddress);
+        ServerThread = std::thread([&]() {
+            while (!StopServer)
+            {
+                Server.Poll(5);
+            }
+        });
+    }
+    struct StopAtEnd
+    {
+        std::atomic<bool> & Stop;
+        std::thread & Thread;
+        ~StopAtEnd()
+        {
+            Stop = true;
+            if (Thread.joinable())
+            {
+                Thread.join();
+            }
+        }
+    } StopAtEnd = {StopServer, ServerThread};
     Group g;
-    if (!ConnectGroup(g, 4, Delay, 0, 0, 0))
+    if (!ConnectGroup(g, 4, Delay, 0, 0, 0, Kind == 3 ? &ServerAddress : nullptr))
     {
         CHECK(!"connect group");
         return;
     }
+    std::string Code = g.Code; // the one the player still has from the lobby
     static const char * const Names[] = {"host", "P2", "P3", "P4", "P3back", "P3again"};
     const uint64_t QuitTick = 400, SecondQuit = 1300;
     const int Final = Kind == 2 ? 5 : 4; // who plays P3 at the end
@@ -2106,7 +2153,7 @@ static void TestRejoinLoop(uint32_t Delay, int Kind = 0)
             std::shared_ptr<CNetplaySession> Back(new CNetplaySession(CNetplaySession::Role_Joiner));
             Back->SetRejoin(Token, 0, 0);
             Back->Link().SetSimulation(20, 4, 1);
-            if (!Back->Join(Address))
+            if (!(Kind == 3 ? Back->Link().JoinWithCode(ServerAddress, Code) : Back->Join(Address)))
             {
                 Why = "no join";
                 break;
@@ -2126,6 +2173,10 @@ static void TestRejoinLoop(uint32_t Delay, int Kind = 0)
                     {
                         Closed = true;
                         Why = e.Text;
+                        if (getenv("NETPLAY_TEST_WHY") != nullptr)
+                        {
+                            printf("  try %d: %s\n", Try, Why.c_str());
+                        }
                     }
                 }
                 std::this_thread::sleep_for(std::chrono::milliseconds(2));
@@ -2195,12 +2246,28 @@ static void TestRejoinLoop(uint32_t Delay, int Kind = 0)
             // short one when the PC died
             CHECK(Sides[p].LongestGapMs < 900);
         }
+        if (p != 0)
+        {
+            // Told once per return that P3 plays again (the returned player too)
+            CHECK(Sides[p].Backs == (uint64_t)(p < 4 ? Final - 3 : 1));
+        }
     }
     uint64_t First = Machines[4]->m_History.empty() ? 0 : Machines[4]->m_History.begin()->first;
     uint64_t Last = Machines[Final]->m_History.empty() ? 0 : Machines[Final]->m_History.begin()->first;
     printf("  P3 back in the game from tick %llu", (unsigned long long)First);
     printf(Kind == 2 ? ", and again from tick %llu\n" : "\n", (unsigned long long)Last);
     CHECK(First > QuitTick && Last >= First);
+    if (Returns == Final - 3 && Kind != 3)
+    {
+        // The returned player and the other joiners send each other their
+        // inputs directly again (new keys)
+        uint64_t FromP2 = Sides[Final].Session->MeshReceivedFrom(1), FromP4 = Sides[Final].Session->MeshReceivedFrom(3);
+        uint64_t AtP2 = g.Joiners[0]->MeshReceivedFrom(2), AtP4 = g.Joiners[2]->MeshReceivedFrom(2);
+        printf("  direct packets: P3 got %llu from P2 and %llu from P4; P2 got %llu and P4 got %llu from P3\n", (unsigned long long)FromP2, (unsigned long long)FromP4, (unsigned long long)AtP2,
+               (unsigned long long)AtP4);
+        CHECK(FromP2 > 300 && FromP4 > 300 && AtP2 > 300 && AtP4 > 300);
+        CHECK(AtP2 < Ticks - Last + 200); // counted from the new link on
+    }
     CHECK(Machines[4]->m_Imports == 1 && Machines[Final]->m_Imports == 1);
     uint64_t Compared = 0, Different = 0, WithBack = 0;
     for (uint64_t Tick = 1; Tick + 18 < Ticks; Tick++)

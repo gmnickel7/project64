@@ -936,4 +936,133 @@ std::vector<NamedRect> LobbyLeafControls(const LobbyLayout & L)
     return v;
 }
 
+std::string BytesToHex(const std::vector<uint8_t> & Bytes)
+{
+    static const char Digits[] = "0123456789abcdef";
+    std::string Hex;
+    for (size_t i = 0; i < Bytes.size(); i++)
+    {
+        Hex += Digits[Bytes[i] >> 4];
+        Hex += Digits[Bytes[i] & 15];
+    }
+    return Hex;
+}
+
+bool HexToBytes(const std::string & Hex, std::vector<uint8_t> & Bytes)
+{
+    Bytes.clear();
+    if (Hex.size() % 2 != 0)
+    {
+        return false;
+    }
+    for (size_t i = 0; i < Hex.size(); i += 2)
+    {
+        int Value = 0;
+        for (size_t j = i; j < i + 2; j++)
+        {
+            char c = Hex[j];
+            int Digit = c >= '0' && c <= '9' ? c - '0' : (c >= 'a' && c <= 'f' ? c - 'a' + 10 : (c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1));
+            if (Digit < 0)
+            {
+                Bytes.clear();
+                return false;
+            }
+            Value = Value * 16 + Digit;
+        }
+        Bytes.push_back((uint8_t)Value);
+    }
+    return true;
+}
+
+std::string FormatRejoinTicket(const RejoinTicket & Ticket)
+{
+    char Numbers[96];
+    snprintf(Numbers, sizeof(Numbers), "crc=%08X-%08X\nsaved=%lld\n", (unsigned)Ticket.Crc1, (unsigned)Ticket.Crc2, (long long)Ticket.SavedAt);
+    std::string Text = "rejoin=1\ntoken=" + Ticket.Token + "\njoin=" + Ticket.JoinText + "\nrom=" + Ticket.RomPath + "\n" + Numbers;
+    for (size_t i = 0; i < Ticket.Settings.size(); i++)
+    {
+        const SyncedSetting & Setting = Ticket.Settings[i];
+        if (!Setting.HasRaw || Setting.Key.empty() || Setting.Key.find_first_of("=:\r\n") != std::string::npos)
+        {
+            continue;
+        }
+        Text += "set=" + Setting.Key + ":" + std::to_string(Setting.Raw) + "\n";
+    }
+    return Text;
+}
+
+bool ParseRejoinTicket(const std::string & Text, RejoinTicket & Ticket)
+{
+    Ticket = RejoinTicket();
+    bool Marked = false;
+    size_t Pos = 0;
+    while (Pos < Text.size())
+    {
+        size_t End = Text.find('\n', Pos);
+        End = End == std::string::npos ? Text.size() : End;
+        std::string Line = Text.substr(Pos, End - Pos);
+        Pos = End + 1;
+        while (!Line.empty() && (Line.back() == '\r' || Line.back() == ' '))
+        {
+            Line.pop_back();
+        }
+        size_t Equals = Line.find('=');
+        if (Equals == std::string::npos)
+        {
+            continue;
+        }
+        std::string Key = Line.substr(0, Equals), Value = Line.substr(Equals + 1);
+        if (Key == "rejoin")
+        {
+            Marked = Value == "1";
+        }
+        else if (Key == "token")
+        {
+            Ticket.Token = Value;
+        }
+        else if (Key == "join")
+        {
+            Ticket.JoinText = Value;
+        }
+        else if (Key == "rom")
+        {
+            Ticket.RomPath = Value;
+        }
+        else if (Key == "crc")
+        {
+            unsigned Crc1 = 0, Crc2 = 0;
+            if (sscanf(Value.c_str(), "%8X-%8X", &Crc1, &Crc2) == 2)
+            {
+                Ticket.Crc1 = Crc1;
+                Ticket.Crc2 = Crc2;
+            }
+        }
+        else if (Key == "saved")
+        {
+            Ticket.SavedAt = strtoll(Value.c_str(), nullptr, 10);
+        }
+        else if (Key == "set" && Ticket.Settings.size() < 64)
+        {
+            size_t Colon = Value.find(':');
+            if (Colon != std::string::npos && Colon != 0)
+            {
+                SyncedSetting Setting;
+                Setting.Key = Value.substr(0, Colon);
+                Setting.Raw = (uint32_t)strtoul(Value.c_str() + Colon + 1, nullptr, 10);
+                Ticket.Settings.push_back(Setting);
+            }
+        }
+    }
+    // A token is 16 bytes; a ticket without one, or without a way back to
+    // the host or the game, opens nothing
+    std::vector<uint8_t> Token;
+    return Marked && HexToBytes(Ticket.Token, Token) && Token.size() == 16 && ParseJoinText(Ticket.JoinText).What != JoinTarget::Invalid && !Ticket.RomPath.empty() &&
+           (Ticket.Crc1 != 0 || Ticket.Crc2 != 0) && Ticket.SavedAt > 0;
+}
+
+bool RejoinTicketFresh(const RejoinTicket & Ticket, int64_t Now)
+{
+    return Now >= Ticket.SavedAt && Now - Ticket.SavedAt <= RejoinTicketMaxAgeSeconds;
+}
+
 } // namespace Netplay

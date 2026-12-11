@@ -5,6 +5,7 @@
 // GNU/GPLv2 licensed: https://gnu.org/licenses/gpl-2.0.html
 
 #pragma once
+#include <stdint.h>
 #include <Common/SyncEvent.h>
 #include <Common/CriticalSection.h>
 
@@ -25,6 +26,11 @@ public:
 
     void AI_SetFrequency(uint32_t Frequency, uint32_t BufferSize);
     void AI_LenChanged(uint8_t *start, uint32_t length);
+    // Netplay: sound is copied in at once and never holds the game up. The
+    // amount waiting to be played is kept small and steady by playing a
+    // touch faster or slower (at most 1.5%, not audible), because the game
+    // makes sound at the netplay clock's pace, not the sound card's.
+    void NetplayPush(const uint8_t * start, uint32_t length);
     void AI_Startup();
     void AI_Shutdown();
     void AI_Update(bool Wait);
@@ -52,4 +58,18 @@ private:
     uint32_t m_CurrentReadLoc;  // Currently playing buffer
     uint32_t m_CurrentWriteLoc; // Currently writing buffer
     uint8_t m_Buffer[MAX_SIZE]; // Emulated buffers
+
+    // Netplay (NetplayPush)
+    uint32_t m_Frequency;     // frames a second
+    uint32_t m_SegmentBytes;  // what the sound card thread takes at a time
+    double m_NetFraction;     // resampler: position between the last frame and the next
+    int16_t m_NetLast[2];     // the frame before the one being read
+    bool m_NetHaveLast;
+    double m_NetLowBytes;     // smoothed amount left waiting just before new sound arrives
+    bool m_NetMode;           // the ring is set up for netplay (SetNetplayMode)
+    void SetNetplayMode(bool Netplay);
+public:
+    // For a log: sound thrown away because too much was waiting, and times
+    // the sound card ran dry (a gap in the sound)
+    uint32_t m_NetDroppedBytes, m_NetUnderruns, m_NetPushes;
 };

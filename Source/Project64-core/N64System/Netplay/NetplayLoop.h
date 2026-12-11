@@ -25,6 +25,7 @@
 #include "NetplayInputs.h"
 #include "NetplaySession.h"
 #include <map>
+#include <math.h>
 #include <memory>
 #include <string>
 #include <vector>
@@ -78,8 +79,30 @@ public:
     // plugin would hold the game to real time) and most frames aren't drawn
     bool IsResimulating() const
     {
-        return m_Tick < m_LiveTick || m_SkipDraw || (m_LiveTick < m_BootScriptEnd && !m_BootShowing) || m_CatchUpHidden;
+        return m_Tick < m_LiveTick || m_SkipDraw || (m_LiveTick < m_BootScriptEnd && !m_BootShowing) || (m_CatchingUp && !m_CatchUpShowing);
     }
+    // Whether the frame the machine has just finished (the one on screen at
+    // the coming VI refresh) is to be left undrawn: asked before OnTickStart
+    // when frames are shown ahead of the wait for the tick (ShowsEarly)
+    bool NextFrameHidden() const;
+    // Frames are shown once the machine has made them, before the wait for
+    // the next tick, instead of after it: the picture for a button press is
+    // on screen most of a tick sooner. PJ64_NETPLAY_PRESENT picks how:
+    //   steady (default): a little after the frame is ready, at an even
+    //          pace (WaitToShow), so a tick that took longer (a replay)
+    //          doesn't show as a hiccup
+    //   early: the moment it is ready
+    //   late:  the old order, after the wait for the next tick (to compare)
+    bool ShowsEarly() const
+    {
+        return m_ShowMode != Show_Late;
+    }
+    // Steady: waits until the frame's place in the even pace
+    void WaitToShow();
+    // The machine has put a frame on screen. BeforeTickStart: called ahead
+    // of OnTickStart (ShowsEarly), so the frame is the current tick's;
+    // otherwise it is the tick before's.
+    void OnFrameShown(bool BeforeTickStart);
     // At each VI refresh; fills the four controller words for the tick
     void OnTickStart(uint32_t Buttons[4]);
     // At the safe point after it
@@ -153,6 +176,35 @@ public:
     {
         return m_LongestGapMs;
     }
+    // Lag as the player feels it: ms from reading the controller to the
+    // frame made with that reading being on screen (input delay included).
+    // Percentile 0.5 = typical, 0.95 = the slow ones. 0 with no frames.
+    double PadToScreenMs(double Percentile) const;
+    double PadToScreenAvgMs() const
+    {
+        return m_LagCount != 0 ? m_LagSumMs / (double)m_LagCount : 0;
+    }
+    uint64_t FramesShown() const
+    {
+        return m_LagCount;
+    }
+    // Frames shown more than a tick and a half after the one before
+    uint64_t UnevenFrames() const
+    {
+        return m_UnevenFrames;
+    }
+    double FramePaceSpreadMs() const
+    {
+        double Mean = m_ShownGaps != 0 ? m_ShownGapSum / (double)m_ShownGaps : 0;
+        double Var = m_ShownGaps != 0 ? m_ShownGapSquares / (double)m_ShownGaps - Mean * Mean : 0;
+        return Var > 0 ? sqrt(Var) : 0;
+    }
+    uint64_t HeldTaps() const
+    {
+        return m_HeldTaps;
+    }
+    // Writes the "lag" log row (totals so far)
+    void LogLag();
     uint64_t HashesMatched() const
     {
         return m_HashesMatched;
@@ -189,6 +241,11 @@ public:
         return m_BootScriptEnd;
     }
     static uint32_t BootScriptButtons(int Port, uint64_t Tick);
+    // One controller reading: every button (low 16 bits) that was let go
+    // after fewer than MinHold readings stays pressed until it has been
+    // down for MinHold of them. HeldTicks: readings each button has been
+    // down; Held counts the readings added.
+    static uint32_t HoldShortTaps(uint32_t Pad, uint32_t MinHold, uint8_t HeldTicks[16], uint64_t & Held);
     enum
     {
         StadiumBootScriptTicks = 1360,
@@ -271,13 +328,26 @@ private:
     CNetplayInputs m_Inputs;
     bool m_Ended;
     bool m_Unpaced;
-    uint64_t m_MaxRollback;       // MaxRollbackTicks, or MaxRollbackTicksGroup with 3-4 players
-    uint64_t m_BootScriptEnd;     // first tick the players' own controllers count (0: no script)
-    bool m_BootShowing;           // boot script: this frame is drawn (until the tick's safe point)
-    bool m_HostFills = false;     // 3-4 players: the host fills in a frozen joiner's inputs (PJ64_NETPLAY_FILL=0: off)
-    bool m_CatchingUp = false;    // joiner: behind the host after its game stopped; runs unpaced
-    bool m_CatchUpHidden = false; // catching up and this frame isn't drawn
-    uint64_t m_OwnFromHost = 0;   // joiner: own inputs the host has sent back, in a row
+    uint64_t m_MaxRollback;        // MaxRollbackTicks, or MaxRollbackTicksGroup with 3-4 players
+    uint64_t m_BootScriptEnd;      // first tick the players' own controllers count (0: no script)
+    bool m_BootShowing;            // boot script: this frame is drawn (until the tick's safe point)
+    bool m_HostFills = false;      // 3-4 players: the host fills in a frozen joiner's inputs (PJ64_NETPLAY_FILL=0: off)
+    bool m_CatchingUp = false;     // joiner: behind the host after its game stopped; runs unpaced
+    bool m_CatchUpShowing = false; // catching up: this frame is drawn and heard (until the tick's safe point)
+    enum ShowMode
+    {
+        Show_Late,
+        Show_Early,
+        Show_Steady,
+    };
+    ShowMode m_ShowMode = Show_Steady;
+    double m_ShowOffsetUs = 0; // steady: frames go up this long after their tick started
+    // A press shorter than the game's gap between two controller reads
+    // (Stadium reads every other tick) is held until a read has seen it
+    bool m_TapHold = true;
+    uint8_t m_HeldTicks[16] = {0};
+    uint32_t ProtectTaps(uint32_t Pad);
+    uint64_t m_OwnFromHost = 0; // joiner: own inputs the host has sent back, in a row
 
     // Timeline
     uint64_t m_Tick;              // tick being run now (lower than m_LiveTick while re-simulating)
@@ -328,6 +398,22 @@ private:
     uint64_t m_LateTicks = 0;
     double m_FrozenMs = 0;
     double m_LongestGapMs = 0;
+    enum
+    {
+        PadSlots = 64,
+        LagBins = 400, // half-ms steps, the last bin holds everything slower
+    };
+    double m_PadUs[PadSlots]; // when each live tick read the local controller
+    uint64_t m_PadTick[PadSlots];
+    uint32_t m_LagHist[LagBins];
+    uint64_t m_LagCount = 0;
+    double m_LagSumMs = 0;
+    double m_LagMaxMs = 0;
+    double m_LastShownUs = 0;
+    uint64_t m_UnevenFrames = 0;
+    double m_ShownGapSum = 0, m_ShownGapSquares = 0; // ms between frames shown
+    uint64_t m_ShownGaps = 0;
+    uint64_t m_HeldTaps = 0;
     uint64_t m_HashesMatched;
     uint32_t m_RollbacksThisSecond;
     bool m_WaitShown = true; // a startup or "waiting for..." message is on screen

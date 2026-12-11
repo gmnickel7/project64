@@ -15,11 +15,21 @@ struct RollbackProfile
     uint32_t Dlists;
     uint32_t Alists;
     uint32_t Frames; // live frames only: frames measured in EmuUs
+    // Netplay, live frames: time inside the graphics plugin's UpdateScreen
+    // (waits for the display with vsync on) and inside the audio plugin's
+    // AiLenChanged (waits while its buffer is full with "Sync audio")
+    double PresentUs;
+    double AudioWaitUs;
+    double AudioWaitMaxUs;
+    uint32_t Presents;
+    uint32_t AudioCalls;
 
     void Reset()
     {
         DlistUs = AlistUs = RspOtherUs = SaveUs = CompareUs = EmuUs = 0;
         Dlists = Alists = Frames = 0;
+        PresentUs = AudioWaitUs = AudioWaitMaxUs = 0;
+        Presents = AudioCalls = 0;
     }
 };
 

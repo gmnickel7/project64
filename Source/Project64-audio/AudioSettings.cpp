@@ -1,4 +1,6 @@
 #include <Settings/Settings.h>
+#include <stdlib.h>
+#include <string.h>
 #include <Project64-audio/trace.h>
 #include "SettingsID.h"
 #include "AudioSettings.h"
@@ -10,6 +12,7 @@ CSettings::CSettings() :
     m_Set_EnableAudio(0),
     m_Set_SyncAudio(0),
     m_Set_FullSpeed(0),
+    m_Set_NetplayActive(0),
     m_Set_LimitFPS(0),
     m_Set_basic_mode(0),
     m_Set_debugger(0),
@@ -22,7 +25,8 @@ CSettings::CSettings() :
     m_Volume(100),
     m_Buffer(4),
     m_SyncAudio(false),
-    m_FullSpeed(true)
+    m_FullSpeed(true),
+    m_NetplayActive(false)
 {
     memset(m_log_dir, 0, sizeof(m_log_dir));
     RegisterSettings();
@@ -34,6 +38,7 @@ CSettings::CSettings() :
     if (m_Set_log_flush != 0) { SettingsRegisterChange(true, m_Set_log_flush, this, stSettingsChanged); }
     if (m_Set_SyncAudio != 0) { SettingsRegisterChange(true, m_Set_SyncAudio, this, stSettingsChanged); }
     if (m_Set_FullSpeed != 0) { SettingsRegisterChange(true, m_Set_FullSpeed, this, stSettingsChanged); }
+    if (m_Set_NetplayActive != 0) { SettingsRegisterChange(true, m_Set_NetplayActive, this, stSettingsChanged); }
     if (m_Set_LimitFPS != 0) { SettingsRegisterChange(true, m_Set_LimitFPS, this, stSettingsChanged); }
     SettingsRegisterChange(false, Set_Volume, this, stSettingsChanged);
     SettingsRegisterChange(false, Set_Buffer, this, stSettingsChanged);
@@ -54,6 +59,7 @@ CSettings::~CSettings()
     if (m_Set_log_flush != 0) { SettingsUnregisterChange(true, m_Set_log_flush, this, stSettingsChanged); }
     if (m_Set_SyncAudio != 0) { SettingsUnregisterChange(true, m_Set_SyncAudio, this, stSettingsChanged); }
     if (m_Set_FullSpeed != 0) { SettingsUnregisterChange(true, m_Set_FullSpeed, this, stSettingsChanged); }
+    if (m_Set_NetplayActive != 0) { SettingsUnregisterChange(true, m_Set_NetplayActive, this, stSettingsChanged); }
     if (m_Set_LimitFPS != 0) { SettingsUnregisterChange(true, m_Set_LimitFPS, this, stSettingsChanged); }
     SettingsUnregisterChange(false, Set_Volume, this, stSettingsChanged);
     SettingsUnregisterChange(false, Set_Buffer, this, stSettingsChanged);
@@ -73,6 +79,7 @@ void CSettings::RegisterSettings(void)
     m_Set_EnableAudio = FindSystemSettingId("Enable Audio");
     m_Set_SyncAudio = FindSystemSettingId("Sync Audio");
     m_Set_FullSpeed = FindSystemSettingId("Full Speed");
+    m_Set_NetplayActive = FindSystemSettingId("NetplayActive");
     m_Set_LimitFPS = FindSystemSettingId("Limit FPS");
     m_Set_basic_mode = FindSystemSettingId("Basic Mode");
     m_Set_debugger = FindSystemSettingId("Debugger");
@@ -140,6 +147,9 @@ void CSettings::ReadSettings(void)
     m_Buffer = GetSetting(Set_Buffer);
     m_FullSpeed = m_Set_FullSpeed ? GetSystemSetting(m_Set_FullSpeed) != 0 : false;
     m_SyncAudio = (!m_advanced_options || bLimitFPS);
+    // PJ64_NETPLAY_AUDIO=sync: netplay sound the old way (to compare)
+    const char * NetplayAudio = getenv("PJ64_NETPLAY_AUDIO");
+    m_NetplayActive = m_Set_NetplayActive != 0 && GetSystemSetting(m_Set_NetplayActive) != 0 && !(NetplayAudio != nullptr && strcmp(NetplayAudio, "sync") == 0);
 
     if (m_Set_log_dir != 0)
     {

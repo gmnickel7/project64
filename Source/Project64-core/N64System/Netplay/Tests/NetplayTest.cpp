@@ -379,6 +379,33 @@ static void TestConnectCode()
     CHECK(NetplayScrubAddresses("100.70.1.2 0.0.0.1") == "<carrier NAT> <hidden>");
     std::vector<std::string> Found = NetplayMatch::FindCodes("code ABCD-1234, then WXYZ-0000, ABCD-1234 again; not XABCD-12345");
     CHECK(Found.size() == 2 && Found[0] == "WXYZ-0000" && Found[1] == "ABCD-1234");
+    {
+        // Always-written logs stay small: past the cap only the newest half,
+        // from a whole line, is kept
+        std::string Capped = "/tmp/netplay-test-capped-" + std::to_string((long)getpid()) + ".log";
+        remove(Capped.c_str());
+        for (int i = 0; i < 400; i++)
+        {
+            CHECK(NetplayAppendFile(Capped, "line " + std::to_string(i) + " xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\r\n", 4096));
+        }
+        FILE * File = fopen(Capped.c_str(), "rb");
+        std::string Data;
+        char Buffer[8192];
+        size_t Got;
+        while (File != nullptr && (Got = fread(Buffer, 1, sizeof(Buffer), File)) > 0)
+        {
+            Data.append(Buffer, Got);
+        }
+        if (File != nullptr)
+        {
+            fclose(File);
+        }
+        CHECK(Data.size() <= 4096 + 64 && Data.size() > 1024);
+        CHECK(Data.compare(0, 5, "line ") == 0);
+        CHECK(Data.find("line 399 ") != std::string::npos);
+        CHECK(Data.find("line 0 ") == std::string::npos);
+        remove(Capped.c_str());
+    }
     std::string LogPath = "/tmp/netplay-test-events-" + std::to_string((long)getpid()) + ".log";
     remove(LogPath.c_str());
     NetplayLogOpen(LogPath);

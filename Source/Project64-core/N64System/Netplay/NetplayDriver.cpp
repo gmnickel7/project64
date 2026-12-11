@@ -10,6 +10,7 @@
 #include <Project64-core/Plugin.h>
 #include <Project64-core/Plugins/ControllerPlugin.h>
 #include <algorithm>
+#include <thread>
 #include <time.h>
 
 #ifdef _WIN32
@@ -38,6 +39,7 @@ CNetplayDriver::CNetplayDriver(CN64System & System, const std::shared_ptr<CNetpl
     {
         LogFile.DirectoryCreate();
     }
+    RescueUnfinishedLog(LogFile);
     m_Log = fopen(LogFile, "w");
     LogLine("kind,tick,a,b,c,detail");
     {
@@ -122,6 +124,7 @@ CNetplayDriver::~CNetplayDriver()
         m_Log = nullptr;
         KeepMatchLog();
     }
+    FetchServerSide();
     if (m_InputFile != nullptr)
     {
         fclose(m_InputFile);
@@ -395,6 +398,90 @@ void CNetplayDriver::LogLine(const std::string & Line)
     }
 }
 
+// Keeps only the newest Count files matching Pattern (names sort by time)
+static void KeepNewest(const std::string & Folder, const char * Pattern, size_t Count)
+{
+    std::vector<std::string> Found;
+    CPath Search(Folder.c_str(), Pattern);
+    if (Search.FindFirst())
+    {
+        do
+        {
+            Found.push_back(Search.GetNameExtension());
+        } while (Search.FindNext());
+    }
+    std::sort(Found.begin(), Found.end());
+    for (size_t i = 0; i + Count < Found.size(); i++)
+    {
+        CPath(Folder.c_str(), Found[i].c_str()).Delete();
+    }
+}
+
+void CNetplayDriver::RescueUnfinishedLog(const char * Path)
+{
+    // A match that never closed (the app crashed or was ended from Task
+    // Manager) left its detailed log without a "closed" line and was never
+    // copied to netplay-history. Keep it before this match overwrites it.
+    std::string Data;
+    FILE * File = fopen(Path, "rb");
+    if (File == nullptr)
+    {
+        return;
+    }
+    char Buffer[16384];
+    size_t Got;
+    while ((Got = fread(Buffer, 1, sizeof(Buffer), File)) > 0)
+    {
+        Data.append(Buffer, Got);
+    }
+    fclose(File);
+    if (Data.empty() || Data.find("\nclosed,") != std::string::npos)
+    {
+        return;
+    }
+    CPath History(g_Settings->LoadStringVal(Directory_Log).c_str(), "");
+    History.AppendDirectory("netplay-history");
+    if (!History.DirectoryExists())
+    {
+        History.DirectoryCreate();
+    }
+    time_t Now = time(nullptr);
+    char Stamp[32];
+    strftime(Stamp, sizeof(Stamp), "%Y%m%d-%H%M%S", gmtime(&Now));
+    CPath Copy(History.GetDriveDirectory(), stdstr_f("%s-unfinished-%s.csv", Stamp, m_Session->IsHost() ? "host" : "joiner").c_str());
+    CPath(Path).CopyTo(Copy);
+    KeepNewest(History.GetDriveDirectory(), "*.csv", 10);
+    NetplayLog("game: the last match's log was cut off (app closed?), kept as netplay-history/%s", Copy.GetNameExtension().c_str());
+}
+
+void CNetplayDriver::FetchServerSide()
+{
+    // What the connect-code server logged about this match, saved right
+    // away (the server only keeps it for a while) in Logs/netplay-server.log,
+    // so a bug report made later still has it. Runs in the background: the
+    // server can take a few seconds to answer.
+    NetAddress Server;
+    std::string Code = m_Session->Link().MatchCode();
+    if (Code.empty() || !m_Session->Link().ServerAddress(Server))
+    {
+        return;
+    }
+    std::string Path = (const char *)CPath(g_Settings->LoadStringVal(Directory_Log).c_str(), "netplay-server.log");
+    std::thread([Server, Code, Path]() {
+        std::vector<std::string> Codes(1, Code);
+        std::string Answer = NetplayScrubAddresses(NetplayMatch::FetchServerLog(Server, Codes, 3000));
+        time_t Now = time(nullptr);
+        char Stamp[32];
+        strftime(Stamp, sizeof(Stamp), "%Y-%m-%d %H:%M:%S", gmtime(&Now));
+        std::string Text = std::string("---- ") + Stamp + " UTC, after a match with code " + Code + "\r\n" + Answer;
+        if (Text.back() != '\n')
+        {
+            Text += "\r\n";
+        }
+        NetplayAppendFile(Path, Text, 512 * 1024);
+    }).detach();
+}
+
 void CNetplayDriver::KeepMatchLog()
 {
     // A copy of this match's log in Logs/netplay-history, newest 10 kept
@@ -413,20 +500,7 @@ void CNetplayDriver::KeepMatchLog()
     CPath Copy(History.GetDriveDirectory(), stdstr_f("%s-%s-%s%s.csv", Stamp, Code.empty() ? "address" : Code.c_str(), m_Session->IsHost() ? "host" : "joiner", m_Session->Link().Relayed() ? "-relay" : "").c_str());
     Current.CopyTo(Copy);
 
-    std::vector<std::string> Kept;
-    CPath Search(History.GetDriveDirectory(), "*.csv");
-    if (Search.FindFirst())
-    {
-        do
-        {
-            Kept.push_back(Search.GetNameExtension());
-        } while (Search.FindNext());
-    }
-    std::sort(Kept.begin(), Kept.end());
-    for (size_t i = 0; i + 10 < Kept.size(); i++)
-    {
-        CPath(History.GetDriveDirectory(), Kept[i].c_str()).Delete();
-    }
+    KeepNewest(History.GetDriveDirectory(), "*.csv", 10);
     NetplayLog("game: detailed log kept as netplay-history/%s", Copy.GetNameExtension().c_str());
 }
 
@@ -520,6 +594,11 @@ std::string NetplaySaveBugReport(const std::string & Folder, const std::string &
     ZipAdd(Zip, "info.txt", "Saved " + std::string(Stamp) + " UTC\r\n" + Info);
     ZipAdd(Zip, "netplay-events.log", Events);
     ZipAdd(Zip, "server-log.txt", NetplayScrubAddresses(ServerLog));
+    std::string SavedServerLog;
+    if (ReadWholeFile(CPath(LogDir.c_str(), "netplay-server.log"), SavedServerLog))
+    {
+        ZipAdd(Zip, "netplay-server.log", SavedServerLog);
+    }
 
     // The last matches' detailed logs, plus the current ones
     CPath History(LogDir.c_str(), "*.csv");
@@ -551,11 +630,19 @@ std::string NetplaySaveBugReport(const std::string & Folder, const std::string &
 
 void CNetplayDriver::DumpDesync(uint64_t Tick, const std::vector<uint8_t> & Snapshot)
 {
-    CPath Dump(g_Settings->LoadStringVal(Directory_Log).c_str(), stdstr_f("netplay-desync-%s-%llu.bin", m_Session->IsHost() ? "host" : "joiner", (unsigned long long)Tick).c_str());
+    // Named by UTC time so the newest sort last; host and joiner (two
+    // copies on one PC share the folder) are kept apart
+    const char * Side = m_Session->IsHost() ? "host" : "joiner";
+    time_t Now = time(nullptr);
+    char Stamp[32];
+    strftime(Stamp, sizeof(Stamp), "%Y%m%d-%H%M%S", gmtime(&Now));
+    CPath Dump(g_Settings->LoadStringVal(Directory_Log).c_str(), stdstr_f("netplay-desync-%s-%s-%llu.bin", Side, Stamp, (unsigned long long)Tick).c_str());
     FILE * File = fopen(Dump, "wb");
     if (File != nullptr)
     {
         fwrite(Snapshot.data(), 1, Snapshot.size(), File);
         fclose(File);
     }
+    // Each dump is the size of a savestate: keep only the newest few
+    KeepNewest(g_Settings->LoadStringVal(Directory_Log), stdstr_f("netplay-desync-%s-*.bin", Side).c_str(), 3);
 }

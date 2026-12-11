@@ -1922,6 +1922,96 @@ static void TestDeadLinkEnds()
     CHECK(Seconds < 20);
 }
 
+// A returning player's session against a host that dropped it: turned away
+// with a wrong token, a live player's token or another ROM; let in with its own
+static bool TryRejoin(Group & g, const std::vector<uint8_t> & Token, uint32_t Crc, std::shared_ptr<CNetplaySession> & Out, size_t & Peer, std::string & Why)
+{
+    NetAddress Address;
+    NetParseAddress("127.0.0.1", g.Host->Link().LocalPort(), Address);
+    Out.reset(new CNetplaySession(CNetplaySession::Role_Joiner));
+    Out->SetRejoin(Token, Crc, Crc);
+    if (!Out->Join(Address))
+    {
+        Why = "no join";
+        return false;
+    }
+    double End = CNetplayLink::NowUs() + 9000000;
+    bool Accepted = false, Started = false;
+    CNetplaySession::Event e;
+    while (CNetplayLink::NowUs() < End)
+    {
+        Accepted = g.Host->PollRejoin(Peer) || Accepted;
+        while (Out->PollEvent(e))
+        {
+            if (e.Kind == CNetplaySession::Ev_Start && e.Flag)
+            {
+                Started = true;
+            }
+            if (e.Kind == CNetplaySession::Ev_Closed)
+            {
+                Why = e.Text;
+                return false;
+            }
+        }
+        if (Accepted && Started)
+        {
+            return true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    Why = "timeout";
+    return false;
+}
+
+static void TestRejoinSession()
+{
+    printf("Rejoin: only the dropped player gets back in\n");
+    Group g;
+    if (!ConnectGroup(g, 4, 2, 0, 0, 0))
+    {
+        CHECK(!"connect group");
+        return;
+    }
+    std::vector<uint8_t> Token2 = g.Joiners[0]->RejoinToken(), Token3 = g.Joiners[1]->RejoinToken();
+    CHECK(Token2.size() == (size_t)CNetplaySession::RejoinTokenSize && Token3.size() == Token2.size() && Token2 != Token3);
+    size_t Peer = 99;
+    CHECK(!g.Host->PollRejoin(Peer)); // nobody is missing
+    std::shared_ptr<CNetplaySession> Back;
+    std::string Why;
+    // Nobody dropped: even the right token finds no way in
+    CHECK(!TryRejoin(g, Token2, 0, Back, Peer, Why));
+    g.Host->DropPeer(0, "test: dropped");
+    std::vector<uint8_t> Wrong(Token2);
+    Wrong[5] ^= 0x40;
+    CHECK(!TryRejoin(g, Wrong, 0, Back, Peer, Why));
+    printf("  wrong token: %s\n", Why.c_str());
+    CHECK(Why.find("only a player who dropped out") != std::string::npos);
+    CHECK(!TryRejoin(g, Token3, 0, Back, Peer, Why)); // a player who is still in
+    CHECK(Why.find("only a player who dropped out") != std::string::npos);
+    CHECK(!TryRejoin(g, Token2, 7, Back, Peer, Why)); // right token, other ROM
+    printf("  other ROM: %s\n", Why.c_str());
+    CHECK(Why.find("ROM") != std::string::npos);
+    CHECK(!TryRejoin(g, std::vector<uint8_t>(), 0, Back, Peer, Why));
+    Peer = 99;
+    bool In = TryRejoin(g, Token2, 0, Back, Peer, Why);
+    CHECK(In);
+    if (In)
+    {
+        CHECK(Peer == 0 && g.Host->PeerPort(0) == 1);
+        CHECK(g.Host->PeerLink(0).GetState() == CNetplayLink::State_Connected);
+        CHECK(Back->Players() == 4 && Back->LocalPort() == 1 && Back->Seed() == g.Host->Seed() && Back->InputDelay() == 2);
+        CHECK(Back->PlayerName(0) == "HostPlayer" && Back->PlayerName(3) == "Joiner3");
+        CHECK(Back->RejoinToken() == Token2);
+        // Back in: the same token opens nothing a second time
+        std::shared_ptr<CNetplaySession> Again;
+        CHECK(!TryRejoin(g, Token2, 0, Again, Peer, Why));
+    }
+    else
+    {
+        printf("  not let back in: %s\n", Why.c_str());
+    }
+}
+
 int main(int argc, char ** argv)
 {
     bool Quick = argc > 1 && strcmp(argv[1], "quick") == 0;
@@ -1950,6 +2040,7 @@ int main(int argc, char ** argv)
     TestInputs();
     TestTapHold();
     TestHints();
+    TestRejoinSession();
     TestWire();
     TestDtls();
     TestLinkAndLobby();

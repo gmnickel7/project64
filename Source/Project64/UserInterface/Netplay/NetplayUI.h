@@ -377,6 +377,8 @@ private:
     bool m_PopupOpen = false;
     NetplayLaunch m_Result;
     std::string m_LeaveMessage;
+    std::string m_LeftNote; // "X left. ", shown with the next lobby banner
+    DWORD m_LeftNoteAt = 0; // (only when that banner follows within a few seconds)
     CNetplayTips m_Tips;
     std::map<int, std::string> m_Texts;
 };

@@ -612,7 +612,11 @@ void CNetplayLobbyDlg::JoinerLeft(int Slot, const std::string & Reason)
     std::string Name = m_Joiners[Slot].HaveInfo ? m_Joiners[Slot].Info.Nickname : std::string("A player");
     m_Joiners[Slot] = JOINER();
     CombineJoiners();
-    SetBanner(Reason.find(RemovedReason) != std::string::npos ? "You removed " + Name + ". Their spot is open again." : (Reason.find("left the lobby") != std::string::npos ? Name + " left. Their spot is open again." : Name + " is gone (" + Reason + "). Their spot is open again."));
+    // A full lobby gets a new connect code now, and that banner comes a
+    // moment later: it leads with this note so the host still sees who went
+    m_LeftNote = Reason.find(RemovedReason) != std::string::npos ? "You removed " + Name + ". " : (Reason.find("left the lobby") != std::string::npos ? Name + " left. " : Name + " is gone (" + Reason + "). ");
+    m_LeftNoteAt = ::GetTickCount();
+    SetBanner(m_LeftNote + "Their spot is open again.");
 }
 
 void CNetplayLobbyDlg::PeerInfoArrived(int Slot, const NetplayPeerInfo & Info)
@@ -800,7 +804,9 @@ void CNetplayLobbyDlg::ShowConnectCode()
                 fclose(File);
             }
         }
-        SetBanner("Send the other players (up to 3) the code " + m_Code + ". (Someone on your own home network can also use " + m_DirectAddress + ".)");
+        std::string Left = !m_LeftNote.empty() && ::GetTickCount() - m_LeftNoteAt < 5000 ? m_LeftNote : std::string();
+        m_LeftNote.clear();
+        SetBanner(Left + "Send the other players (up to 3) the code " + m_Code + ". (Someone on your own home network can also use " + m_DirectAddress + ".)");
     }
     std::string Problem = m_Session->Link().ServerProblem();
     if (!Problem.empty() && Problem != m_ServerNote)
@@ -1094,7 +1100,7 @@ void CNetplayLobbyDlg::ReadyBanner()
     }
     if (m_IsHost)
     {
-        SetBanner(Netplay::CanStartGame(m_State) ? "Everyone is ready. Press Start." : (m_State.LocalReady ? "Waiting for the other players to press Ready." : "Press Ready, then Start when everyone is ready."));
+        SetBanner(Netplay::CanStartGame(m_State) ? "Everyone is ready. Press Start." : (m_State.LocalReady ? "Waiting for the other players to press Ready." : (m_State.PeerReady ? "Everyone else is ready. Press Ready, then Start." : "Press Ready, then Start when everyone is ready.")));
     }
     else
     {

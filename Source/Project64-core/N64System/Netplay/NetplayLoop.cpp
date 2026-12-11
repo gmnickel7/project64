@@ -136,7 +136,7 @@ void CNetplayLoop::Receive()
         {
             if (!m_Inputs.AddRemoteInput(Packet.FirstTick + i, Packet.Inputs[i]))
             {
-                EndSession("Netplay stopped: the other player sent two different inputs for one moment.");
+                EndSession("Netplay ended: the other player sent two different inputs for one moment.");
                 return;
             }
         }
@@ -721,13 +721,14 @@ void CNetplayLoop::OnTickEnd()
         SNAPSHOT * Target = NewestSnapshotAtOrBefore(From);
         if (Target == nullptr || Target->Tick + CNetplaySession::MaxRollbackTicks + 4 < From)
         {
-            EndSession(Format("Netplay stopped: a correction for tick %llu came too late to undo.", (unsigned long long)From));
+            Log("late-correction,%llu,%llu,,,tick now / tick to correct: no snapshot that old is kept", (unsigned long long)m_LiveTick, (unsigned long long)From);
+            EndSession("Netplay ended: the connection fell too far behind to keep the games the same. Details are in the netplay log.");
             return;
         }
         m_ResimStartUs = SaveStartUs;
         if (!m_Machine.LoadState(Target->Data))
         {
-            EndSession("Netplay stopped: a rollback could not load its snapshot.");
+            EndSession("Netplay ended: the game could not be rewound (a rollback failed to load). Details are in the netplay log.");
             return;
         }
         uint64_t Depth = m_Tick - Target->Tick;
@@ -810,7 +811,7 @@ void CNetplayLoop::CompareHashes()
             {
                 m_Machine.DumpDesync(Tick, m_LastHashedSnapshot);
             }
-            EndSession(Format("Netplay stopped: the two games went out of sync at tick %llu (desync). Details are in the netplay log.", (unsigned long long)Tick));
+            EndSession("Netplay ended: the two games went out of sync (desync). Details are in the netplay log.");
             return;
         }
         Log("hash-ok,%llu,%016llX,,,", (unsigned long long)Remote->first, (unsigned long long)Remote->second);

@@ -102,6 +102,50 @@ static void TestInputs()
 // Wire format
 // ---------------------------------------------------------------------------
 
+static void TestTapHold()
+{
+    printf("Tap hold: a press shorter than the game's gap between controller reads still reaches it\n");
+    // The game reads every other tick (even ticks here): a one-tick tap on
+    // an odd tick would be missed. Held to two readings, every tap is seen.
+    for (int Phase = 0; Phase < 2; Phase++)
+    {
+        uint8_t Held[16] = {0};
+        uint64_t Added = 0;
+        int Taps = 0, Seen = 0;
+        bool SeenThis = false;
+        for (int Tick = 0; Tick < 400; Tick++)
+        {
+            bool Tap = (Tick % 7) == 3; // pressed for this one reading
+            uint32_t Pad = CNetplayLoop::HoldShortTaps(Tap ? 0x80u : 0u, 2, Held, Added);
+            if (Tap)
+            {
+                Taps += 1;
+                SeenThis = false;
+            }
+            if ((Tick % 2) == Phase && (Pad & 0x80) != 0 && !SeenThis)
+            {
+                SeenThis = true;
+                Seen += 1;
+            }
+        }
+        CHECK(Taps > 50 && Seen == Taps);
+    }
+    // A press that is long enough is left alone, and so is the stick
+    uint8_t Held[16] = {0};
+    uint64_t Added = 0;
+    CHECK(CNetplayLoop::HoldShortTaps(0x12340080u, 2, Held, Added) == 0x12340080u);
+    CHECK(CNetplayLoop::HoldShortTaps(0x56780080u, 2, Held, Added) == 0x56780080u);
+    CHECK(CNetplayLoop::HoldShortTaps(0x00000000u, 2, Held, Added) == 0 && Added == 0);
+    // With a read on every tick nothing is ever added
+    CHECK(CNetplayLoop::HoldShortTaps(0x80u, 1, Held, Added) == 0x80u);
+    CHECK(CNetplayLoop::HoldShortTaps(0, 1, Held, Added) == 0 && Added == 0);
+    // Three ticks between reads: a one-tick tap is held for three
+    CHECK(CNetplayLoop::HoldShortTaps(0x10u, 3, Held, Added) == 0x10u);
+    CHECK(CNetplayLoop::HoldShortTaps(0, 3, Held, Added) == 0x10u);
+    CHECK(CNetplayLoop::HoldShortTaps(0, 3, Held, Added) == 0x10u);
+    CHECK(CNetplayLoop::HoldShortTaps(0, 3, Held, Added) == 0 && Added == 2);
+}
+
 static void TestWire()
 {
     printf("Wire: input packets and player info round trip\n");
@@ -833,10 +877,21 @@ public:
     void RunOneTick()
     {
         uint32_t Buttons[4];
-        m_Loop->OnTickStart(Buttons);
-        if (m_ResimCostUs > 0 && m_Loop->IsResimulating())
+        // The frame the last tick made goes on screen: before the wait for
+        // this tick (early or steady) or after it (late)
+        if (m_Loop->ShowsEarly() && !m_Loop->NextFrameHidden())
         {
-            // A replayed Stadium 2 VI costs about 3.6 ms on the test PC
+            m_Loop->WaitToShow();
+            m_Loop->OnFrameShown(true);
+        }
+        m_Loop->OnTickStart(Buttons);
+        if (!m_Loop->ShowsEarly() && !m_Loop->IsResimulating())
+        {
+            m_Loop->OnFrameShown(false);
+        }
+        if (m_ResimCostUs > 0)
+        {
+            // A Stadium 2 VI costs about 3.6 ms on the test PC, replayed or live
             std::this_thread::sleep_for(std::chrono::microseconds(m_ResimCostUs));
         }
         memcpy(m_State.Latched, Buttons, sizeof(Buttons));
@@ -995,6 +1050,12 @@ static void PlaySide(SIDE * Side)
            Side->Machine->m_Name, (unsigned long long)Loop.Rollbacks(), (unsigned long long)Loop.RollbackTicks(),
            (unsigned long long)Loop.SkippedRollbacks(), (unsigned long long)Loop.Snapshots(), (unsigned long long)Loop.Stalls(),
            (unsigned long long)Loop.HashesMatched(), Settled);
+    if (Loop.FramesShown() > 0)
+    {
+        printf("  %-6s  lag: controller to screen %.1f ms typical, %.1f ms slowest 5%%; %llu of %llu frames off pace, pace spread %.2f ms; %llu short taps held\n", Side->Machine->m_Name,
+               Loop.PadToScreenMs(0.5), Loop.PadToScreenMs(0.95), (unsigned long long)Loop.UnevenFrames(), (unsigned long long)Loop.FramesShown(), Loop.FramePaceSpreadMs(),
+               (unsigned long long)Loop.HeldTaps());
+    }
     Side->Rollbacks = Loop.Rollbacks();
     Side->HashesMatched = Loop.HashesMatched();
     Side->Ahead = Settled;
@@ -1880,6 +1941,7 @@ int main(int argc, char ** argv)
         return g_Failures == 0 ? 0 : 1;
     }
     TestInputs();
+    TestTapHold();
     TestHints();
     TestWire();
     TestDtls();

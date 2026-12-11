@@ -3,6 +3,7 @@
 #include "AudioInterfaceHandler.h"
 #include <Project64-core\N64System\Mips\Register.h>
 #include <Project64-core\N64System\N64System.h>
+#include <Project64-core\N64System\Rollback\RollbackProfile.h>
 #include <Project64-core\N64System\SystemGlobals.h>
 
 AudioInterfaceReg::AudioInterfaceReg(uint32_t * _AudioInterface) :
@@ -306,6 +307,19 @@ void AudioInterfaceHandler::LenChanged()
             PROFILE_TIMERS PreviousType = CPU_Usage.StartTimer(Timer_Idel);
             g_Plugins->Audio()->AiLenChanged();
             CPU_Usage.StartTimer(PreviousType);
+        }
+        else if (m_System.IsRollbackActive())
+        {
+            // How long the plugin holds the game up (netplay's timing log)
+            double AudioStartUs = RollbackNowUs();
+            g_Plugins->Audio()->AiLenChanged();
+            double AudioUs = RollbackNowUs() - AudioStartUs;
+            g_RollbackLiveProfile.AudioWaitUs += AudioUs;
+            g_RollbackLiveProfile.AudioCalls += 1;
+            if (AudioUs > g_RollbackLiveProfile.AudioWaitMaxUs)
+            {
+                g_RollbackLiveProfile.AudioWaitMaxUs = AudioUs;
+            }
         }
         else
         {

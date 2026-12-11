@@ -14,7 +14,7 @@ CAPTION "Rollback N64"
 FONT 8, "MS Shell Dlg", 400, 0, 0x1
 BEGIN
     LTEXT         "Rollback N64",IDC_NP_TITLE,7,6,286,16,SS_NOPREFIX
-    LTEXT         "Online play for Pokemon Stadium 2",IDC_NP_SUBTITLE,7,23,286,8,SS_NOPREFIX | SS_ENDELLIPSIS
+    LTEXT         "Online play for Pokemon Stadium and Pokemon Stadium 2",IDC_NP_SUBTITLE,7,23,286,8,SS_NOPREFIX | SS_ENDELLIPSIS
     LTEXT         "Nickname:",IDC_NP_PLAYING_AS,7,43,48,8
     EDITTEXT      IDC_NP_START_NICK,58,40,90,14,ES_AUTOHSCROLL
     LTEXT         "3 to 16 letters (A-Z) and digits (0-9).",IDC_NP_START_NICK_HINT,154,43,139,8,SS_NOPREFIX | SS_ENDELLIPSIS

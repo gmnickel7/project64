@@ -216,6 +216,25 @@ int ClampInputDelay(int Frames);
 // default, at most 4 (5 with 3-4 players). No pings yet: the default.
 int SuggestedInputDelay(const std::vector<double> & JoinerPingsMs);
 
+// Netcode settings that depend on the game. A game needs a few ticks from
+// reading the controller to showing the first frame that reacts (its own
+// lag, measured per game with PJ64_NETPLAY_SHOTS). A rollback shorter than
+// that is never seen, because no frame showing the wrong guess was drawn
+// yet, so that much of the network lag is left to rollback and only the
+// rest is covered with input delay. The same lag bounds run-ahead (a
+// player's own press counting for ticks that already ran, see
+// CNetplayInputs), which is only used at delay 0.
+struct GameTuning
+{
+    int DelayFloor;     // the lowest delay the automatic choice picks
+    int RollbackFrames; // network lag, in ticks, left to rollback
+    int RunAhead;       // ticks of run-ahead at delay 0
+};
+GameTuning TuningFor(StadiumGame Game);
+int SuggestedInputDelay(const std::vector<double> & JoinerPingsMs, const GameTuning & Tuning);
+// What the lobby hands to the session when the game starts
+int RunAheadFor(const GameTuning & Tuning, int InputDelay);
+
 // The automatic delay follows SuggestedInputDelay, but a change only counts
 // once the new suggestion has held for AutoDelaySettleMs (pings move by a few
 // ms all the time; one slow ping made the lobby flip between 2 and 3 several

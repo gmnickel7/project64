@@ -4,6 +4,7 @@
 #include <Common/StdString.h>
 #include <cstddef>
 #include <cstring>
+#include <map>
 #include <set>
 
 // Match dinput.h device type low bytes used by existing scan routing.
@@ -59,6 +60,11 @@ CSdlInput::CSdlInput(HINSTANCE hinst) :
 
 void CSdlInput::CloseJoystickDevices(void)
 {
+    for (std::map<SDL_JoystickID, SDL_Joystick *>::iterator itr = m_ExtraPads.begin(); itr != m_ExtraPads.end(); ++itr)
+    {
+        SDL_JoystickClose(itr->second);
+    }
+    m_ExtraPads.clear();
     for (DEVICE_MAP::iterator itr = m_Devices.begin(); itr != m_Devices.end(); ++itr)
     {
         DEVICE_ENTRY & d = itr->second;
@@ -284,35 +290,92 @@ void CSdlInput::MapShortcutDevice(SHORTCUTS& Shortcuts)
 
 void CSdlInput::RefreshDeviceList(void)
 {
-    CloseJoystickDevices();
-    m_Devices.clear();
+    // Called for every device change Windows reports (any USB or Bluetooth
+    // device, often several times for one controller) and whenever SDL's
+    // controller count changes. Controllers that are still attached stay
+    // open: closing and reopening every pad each time froze the game for a
+    // moment, which in netplay held up every player. Only pads that went
+    // away are closed and only new ones are opened.
+    CGuard Guard(m_DeviceCS);
+    if (m_Devices.find(m_GuidKeyboard) == m_Devices.end())
+    {
+        DEVICE_ENTRY k{};
+        k.dwDevType = kDevTypeKeyboard;
+        k.joystick = nullptr;
+        k.gamecontroller = nullptr;
+        k.sdlJoystickIndex = -1;
+        k.ProductName = "Keyboard";
+        k.InstanceName = "Keyboard";
+        std::memset(k.State.Keyboard, 0, sizeof(k.State.Keyboard));
+        m_Devices.insert(DEVICE_MAP::value_type(m_GuidKeyboard, k));
+    }
+    if (m_Devices.find(m_GuidMouse) == m_Devices.end())
+    {
+        DEVICE_ENTRY m{};
+        m.dwDevType = kDevTypeMouse;
+        m.joystick = nullptr;
+        m.gamecontroller = nullptr;
+        m.sdlJoystickIndex = -1;
+        m.ProductName = "Mouse";
+        m.InstanceName = "Mouse";
+        std::memset(&m.State.Mouse, 0, sizeof(m.State.Mouse));
+        m_Devices.insert(DEVICE_MAP::value_type(m_GuidMouse, m));
+    }
 
-    DEVICE_ENTRY k{};
-    k.dwDevType = kDevTypeKeyboard;
-    k.joystick = nullptr;
-    k.gamecontroller = nullptr;
-    k.sdlJoystickIndex = -1;
-    k.ProductName = "Keyboard";
-    k.InstanceName = "Keyboard";
-    std::memset(k.State.Keyboard, 0, sizeof(k.State.Keyboard));
-    m_Devices.insert(DEVICE_MAP::value_type(m_GuidKeyboard, k));
+    // Pads that went away
+    std::set<SDL_JoystickID> Open;
+    for (DEVICE_MAP::iterator itr = m_Devices.begin(); itr != m_Devices.end();)
+    {
+        DEVICE_ENTRY & d = itr->second;
+        if (d.dwDevType != kDevTypeJoystick)
+        {
+            ++itr;
+            continue;
+        }
+        if (d.joystick != nullptr && SDL_JoystickGetAttached(d.joystick))
+        {
+            Open.insert(SDL_JoystickInstanceID(d.joystick));
+            ++itr;
+            continue;
+        }
+        if (d.gamecontroller != nullptr)
+        {
+            SDL_GameControllerClose(d.gamecontroller);
+        }
+        else if (d.joystick != nullptr)
+        {
+            SDL_JoystickClose(d.joystick);
+        }
+        itr = m_Devices.erase(itr);
+    }
+    for (std::map<SDL_JoystickID, SDL_Joystick *>::iterator itr = m_ExtraPads.begin(); itr != m_ExtraPads.end();)
+    {
+        if (!SDL_JoystickGetAttached(itr->second))
+        {
+            SDL_JoystickClose(itr->second);
+            itr = m_ExtraPads.erase(itr);
+            continue;
+        }
+        Open.insert(itr->first);
+        ++itr;
+    }
 
-    DEVICE_ENTRY m{};
-    m.dwDevType = kDevTypeMouse;
-    m.joystick = nullptr;
-    m.gamecontroller = nullptr;
-    m.sdlJoystickIndex = -1;
-    m.ProductName = "Mouse";
-    m.InstanceName = "Mouse";
-    std::memset(&m.State.Mouse, 0, sizeof(m.State.Mouse));
-    m_Devices.insert(DEVICE_MAP::value_type(m_GuidMouse, m));
-
+    // New pads
     const int nj = SDL_NumJoysticks();
     for (int i = 0; i < nj; ++i)
     {
-        char guidstr[64];
-        SDL_JoystickGUID jg = SDL_JoystickGetDeviceGUID(i);
-        SDL_GUIDToString(jg, guidstr, sizeof(guidstr));
+        const SDL_JoystickID DeviceId = SDL_JoystickGetDeviceInstanceID(i);
+        if (DeviceId >= 0 && Open.find(DeviceId) != Open.end())
+        {
+            for (DEVICE_MAP::iterator itr = m_Devices.begin(); itr != m_Devices.end(); ++itr)
+            {
+                if (itr->second.joystick != nullptr && SDL_JoystickInstanceID(itr->second.joystick) == DeviceId)
+                {
+                    itr->second.sdlJoystickIndex = i;
+                }
+            }
+            continue;
+        }
 
         DEVICE_ENTRY d{};
         d.dwDevType = kDevTypeJoystick;
@@ -342,7 +405,14 @@ void CSdlInput::RefreshDeviceList(void)
         d.ProductName = d.InstanceName;
 
         std::memset(&d.State.Joy, 0, sizeof(d.State.Joy));
-        m_Devices.insert(DEVICE_MAP::value_type(devGuid, d));
+        if (!m_Devices.insert(DEVICE_MAP::value_type(devGuid, d)).second)
+        {
+            // A second pad of the same model shares the first one's id and
+            // can't be mapped on its own; keep it open so it isn't reopened
+            // on every device change
+            m_ExtraPads[jid] = d.joystick;
+            continue;
+        }
         if (g_InputPlugin != nullptr)
         {
             g_InputPlugin->DeviceAdded();

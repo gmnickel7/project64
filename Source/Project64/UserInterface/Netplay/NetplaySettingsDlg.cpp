@@ -55,6 +55,7 @@ BOOL CNetplaySettingsDlg::OnInitDialog(CWindow /*Focus*/, LPARAM /*InitParam*/)
     std::string VideoText = std::string("Graphics plugin: ") + Netplay::LockedGfxPluginName + ". Both players use the same graphics plugin, so it can't be changed here.";
     m_Video.GetDlgItem(IDC_NP_VIDEO_PLUGIN).SetWindowText(stdstr(VideoText).ToUTF16().c_str());
     m_Video.GetDlgItem(IDC_NP_VIDEO_CONFIG).EnableWindow(m_AllowVideoChanges);
+    CButton(m_Video.GetDlgItem(IDC_NP_VIDEO_FULLSCREEN)).SetCheck(UISettingsLoadBool(Netplay_FullScreen) ? BST_CHECKED : BST_UNCHECKED);
 
     // Netplay
     CEdit Nick(m_Netplay.GetDlgItem(IDC_NP_NICK_EDIT));
@@ -80,8 +81,10 @@ BOOL CNetplaySettingsDlg::OnInitDialog(CWindow /*Focus*/, LPARAM /*InitParam*/)
         NetplayTheme::SetTextColour(m_Netplay, Id, NetplayTheme::Colour_Muted);
     }
     NetplayTheme::SetTextColour(m_Controls, IDC_NP_CONTROLS_PAK_INFO, NetplayTheme::Colour_Muted);
+    NetplayTheme::SetTextColour(m_Controls, IDC_NP_CONTROLS_STEAM_INFO, NetplayTheme::Colour_Muted);
     NetplayTheme::SetTextColour(m_Audio, IDC_NP_AUDIO_INFO, NetplayTheme::Colour_Muted);
     NetplayTheme::SetTextColour(m_Video, IDC_NP_VIDEO_INFO, NetplayTheme::Colour_Muted);
+    NetplayTheme::SetTextColour(m_Video, IDC_NP_VIDEO_FULLSCREEN_HINT, NetplayTheme::Colour_Muted);
 
     ShowPage(0);
     return TRUE;
@@ -202,6 +205,7 @@ void CNetplaySettingsDlg::OnOk(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)
     }
     UISettingsSaveDword(Netplay_DirectPort, Port);
     UISettingsSaveBool(Netplay_HideAddress, CButton(m_Netplay.GetDlgItem(IDC_NP_HIDE_IP)).GetCheck() == BST_CHECKED);
+    UISettingsSaveBool(Netplay_FullScreen, CButton(m_Video.GetDlgItem(IDC_NP_VIDEO_FULLSCREEN)).GetCheck() == BST_CHECKED);
     EndDialog(IDOK);
 }
 

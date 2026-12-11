@@ -181,6 +181,69 @@ static void TestWire()
 // Encryption (DTLS 1.2) on its own, with packets passed by hand
 // ---------------------------------------------------------------------------
 
+static void TestHints()
+{
+    printf("Inputs: hints heard straight from another joiner\n");
+    // Joiner on port 1 of 3; port 2 is the other joiner
+    CNetplayInputs In(1, 2, 3);
+    uint32_t b[4];
+    // Tick 5 runs on a guess (blank); the hint says 0x10: roll back to 5
+    In.InputsForTick(5, b);
+    CHECK(b[2] == 0);
+    In.AddHint(2, 5, 0x10);
+    CHECK(In.PendingRollbackTick() == 5);
+    In.TakeRollbackTick();
+    // The replay uses the hint, and later ticks repeat it
+    In.InputsForTick(5, b);
+    CHECK(b[2] == 0x10);
+    In.InputsForTick(6, b);
+    CHECK(b[2] == 0x10);
+    // A hint doesn't confirm
+    CHECK(In.RemoteConfirmed(2) == 2);
+    CHECK(In.HintedThrough(2) == 2); // ticks 3 and 4 not heard yet
+    In.AddHint(2, 3, 0);
+    In.AddHint(2, 4, 0);
+    CHECK(In.HintedThrough(2) == 5);
+    // The host's copy agrees: no second rollback
+    In.AddRemoteInput(2, 3, 0);
+    In.AddRemoteInput(2, 4, 0);
+    In.AddRemoteInput(2, 5, 0x10);
+    CHECK(In.PendingRollbackTick() == 0);
+    CHECK(In.RemoteConfirmed(2) == 5);
+    // A hint the host's copy contradicts (a dropped player's blanks): the
+    // host's copy wins and rolls back
+    In.AddHint(2, 6, 0x10);
+    In.AddRemoteInput(2, 6, 0);
+    CHECK(In.PendingRollbackTick() == 6);
+    In.TakeRollbackTick();
+    In.InputsForTick(6, b);
+    CHECK(b[2] == 0);
+    // Hints for confirmed ticks are ignored
+    In.AddHint(2, 6, 0x20);
+    In.InputsForTick(6, b);
+    CHECK(b[2] == 0 && In.PendingRollbackTick() == 0);
+
+    // Sealed direct packets: open with the right key only, never tampered
+    uint8_t Key[32], Other[32];
+    for (int i = 0; i < 32; i++)
+    {
+        Key[i] = (uint8_t)i;
+        Other[i] = (uint8_t)(i + 1);
+    }
+    std::vector<uint8_t> Plain(40, 0x5A), Packet, Out;
+    CNetplayDtls::SealMesh(Key, 1, 2, 7, Plain, Packet);
+    int From = 0, To = 0;
+    uint64_t Seq = 0;
+    CHECK(CNetplayDtls::MeshHeader(Packet.data(), Packet.size(), From, To, Seq) && From == 1 && To == 2 && Seq == 7);
+    CHECK(CNetplayDtls::OpenMesh(Key, Packet.data(), Packet.size(), Out) && Out == Plain);
+    CHECK(!CNetplayDtls::OpenMesh(Other, Packet.data(), Packet.size(), Out));
+    Packet[20] ^= 1;
+    CHECK(!CNetplayDtls::OpenMesh(Key, Packet.data(), Packet.size(), Out));
+    Packet[20] ^= 1;
+    Packet[1] = 3; // a forged sender
+    CHECK(!CNetplayDtls::OpenMesh(Key, Packet.data(), Packet.size(), Out));
+}
+
 static void TestDtls()
 {
     printf("DTLS: handshake with a lost packet, tampered and replayed packets\n");
@@ -1336,6 +1399,13 @@ static void RunChaos(const ChaosCase & c)
             Stalls += Sides[p].Stalls;
         }
         n = n == 0 ? 1 : n;
+        // Fairness: each player's own rollbacks (the host must not get off lighter)
+        printf("  FAIR rollbacks per minute:");
+        for (int p = 0; p < c.Players; p++)
+        {
+            printf(" %s %.0f (depth %.1f)", Names[p], Sides[p].RollbackCount / Minutes, Sides[p].RollbackCount > 0 ? (double)Sides[p].RollbackTicks / Sides[p].RollbackCount : 0.0);
+        }
+        printf("\n");
         printf("  SMOOTH per player per minute: %.1f hitches, %.0f ms lost (%.2f%%), longest gap %.0f ms, %.0f rollbacks (depth %.1f), %.1f pauses for inputs\n", Late / n / Minutes,
                Frozen / n / Minutes, Frozen / n / Minutes / 600.0, Longest, Rollbacks / n / Minutes, Rollbacks > 0 ? Depth / Rollbacks : 0.0, Stalls / n / Minutes);
     }
@@ -1500,6 +1570,7 @@ static void TestSmooth(int OnlyPlayers, uint32_t OnlyDelay, uint64_t Ticks)
     const ChaosPlayer Cable = {25, 5, 0.5, 0, 0, 0, 0, 0, 0, 0, 0};
     const ChaosPlayer Wifi = {35, 12, 2, 6, 120, 60, 0, 0, 0, 0, 0};
     const ChaosPlayer Away = {60, 8, 1, 0, 0, 0, 0, 0, 0, 0, 0};
+    const ChaosPlayer Home = {30, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     for (int Players = 2; Players <= 4; Players++)
     {
         for (uint32_t Delay = 2; Delay <= 6; Delay += 2)
@@ -1511,6 +1582,10 @@ static void TestSmooth(int OnlyPlayers, uint32_t OnlyDelay, uint64_t Ticks)
             ChaosCase Good = {"smooth: everyone on good internet", Players, Delay, Ticks, true, {Fibre, Cable, Fibre, Cable}, 0};
             ChaosCase Mixed = {"smooth: one on Wi-Fi, one far away", Players, Delay, Ticks, true, {Cable, Wifi, Away, Fibre}, 0};
             ChaosCase AllWifi = {"smooth: everyone on Wi-Fi", Players, Delay, Ticks, true, {Wifi, Wifi, Wifi, Wifi}, 0};
+            // Four homes about 60 ms (round trip) from the host, as in the
+            // first real 4-player session
+            ChaosCase Homes = {"smooth: four homes, 60 ms ping", Players, Delay, Ticks, true, {Home, Home, Home, Home}, 0};
+            RunChaos(Homes);
             RunChaos(Good);
             RunChaos(Mixed);
             RunChaos(AllWifi);
@@ -1781,6 +1856,7 @@ int main(int argc, char ** argv)
         return g_Failures == 0 ? 0 : 1;
     }
     TestInputs();
+    TestHints();
     TestWire();
     TestDtls();
     TestLinkAndLobby();

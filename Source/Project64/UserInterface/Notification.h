@@ -51,6 +51,7 @@ public:
     void BringToTop(void);
     bool ProcessGuiMessages(void) const;
     void ChangeFullScreen(void) const;
+    void ExitFullScreen(void) const;
     void SetGfxPlugin(CGfxPlugin * Plugin);
 
 private:

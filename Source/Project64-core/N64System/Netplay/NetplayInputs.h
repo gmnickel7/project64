@@ -66,6 +66,17 @@ public:
     {
         return AddRemoteInput(m_LocalPort == 0 ? 1 : 0, Tick, Buttons);
     }
+    // A remote player's input heard straight from that player (3-4 players:
+    // joiners send each other their inputs directly as well as through the
+    // host). Only the host's copy confirms a tick; a hint is used in place of
+    // a guess, and when a tick already ran with a different guess, that tick
+    // is the rollback point at once (one hop sooner than the host's copy).
+    // Ignored when the real input is already known.
+    void AddHint(int Port, uint64_t Tick, uint32_t Buttons);
+    // Newest tick of a port with an input known in a row from the confirmed
+    // ones (real or hinted)
+    uint64_t HintedThrough(int Port) const;
+
     // Highest tick T such that every remote input (all remote players) up to
     // T has arrived
     uint64_t RemoteConfirmed() const;
@@ -116,6 +127,8 @@ private:
 
     uint32_t PredictRemote(int Port, uint64_t Tick) const;
     bool FindRemote(int Port, uint64_t Tick, uint32_t & Buttons) const;
+    bool FindHint(int Port, uint64_t Tick, uint32_t & Buttons) const;
+    void CheckUsed(int Port, uint64_t Tick, uint32_t Buttons);
 
     int m_LocalPort;
     int m_Players;
@@ -127,5 +140,6 @@ private:
     std::vector<SLOT> m_Local;
     std::vector<SLOT> m_Remote[MaxPlayers];
     std::vector<SLOT> m_UsedRemote[MaxPlayers]; // what each simulated tick used for each remote port
+    std::vector<SLOT> m_Hint[MaxPlayers];       // inputs heard straight from that player (not yet confirmed)
     std::vector<uint64_t> m_MispredictedTicks;
 };

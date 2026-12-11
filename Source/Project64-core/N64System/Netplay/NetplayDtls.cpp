@@ -2,6 +2,7 @@
 
 #include "NetplayDtls.h"
 #include <chrono>
+#include <mbedtls/chachapoly.h>
 #include <mbedtls/ctr_drbg.h>
 #include <mbedtls/entropy.h>
 #include <mbedtls/error.h>
@@ -509,4 +510,75 @@ std::string CNetplayDtls::CipherSuite() const
 {
     const char * Name = m_Impl->Ready ? mbedtls_ssl_get_ciphersuite(&m_Impl->Ssl) : nullptr;
     return Name != nullptr ? Name : "";
+}
+
+// ---------------------------------------------------------------------------
+// Direct joiner-to-joiner packets
+// ---------------------------------------------------------------------------
+
+static void MeshNonce(int FromPort, int ToPort, uint64_t Seq, uint8_t Nonce[12])
+{
+    Nonce[0] = (uint8_t)FromPort;
+    Nonce[1] = (uint8_t)ToPort;
+    Nonce[2] = 0x4D;
+    Nonce[3] = 0x45;
+    for (int i = 0; i < 8; i++)
+    {
+        Nonce[4 + i] = (uint8_t)(Seq >> (8 * i));
+    }
+}
+
+void CNetplayDtls::SealMesh(const uint8_t Key[MeshKeySize], int FromPort, int ToPort, uint64_t Seq, const std::vector<uint8_t> & Plain, std::vector<uint8_t> & Packet)
+{
+    Packet.assign(MeshHeaderSize + Plain.size() + MeshTagSize, 0);
+    Packet[0] = MeshPacketType;
+    Packet[1] = (uint8_t)FromPort;
+    Packet[2] = (uint8_t)ToPort;
+    for (int i = 0; i < 8; i++)
+    {
+        Packet[3 + i] = (uint8_t)(Seq >> (8 * i));
+    }
+    uint8_t Nonce[12];
+    MeshNonce(FromPort, ToPort, Seq, Nonce);
+    mbedtls_chachapoly_context Ctx;
+    mbedtls_chachapoly_init(&Ctx);
+    mbedtls_chachapoly_setkey(&Ctx, Key);
+    mbedtls_chachapoly_encrypt_and_tag(&Ctx, Plain.size(), Nonce, Packet.data(), MeshHeaderSize, Plain.data(), Packet.data() + MeshHeaderSize, Packet.data() + MeshHeaderSize + Plain.size());
+    mbedtls_chachapoly_free(&Ctx);
+}
+
+bool CNetplayDtls::MeshHeader(const uint8_t * Packet, size_t Size, int & FromPort, int & ToPort, uint64_t & Seq)
+{
+    if (Size < (size_t)(MeshHeaderSize + MeshTagSize) || Packet[0] != MeshPacketType)
+    {
+        return false;
+    }
+    FromPort = Packet[1];
+    ToPort = Packet[2];
+    Seq = 0;
+    for (int i = 0; i < 8; i++)
+    {
+        Seq |= (uint64_t)Packet[3 + i] << (8 * i);
+    }
+    return true;
+}
+
+bool CNetplayDtls::OpenMesh(const uint8_t Key[MeshKeySize], const uint8_t * Packet, size_t Size, std::vector<uint8_t> & Plain)
+{
+    int FromPort = 0, ToPort = 0;
+    uint64_t Seq = 0;
+    if (!MeshHeader(Packet, Size, FromPort, ToPort, Seq))
+    {
+        return false;
+    }
+    size_t PlainSize = Size - MeshHeaderSize - MeshTagSize;
+    Plain.assign(PlainSize, 0);
+    uint8_t Nonce[12];
+    MeshNonce(FromPort, ToPort, Seq, Nonce);
+    mbedtls_chachapoly_context Ctx;
+    mbedtls_chachapoly_init(&Ctx);
+    mbedtls_chachapoly_setkey(&Ctx, Key);
+    int Result = mbedtls_chachapoly_auth_decrypt(&Ctx, PlainSize, Nonce, Packet, MeshHeaderSize, Packet + MeshHeaderSize + PlainSize, Packet + MeshHeaderSize, Plain.data());
+    mbedtls_chachapoly_free(&Ctx);
+    return Result == 0;
 }

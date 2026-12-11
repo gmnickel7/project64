@@ -1,6 +1,7 @@
 #include "stdafx.h"
 
 #include "NetplayLoop.h"
+#include "NetplayWire.h"
 #include <algorithm>
 #include <stdarg.h>
 #include <stdio.h>
@@ -262,7 +263,95 @@ void CNetplayLoop::Receive()
         }
         TimeSyncSample(PeerIndex, Packet);
     }
+    ReceiveMesh();
     CheckPeers();
+}
+
+// Direct joiner-to-joiner packets: our own newest inputs (from what that
+// player has acknowledged, at most MeshRunTicks) and how far we have theirs.
+// They are hints only (CNetplayInputs::AddHint): the host's forwarded copy
+// still confirms every tick.
+namespace
+{
+const uint64_t MeshRunTicks = 32;
+}
+
+void CNetplayLoop::SendMesh()
+{
+    if (m_Session->IsHost() || m_Session->MeshPeerCount() == 0)
+    {
+        return;
+    }
+    uint64_t Latest = m_Inputs.LocalLatest();
+    for (size_t i = 0; i < m_Session->MeshPeerCount(); i++)
+    {
+        int To = m_Session->MeshPeerPort(i);
+        uint64_t First = m_MeshAck[To] + 1;
+        if (Latest >= MeshRunTicks && First < Latest - MeshRunTicks + 1)
+        {
+            First = Latest - MeshRunTicks + 1;
+        }
+        std::vector<uint8_t> Plain;
+        CNetWriter w(Plain);
+        w.U8(1); // version
+        w.U64(m_Inputs.HintedThrough(To));
+        w.U64(m_LiveTick);
+        w.U64(First);
+        uint8_t Count = First <= Latest ? (uint8_t)(Latest - First + 1) : 0;
+        w.U8(Count);
+        for (uint8_t k = 0; k < Count; k++)
+        {
+            uint32_t Buttons = 0;
+            m_Inputs.LocalInput(First + k, Buttons);
+            w.U32(Buttons);
+        }
+        m_Session->SendMesh(i, Plain);
+    }
+}
+
+void CNetplayLoop::ReceiveMesh()
+{
+    int From = 0;
+    std::vector<uint8_t> Plain;
+    while (!m_Ended && m_Session->ReceiveMesh(From, Plain))
+    {
+        if (!m_Inputs.IsRemotePort(From) || From == 0 || From >= NetplayInputPacket::MaxPorts)
+        {
+            continue;
+        }
+        CNetReader r(Plain);
+        if (r.U8() != 1)
+        {
+            continue;
+        }
+        uint64_t Ack = r.U64();
+        r.U64(); // their live tick (not used yet)
+        uint64_t First = r.U64();
+        uint8_t Count = r.U8();
+        std::vector<uint32_t> Inputs(Count);
+        for (uint8_t k = 0; k < Count; k++)
+        {
+            Inputs[k] = r.U32();
+        }
+        if (r.Bad())
+        {
+            continue;
+        }
+        m_MeshHints[From] += 1;
+        if (!m_MeshLogged[From])
+        {
+            m_MeshLogged[From] = true;
+            Log("mesh,%llu,%d,,,player: their inputs come straight from them too", (unsigned long long)m_LiveTick, From + 1);
+        }
+        if (Ack > m_MeshAck[From] && Ack <= m_Inputs.LocalLatest())
+        {
+            m_MeshAck[From] = Ack;
+        }
+        for (uint8_t k = 0; k < Count; k++)
+        {
+            m_Inputs.AddHint(From, First + k, Inputs[k]);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -315,7 +404,7 @@ void CNetplayLoop::CheckPeers()
     int Port = 0;
     while (!m_Ended && m_Session->TakePlayerLeft(Port))
     {
-        Log("player-left,%llu,%d,,,port: out of the game, their controller is left alone from here", (unsigned long long)m_LiveTick, Port);
+        Log("player-left,%llu,%d,,,player: %s is out of the game, their controller is left alone from here", (unsigned long long)m_LiveTick, Port + 1, m_Session->PlayerName(Port).c_str());
         m_WaitShown = true;
         m_Machine.ShowStatus(Format("Netplay: %s left the game. Play goes on without them.", m_Session->PlayerName(Port).c_str()));
     }
@@ -333,7 +422,7 @@ void CNetplayLoop::DropPeer(size_t PeerIndex, const std::string & Why, const std
     // The player's last input that arrived stands; every tick after it is a
     // blank pad. The other joiners get those like any forwarded input, so
     // every game agrees on the tick the controller went quiet.
-    Log("player-left,%llu,%d,%llu,,port / last tick with their input: %s", (unsigned long long)m_LiveTick, Port, (unsigned long long)m_Inputs.RemoteConfirmed(Port), Why.c_str());
+    Log("player-left,%llu,%d,%llu,,player / last tick with their input: %s (%s)", (unsigned long long)m_LiveTick, Port + 1, (unsigned long long)m_Inputs.RemoteConfirmed(Port), m_Session->PlayerName(Port).c_str(), Why.c_str());
     m_Session->DropPeer(PeerIndex, TellThem.empty() ? std::string("the game went on without you") : TellThem);
     FillDropped();
     // Everyone was held up by this player: the others get the full time
@@ -420,6 +509,7 @@ void CNetplayLoop::SendInputs()
         Packet.Hash = m_LastHash;
         m_Session->SendInputPacket(PeerIndex, Packet);
     }
+    SendMesh();
     m_LastSendUs = Now;
     m_ForwardPending = false;
 }

@@ -209,12 +209,27 @@ private:
 int ClampInputDelay(int Frames);
 // The input delay the lobby picks (or suggests, once the host has chosen by
 // hand) for the measured pings. Based on the slowest path an input takes:
-// host to joiner, or with two or more joiners, joiner to host to joiner
-// (inputs between joiners go through the host). Delay is felt on every
+// host to joiner, or joiner to joiner (sent straight between them, taken
+// as the slower of their two pings). Delay is felt on every
 // press, so only the lag beyond three frames (left to rollback) is covered:
 // one-way time in 60 Hz frames, plus one, minus three; never below the
 // default, at most 4 (5 with 3-4 players). No pings yet: the default.
 int SuggestedInputDelay(const std::vector<double> & JoinerPingsMs);
+
+// The automatic delay follows SuggestedInputDelay, but a change only counts
+// once the new suggestion has held for AutoDelaySettleMs (pings move by a few
+// ms all the time; one slow ping made the lobby flip between 2 and 3 several
+// times a second). Returns the delay to use now.
+struct AutoDelayState
+{
+    int Pending = -1;   // a suggestion that differs from the current delay
+    double SinceMs = 0; // when it first appeared
+};
+enum
+{
+    AutoDelaySettleMs = 4000,
+};
+int SettleAutoDelay(AutoDelayState & State, int Suggested, int Current, double NowMs);
 
 // ---------------------------------------------------------------------------
 // Lobby state: which buttons are enabled and what the player cards say

@@ -98,7 +98,10 @@ BOOL CNetplayStartScreen::OnInitDialog(CWindow /*Focus*/, LPARAM /*InitParam*/)
     {
         PostMessage(WM_COMMAND, MAKEWPARAM(Auto == "host" ? IDC_NP_HOST : IDC_NP_JOIN, BN_CLICKED), 0);
     }
-    return TRUE;
+    // Start on the button the player most likely wants, not in the nickname
+    // box with its text selected
+    GetDlgItem(SelectedGame() != nullptr ? IDC_NP_HOST : IDC_NP_CHOOSE_FOLDER).SetFocus();
+    return FALSE;
 }
 
 void CNetplayStartScreen::RefreshPlayingAs()
@@ -519,6 +522,10 @@ void CNetplayStartScreen::OnSaveLogs(UINT /*Code*/, int /*Id*/, CWindow /*Contro
 
 void CNetplayStartScreen::OnQuit(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)
 {
+    if ((::GetKeyState(VK_ESCAPE) & 0x8000) != 0)
+    {
+        return; // a stray Esc doesn't close the app; Quit and the X do
+    }
     m_Launch = NetplayLaunch();
     EndDialog(IDCANCEL);
 }

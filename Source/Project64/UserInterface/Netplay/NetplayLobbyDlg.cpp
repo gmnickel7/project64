@@ -96,6 +96,15 @@ BOOL CNetplayLobbyDlg::OnInitDialog(CWindow /*Focus*/, LPARAM /*InitParam*/)
     StartNetwork();
     GetDlgItem(IDC_NP_LOBBY_CODE).SetWindowText(stdstr(m_Code).ToUTF16().c_str());
 
+    // Tab goes through what a player uses most first: Ready, Start, the
+    // controller and the settings, and Leave comes last
+    static const int TabOrder[] = {IDC_NP_LOBBY_READY, IDC_NP_LOBBY_START, IDC_NP_LOBBY_CONTROLLER, IDC_NP_LOBBY_DELAY_COMBO, IDC_NP_LOBBY_PICTURE_COMBO,
+                                   IDC_NP_LOBBY_SAVE_LIST, IDC_NP_LOBBY_CODE, IDC_NP_LOBBY_COPY, IDC_NP_LOBBY_LEAVE};
+    for (size_t i = 1; i < sizeof(TabOrder) / sizeof(TabOrder[0]); i++)
+    {
+        GetDlgItem(TabOrder[i]).SetWindowPos(GetDlgItem(TabOrder[i - 1]), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+
     Layout();
     Refresh();
     SetTimer(NetTimerId, NetTimerMs);
@@ -310,7 +319,9 @@ void CNetplayLobbyDlg::Refresh()
     std::string Code = s.PeerPresent && m_Session ? m_Session->Link().SecurityCode() : std::string();
     SetText(IDC_NP_LOBBY_SECURE, Code.empty() ? std::string() : "Encrypted, code " + Code);
     SetText(IDC_NP_LOBBY_PING, Rtt > 0 ? std::string(stdstr_f("Ping %d ms", (int)(Rtt + 0.5))) : std::string());
-    SetButtonText(IDC_NP_LOBBY_READY, Netplay::ReadyButtonLabel(s));
+    // (with its Alt+R shortcut)
+    std::string ReadyLabel = Netplay::ReadyButtonLabel(s);
+    SetButtonText(IDC_NP_LOBBY_READY, ReadyLabel == "Ready" ? "&Ready" : (ReadyLabel == "Cancel ready" ? "Cancel &ready" : ReadyLabel));
     GetDlgItem(IDC_NP_LOBBY_READY).EnableWindow(Netplay::CanToggleReady(s));
     GetDlgItem(IDC_NP_LOBBY_START).EnableWindow(Netplay::CanStartGame(s));
     GetDlgItem(IDC_NP_LOBBY_START).ShowWindow(m_IsHost ? SW_SHOW : SW_HIDE);
@@ -810,8 +821,12 @@ void CNetplayLobbyDlg::OnCopy(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)
     CloseClipboard();
 }
 
-void CNetplayLobbyDlg::OnLeave(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)
+void CNetplayLobbyDlg::OnLeave(UINT /*Code*/, int Id, CWindow /*Control*/)
 {
+    if (Id == IDCANCEL && (::GetKeyState(VK_ESCAPE) & 0x8000) != 0)
+    {
+        return; // a stray Esc doesn't throw anyone out of the lobby; Leave and the X do
+    }
     NetplayLog("lobby: left");
     m_Result = NetplayLaunch();
     EndDialog(IDCANCEL);

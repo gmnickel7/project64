@@ -102,6 +102,50 @@ static void TestInputs()
 // Wire format
 // ---------------------------------------------------------------------------
 
+static void TestTapHold()
+{
+    printf("Tap hold: a press shorter than the game's gap between controller reads still reaches it\n");
+    // The game reads every other tick (even ticks here): a one-tick tap on
+    // an odd tick would be missed. Held to two readings, every tap is seen.
+    for (int Phase = 0; Phase < 2; Phase++)
+    {
+        uint8_t Held[16] = {0};
+        uint64_t Added = 0;
+        int Taps = 0, Seen = 0;
+        bool SeenThis = false;
+        for (int Tick = 0; Tick < 400; Tick++)
+        {
+            bool Tap = (Tick % 7) == 3; // pressed for this one reading
+            uint32_t Pad = CNetplayLoop::HoldShortTaps(Tap ? 0x80u : 0u, 2, Held, Added);
+            if (Tap)
+            {
+                Taps += 1;
+                SeenThis = false;
+            }
+            if ((Tick % 2) == Phase && (Pad & 0x80) != 0 && !SeenThis)
+            {
+                SeenThis = true;
+                Seen += 1;
+            }
+        }
+        CHECK(Taps > 50 && Seen == Taps);
+    }
+    // A press that is long enough is left alone, and so is the stick
+    uint8_t Held[16] = {0};
+    uint64_t Added = 0;
+    CHECK(CNetplayLoop::HoldShortTaps(0x12340080u, 2, Held, Added) == 0x12340080u);
+    CHECK(CNetplayLoop::HoldShortTaps(0x56780080u, 2, Held, Added) == 0x56780080u);
+    CHECK(CNetplayLoop::HoldShortTaps(0x00000000u, 2, Held, Added) == 0 && Added == 0);
+    // With a read on every tick nothing is ever added
+    CHECK(CNetplayLoop::HoldShortTaps(0x80u, 1, Held, Added) == 0x80u);
+    CHECK(CNetplayLoop::HoldShortTaps(0, 1, Held, Added) == 0 && Added == 0);
+    // Three ticks between reads: a one-tick tap is held for three
+    CHECK(CNetplayLoop::HoldShortTaps(0x10u, 3, Held, Added) == 0x10u);
+    CHECK(CNetplayLoop::HoldShortTaps(0, 3, Held, Added) == 0x10u);
+    CHECK(CNetplayLoop::HoldShortTaps(0, 3, Held, Added) == 0x10u);
+    CHECK(CNetplayLoop::HoldShortTaps(0, 3, Held, Added) == 0 && Added == 2);
+}
+
 static void TestWire()
 {
     printf("Wire: input packets and player info round trip\n");
@@ -180,6 +224,69 @@ static void TestWire()
 // ---------------------------------------------------------------------------
 // Encryption (DTLS 1.2) on its own, with packets passed by hand
 // ---------------------------------------------------------------------------
+
+static void TestHints()
+{
+    printf("Inputs: hints heard straight from another joiner\n");
+    // Joiner on port 1 of 3; port 2 is the other joiner
+    CNetplayInputs In(1, 2, 3);
+    uint32_t b[4];
+    // Tick 5 runs on a guess (blank); the hint says 0x10: roll back to 5
+    In.InputsForTick(5, b);
+    CHECK(b[2] == 0);
+    In.AddHint(2, 5, 0x10);
+    CHECK(In.PendingRollbackTick() == 5);
+    In.TakeRollbackTick();
+    // The replay uses the hint, and later ticks repeat it
+    In.InputsForTick(5, b);
+    CHECK(b[2] == 0x10);
+    In.InputsForTick(6, b);
+    CHECK(b[2] == 0x10);
+    // A hint doesn't confirm
+    CHECK(In.RemoteConfirmed(2) == 2);
+    CHECK(In.HintedThrough(2) == 2); // ticks 3 and 4 not heard yet
+    In.AddHint(2, 3, 0);
+    In.AddHint(2, 4, 0);
+    CHECK(In.HintedThrough(2) == 5);
+    // The host's copy agrees: no second rollback
+    In.AddRemoteInput(2, 3, 0);
+    In.AddRemoteInput(2, 4, 0);
+    In.AddRemoteInput(2, 5, 0x10);
+    CHECK(In.PendingRollbackTick() == 0);
+    CHECK(In.RemoteConfirmed(2) == 5);
+    // A hint the host's copy contradicts (a dropped player's blanks): the
+    // host's copy wins and rolls back
+    In.AddHint(2, 6, 0x10);
+    In.AddRemoteInput(2, 6, 0);
+    CHECK(In.PendingRollbackTick() == 6);
+    In.TakeRollbackTick();
+    In.InputsForTick(6, b);
+    CHECK(b[2] == 0);
+    // Hints for confirmed ticks are ignored
+    In.AddHint(2, 6, 0x20);
+    In.InputsForTick(6, b);
+    CHECK(b[2] == 0 && In.PendingRollbackTick() == 0);
+
+    // Sealed direct packets: open with the right key only, never tampered
+    uint8_t Key[32], Other[32];
+    for (int i = 0; i < 32; i++)
+    {
+        Key[i] = (uint8_t)i;
+        Other[i] = (uint8_t)(i + 1);
+    }
+    std::vector<uint8_t> Plain(40, 0x5A), Packet, Out;
+    CNetplayDtls::SealMesh(Key, 1, 2, 7, Plain, Packet);
+    int From = 0, To = 0;
+    uint64_t Seq = 0;
+    CHECK(CNetplayDtls::MeshHeader(Packet.data(), Packet.size(), From, To, Seq) && From == 1 && To == 2 && Seq == 7);
+    CHECK(CNetplayDtls::OpenMesh(Key, Packet.data(), Packet.size(), Out) && Out == Plain);
+    CHECK(!CNetplayDtls::OpenMesh(Other, Packet.data(), Packet.size(), Out));
+    Packet[20] ^= 1;
+    CHECK(!CNetplayDtls::OpenMesh(Key, Packet.data(), Packet.size(), Out));
+    Packet[20] ^= 1;
+    Packet[1] = 3; // a forged sender
+    CHECK(!CNetplayDtls::OpenMesh(Key, Packet.data(), Packet.size(), Out));
+}
 
 static void TestDtls()
 {
@@ -770,10 +877,21 @@ public:
     void RunOneTick()
     {
         uint32_t Buttons[4];
-        m_Loop->OnTickStart(Buttons);
-        if (m_ResimCostUs > 0 && m_Loop->IsResimulating())
+        // The frame the last tick made goes on screen: before the wait for
+        // this tick (early or steady) or after it (late)
+        if (m_Loop->ShowsEarly() && !m_Loop->NextFrameHidden())
         {
-            // A replayed Stadium 2 VI costs about 3.6 ms on the test PC
+            m_Loop->WaitToShow();
+            m_Loop->OnFrameShown(true);
+        }
+        m_Loop->OnTickStart(Buttons);
+        if (!m_Loop->ShowsEarly() && !m_Loop->IsResimulating())
+        {
+            m_Loop->OnFrameShown(false);
+        }
+        if (m_ResimCostUs > 0)
+        {
+            // A Stadium 2 VI costs about 3.6 ms on the test PC, replayed or live
             std::this_thread::sleep_for(std::chrono::microseconds(m_ResimCostUs));
         }
         memcpy(m_State.Latched, Buttons, sizeof(Buttons));
@@ -849,6 +967,7 @@ struct SIDE
     uint64_t LateTicks;
     double FrozenMs, LongestGapMs;
     uint64_t RollbackCount;
+    uint64_t Fills, CatchUps; // host fills for a frozen joiner; times this joiner caught up
 };
 
 static void PlaySide(SIDE * Side)
@@ -931,6 +1050,12 @@ static void PlaySide(SIDE * Side)
            Side->Machine->m_Name, (unsigned long long)Loop.Rollbacks(), (unsigned long long)Loop.RollbackTicks(),
            (unsigned long long)Loop.SkippedRollbacks(), (unsigned long long)Loop.Snapshots(), (unsigned long long)Loop.Stalls(),
            (unsigned long long)Loop.HashesMatched(), Settled);
+    if (Loop.FramesShown() > 0)
+    {
+        printf("  %-6s  lag: controller to screen %.1f ms typical, %.1f ms slowest 5%%; %llu of %llu frames off pace, pace spread %.2f ms; %llu short taps held\n", Side->Machine->m_Name,
+               Loop.PadToScreenMs(0.5), Loop.PadToScreenMs(0.95), (unsigned long long)Loop.UnevenFrames(), (unsigned long long)Loop.FramesShown(), Loop.FramePaceSpreadMs(),
+               (unsigned long long)Loop.HeldTaps());
+    }
     Side->Rollbacks = Loop.Rollbacks();
     Side->HashesMatched = Loop.HashesMatched();
     Side->Ahead = Settled;
@@ -941,6 +1066,8 @@ static void PlaySide(SIDE * Side)
     Side->RollbackCount = Loop.Rollbacks();
     Side->RollbackTicks = Loop.RollbackTicks();
     Side->Stalls = Loop.Stalls();
+    Side->Fills = Loop.Fills();
+    Side->CatchUps = Loop.CatchUps();
     if (Side->Done != nullptr && !Quit && !Loop.Ended())
     {
         *Side->Done += 1;
@@ -1258,10 +1385,18 @@ struct ChaosCase
     bool Paced;
     ChaosPlayer P[4];
     int MaxStallPercent; // paced: most a surviving player may stall (percent of ticks)
+    double MaxGapMs;     // paced: longest pause allowed for anyone whose own PC doesn't freeze (0: no check)
 };
 
-static void RunChaos(const ChaosCase & c)
+static void RunChaos(const ChaosCase & Case)
 {
+    // NETPLAY_TEST_DELAY=n: every chaos and fuzz case runs with that input
+    // delay (the Stadium games play at 0)
+    ChaosCase c = Case;
+    if (getenv("NETPLAY_TEST_DELAY") != nullptr)
+    {
+        c.Delay = (uint32_t)atoi(getenv("NETPLAY_TEST_DELAY"));
+    }
     printf("Chaos, %d players: %s (delay %u, %llu ticks%s)\n", c.Players, c.Name, c.Delay, (unsigned long long)c.Ticks, c.Paced ? ", real time" : "");
     Group g;
     if (!ConnectGroup(g, c.Players, c.Delay, 0, 0, 0))
@@ -1336,8 +1471,24 @@ static void RunChaos(const ChaosCase & c)
             Stalls += Sides[p].Stalls;
         }
         n = n == 0 ? 1 : n;
+        // Fairness: each player's own rollbacks (the host must not get off lighter)
+        printf("  FAIR rollbacks per minute:");
+        for (int p = 0; p < c.Players; p++)
+        {
+            printf(" %s %.0f (depth %.1f)", Names[p], Sides[p].RollbackCount / Minutes, Sides[p].RollbackCount > 0 ? (double)Sides[p].RollbackTicks / Sides[p].RollbackCount : 0.0);
+        }
+        printf("\n");
         printf("  SMOOTH per player per minute: %.1f hitches, %.0f ms lost (%.2f%%), longest gap %.0f ms, %.0f rollbacks (depth %.1f), %.1f pauses for inputs\n", Late / n / Minutes,
                Frozen / n / Minutes, Frozen / n / Minutes / 600.0, Longest, Rollbacks / n / Minutes, Rollbacks > 0 ? Depth / Rollbacks : 0.0, Stalls / n / Minutes);
+    }
+    if (Sides[0].Fills != 0)
+    {
+        printf("  host filled in for a frozen joiner %llu time(s); caught up:", (unsigned long long)Sides[0].Fills);
+        for (int p = 1; p < c.Players; p++)
+        {
+            printf(" %s %llu", Names[p], (unsigned long long)Sides[p].CatchUps);
+        }
+        printf("\n");
     }
     int Survivors = 0;
     for (int p = 0; p < c.Players; p++)
@@ -1367,6 +1518,10 @@ static void RunChaos(const ChaosCase & c)
             if (c.Paced && c.MaxStallPercent > 0)
             {
                 CHECK(Sides[p].Stalls * 100 <= c.Ticks * (uint64_t)c.MaxStallPercent);
+            }
+            if (c.Paced && c.MaxGapMs > 0 && c.P[p].HitchMs < c.MaxGapMs)
+            {
+                CHECK(Sides[p].LongestGapMs <= c.MaxGapMs);
             }
         }
         else
@@ -1462,6 +1617,9 @@ static void TestChaos(bool Long, const char * Only = getenv("NETPLAY_TEST_ONLY")
     const ChaosPlayer BadHost = {122, 46, 11, 6, 312, 48, 2, 0, 0, 0, 0};
     const ChaosPlayer DiesQuiet = {0, 11, 1, 3, 59, 218, 1, 0, 0, 700, 2};
     const ChaosPlayer Wiggler = {0, 15, 5, 0, 0, 0, 4, 0, 0, 0, 0};
+    // The game freezes 2 s once (tick 800), as a real PC did in a 4-player session
+    const ChaosPlayer Freezer = {30, 3, 0, 0, 0, 0, 0, 1600, 2000, 0, 0};
+    const ChaosPlayer Home = {30, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     uint64_t n = Long ? 6 : 1;
     const ChaosCase Cases[] = {
         {"everyone different, as fast as possible", 4, 2, 6000 * n, false, {Good, Wifi, Far, SlowPc}, 0},
@@ -1481,6 +1639,10 @@ static void TestChaos(bool Long, const char * Only = getenv("NETPLAY_TEST_ONLY")
         // Found by fuzz seed 9: when the dead player was dropped, a healthy
         // joiner still catching up was dropped with it
         {"a joiner's PC dies while the host's own link is bad", 4, 5, 2500, false, {BadHost, DiesQuiet, Wiggler, SlowPc}, 0},
+        // The host fills in the frozen joiner's inputs: the others pause well
+        // under the 2 s, and the frozen game catches up afterwards
+        {"real time: a joiner's PC freezes for 2 s", 4, 2, 1500, true, {Home, Home, Freezer, Home}, 0, 900},
+        {"real time: a joiner's PC freezes for 2 s, three players", 3, 2, 1500, true, {Home, Freezer, Home}, 0, 900},
     };
     for (size_t i = 0; i < sizeof(Cases) / sizeof(Cases[0]); i++)
     {
@@ -1500,6 +1662,7 @@ static void TestSmooth(int OnlyPlayers, uint32_t OnlyDelay, uint64_t Ticks)
     const ChaosPlayer Cable = {25, 5, 0.5, 0, 0, 0, 0, 0, 0, 0, 0};
     const ChaosPlayer Wifi = {35, 12, 2, 6, 120, 60, 0, 0, 0, 0, 0};
     const ChaosPlayer Away = {60, 8, 1, 0, 0, 0, 0, 0, 0, 0, 0};
+    const ChaosPlayer Home = {30, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     for (int Players = 2; Players <= 4; Players++)
     {
         for (uint32_t Delay = 2; Delay <= 6; Delay += 2)
@@ -1511,6 +1674,10 @@ static void TestSmooth(int OnlyPlayers, uint32_t OnlyDelay, uint64_t Ticks)
             ChaosCase Good = {"smooth: everyone on good internet", Players, Delay, Ticks, true, {Fibre, Cable, Fibre, Cable}, 0};
             ChaosCase Mixed = {"smooth: one on Wi-Fi, one far away", Players, Delay, Ticks, true, {Cable, Wifi, Away, Fibre}, 0};
             ChaosCase AllWifi = {"smooth: everyone on Wi-Fi", Players, Delay, Ticks, true, {Wifi, Wifi, Wifi, Wifi}, 0};
+            // Four homes about 60 ms (round trip) from the host, as in the
+            // first real 4-player session
+            ChaosCase Homes = {"smooth: four homes, 60 ms ping", Players, Delay, Ticks, true, {Home, Home, Home, Home}, 0};
+            RunChaos(Homes);
             RunChaos(Good);
             RunChaos(Mixed);
             RunChaos(AllWifi);
@@ -1781,6 +1948,8 @@ int main(int argc, char ** argv)
         return g_Failures == 0 ? 0 : 1;
     }
     TestInputs();
+    TestTapHold();
+    TestHints();
     TestWire();
     TestDtls();
     TestLinkAndLobby();
@@ -1851,6 +2020,7 @@ int main(int argc, char ** argv)
         // Two of the chaos cases; "netplay_test chaos" runs them all
         TestChaos(false, "PC dies mid-match");
         TestChaos(false, "two joiners go");
+        TestChaos(false, "freezes for 2 s");
     }
     TestDesyncDetected();
     printf(g_Failures == 0 ? "All netplay tests passed\n" : "%d netplay check(s) FAILED\n", g_Failures);

@@ -31,10 +31,11 @@ CNetplayInputs::CNetplayInputs(int LocalPort, uint32_t InputDelay, int Players) 
         }
         m_Remote[Port].resize(RingSize);
         m_UsedRemote[Port].resize(RingSize);
+        m_Hint[Port].resize(RingSize);
         for (size_t i = 0; i < RingSize; i++)
         {
-            m_Remote[Port][i].Tick = m_UsedRemote[Port][i].Tick = UINT64_MAX;
-            m_Remote[Port][i].Buttons = m_UsedRemote[Port][i].Buttons = 0;
+            m_Remote[Port][i].Tick = m_UsedRemote[Port][i].Tick = m_Hint[Port][i].Tick = UINT64_MAX;
+            m_Remote[Port][i].Buttons = m_UsedRemote[Port][i].Buttons = m_Hint[Port][i].Buttons = 0;
         }
         for (uint64_t Tick = 1; Tick <= Blank; Tick++)
         {
@@ -65,6 +66,35 @@ uint64_t CNetplayInputs::AddLocalInput(uint64_t Tick, uint32_t Buttons)
     Slot.Buttons = Buttons;
     m_LocalLatest = Target;
     return Target;
+}
+
+void CNetplayInputs::OverrideLocal(uint64_t Tick, uint32_t Buttons, uint64_t LiveTick)
+{
+    if (Tick == 0 || Tick > m_LocalLatest + 1 || Tick + RingSize / 2 <= m_LocalLatest)
+    {
+        return;
+    }
+    SLOT & Slot = m_Local[Tick % RingSize];
+    bool Had = Slot.Tick == Tick;
+    if (Had && Slot.Buttons == Buttons)
+    {
+        return;
+    }
+    Slot.Tick = Tick;
+    Slot.Buttons = Buttons;
+    if (Tick > m_LocalLatest)
+    {
+        m_LocalLatest = Tick;
+    }
+    if (Had && Tick <= LiveTick)
+    {
+        m_Mispredictions += 1;
+        m_MispredictedTicks.push_back(Tick);
+        if (m_RollbackFrom == 0 || Tick < m_RollbackFrom)
+        {
+            m_RollbackFrom = Tick;
+        }
+    }
 }
 
 bool CNetplayInputs::LocalInput(uint64_t Tick, uint32_t & Buttons) const
@@ -163,7 +193,13 @@ bool CNetplayInputs::AddRemoteInput(int Port, uint64_t Tick, uint32_t Buttons)
         Confirmed += 1;
     }
 
-    const SLOT & Used = m_UsedRemote[Port][Tick % RingSize];
+    CheckUsed(Port, Tick, Buttons);
+    return true;
+}
+
+void CNetplayInputs::CheckUsed(int Port, uint64_t Tick, uint32_t Buttons)
+{
+    SLOT & Used = m_UsedRemote[Port][Tick % RingSize];
     if (Used.Tick == Tick && Used.Buttons != Buttons)
     {
         m_Mispredictions += 1;
@@ -172,8 +208,58 @@ bool CNetplayInputs::AddRemoteInput(int Port, uint64_t Tick, uint32_t Buttons)
         {
             m_RollbackFrom = Tick;
         }
+        // The replay uses the right input; a later copy of the same input
+        // must not count as a second misprediction
+        Used.Buttons = Buttons;
     }
+}
+
+bool CNetplayInputs::FindHint(int Port, uint64_t Tick, uint32_t & Buttons) const
+{
+    const SLOT & Slot = m_Hint[Port][Tick % RingSize];
+    if (Slot.Tick != Tick)
+    {
+        return false;
+    }
+    Buttons = Slot.Buttons;
     return true;
+}
+
+void CNetplayInputs::AddHint(int Port, uint64_t Tick, uint32_t Buttons)
+{
+    if (!IsRemotePort(Port))
+    {
+        return;
+    }
+    uint64_t Confirmed = m_RemoteConfirmed[Port];
+    uint32_t Known;
+    if (Tick <= Confirmed || Tick > Confirmed + RingSize / 2 || FindRemote(Port, Tick, Known))
+    {
+        return;
+    }
+    SLOT & Slot = m_Hint[Port][Tick % RingSize];
+    if (Slot.Tick == Tick && Slot.Buttons == Buttons)
+    {
+        return;
+    }
+    Slot.Tick = Tick;
+    Slot.Buttons = Buttons;
+    CheckUsed(Port, Tick, Buttons);
+}
+
+uint64_t CNetplayInputs::HintedThrough(int Port) const
+{
+    if (!IsRemotePort(Port))
+    {
+        return RemoteConfirmed(Port);
+    }
+    uint64_t Tick = m_RemoteConfirmed[Port];
+    uint32_t Buttons;
+    while (Tick - m_RemoteConfirmed[Port] < RingSize / 2 && (FindRemote(Port, Tick + 1, Buttons) || FindHint(Port, Tick + 1, Buttons)))
+    {
+        Tick += 1;
+    }
+    return Tick;
 }
 
 uint32_t CNetplayInputs::PredictRemote(int Port, uint64_t Tick) const
@@ -183,11 +269,16 @@ uint32_t CNetplayInputs::PredictRemote(int Port, uint64_t Tick) const
     {
         return Buttons;
     }
-    // Repeat the newest input received before this tick
+    if (FindHint(Port, Tick, Buttons))
+    {
+        return Buttons;
+    }
+    // Repeat the newest input received (or heard straight from the player)
+    // before this tick
     uint64_t Confirmed = m_RemoteConfirmed[Port];
     for (uint64_t Back = Tick - 1; Back > Confirmed && Tick - Back < RingSize / 2; Back--)
     {
-        if (FindRemote(Port, Back, Buttons))
+        if (FindRemote(Port, Back, Buttons) || FindHint(Port, Back, Buttons))
         {
             return Buttons;
         }

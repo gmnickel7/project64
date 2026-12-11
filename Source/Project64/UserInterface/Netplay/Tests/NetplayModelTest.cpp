@@ -221,7 +221,9 @@ static void TestInputDelay()
         Three.push_back(60);
         CHECK(SuggestedInputDelay(Three) == InputDelayDefault); // joiner to joiner: 60 ms one way
         Three.push_back(140);
-        CHECK(SuggestedInputDelay(Three) == 4); // 100 ms one way
+        CHECK(SuggestedInputDelay(Three) == InputDelayDefault); // 70 ms one way: rollback covers it
+        Three.push_back(240);
+        CHECK(SuggestedInputDelay(Three) == 5); // 120 ms one way
         Three.push_back(400);
         CHECK(SuggestedInputDelay(Three) == 5); // capped, one higher for groups
     }
@@ -229,6 +231,39 @@ static void TestInputDelay()
         std::vector<double> Two(1, 400);
         CHECK(SuggestedInputDelay(Two) == 4); // two players: capped at 4
     }
+    // Per game: the Stadium games show a press 5 ticks after reading it at
+    // the soonest, so 4 ticks of lag are left to rollback and there is no
+    // floor of 2
+    {
+        const GameTuning Stadium = TuningFor(Game_Stadium2);
+        CHECK(TuningFor(Game_Stadium1).DelayFloor == 0 && Stadium.DelayFloor == 0 && Stadium.RollbackFrames == 4);
+        CHECK(TuningFor(Game_NotStadium).DelayFloor == InputDelayDefault);
+        CHECK(SuggestedInputDelay(std::vector<double>(), Stadium) == 0);
+        CHECK(SuggestedInputDelay(std::vector<double>(1, 5), Stadium) == 0);
+        CHECK(SuggestedInputDelay(std::vector<double>(1, 63), Stadium) == 0);  // a two-home match
+        CHECK(SuggestedInputDelay(std::vector<double>(1, 110), Stadium) == 0); // 55 ms one way: 3 + 1 ticks
+        CHECK(SuggestedInputDelay(std::vector<double>(1, 150), Stadium) == 2); // 75 ms one way
+        CHECK(SuggestedInputDelay(std::vector<double>(1, 400), Stadium) == 4); // capped
+    }
+}
+
+static void TestAutoDelaySettles()
+{
+    AutoDelayState State;
+    CHECK(SettleAutoDelay(State, 2, 2, 0) == 2);
+    // One slow ping: 3 for a moment, then back to 2 -> no change
+    CHECK(SettleAutoDelay(State, 3, 2, 1000) == 2);
+    CHECK(SettleAutoDelay(State, 3, 2, 2000) == 2);
+    CHECK(SettleAutoDelay(State, 2, 2, 2500) == 2);
+    CHECK(SettleAutoDelay(State, 3, 2, 3000) == 2);
+    CHECK(SettleAutoDelay(State, 3, 2, 6000) == 2); // held 3 s only
+    CHECK(SettleAutoDelay(State, 3, 2, 7000) == 3); // held 4 s: take it
+    CHECK(SettleAutoDelay(State, 3, 3, 7100) == 3);
+    // A new value starts its own wait
+    CHECK(SettleAutoDelay(State, 4, 3, 8000) == 3);
+    CHECK(SettleAutoDelay(State, 5, 3, 11000) == 3);
+    CHECK(SettleAutoDelay(State, 5, 3, 14000) == 3);
+    CHECK(SettleAutoDelay(State, 5, 3, 15000) == 5);
 }
 
 static void TestLobbyState()
@@ -492,6 +527,7 @@ int main()
     TestCompatibility();
     TestOverrides();
     TestInputDelay();
+    TestAutoDelaySettles();
     TestLobbyState();
     TestCombineJoiners();
     TestLobbyLayout();

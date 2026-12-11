@@ -23,6 +23,27 @@ public:
     virtual void OnFrameShown()
     {
     }
+    // True when the frame the game has just finished is to be put on screen
+    // at the start of the VI refresh, before OnViRefresh (which waits for
+    // the next tick's time): netplay, so a button press shows sooner
+    virtual bool ShowsFrameEarly() const
+    {
+        return false;
+    }
+    // With ShowsFrameEarly: whether that frame is left undrawn (a replay)
+    virtual bool NextFrameHidden() const
+    {
+        return false;
+    }
+    // With ShowsFrameEarly, just before a frame is put on screen: the driver
+    // may wait a moment so frames come at an even pace
+    virtual void WaitToPresent()
+    {
+    }
+    // A frame was put on screen (BeforeViRefresh: ahead of OnViRefresh)
+    virtual void OnFramePresented(bool /*BeforeViRefresh*/)
+    {
+    }
     // True when the driver paces live ticks itself (netplay), so Project64's
     // own speed limiter must not wait as well
     virtual bool PacesFrames() const

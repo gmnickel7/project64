@@ -9,6 +9,8 @@
 #include <Project64-audio/AudioSettings.h>
 #include <Project64-audio/AudioMain.h>
 #include <Project64-audio/trace.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 SoundDriverBase::SoundDriverBase() :
@@ -19,8 +21,18 @@ SoundDriverBase::SoundDriverBase() :
     m_AI_DMASecondaryBytes(0),
     m_CurrentReadLoc(0),
     m_CurrentWriteLoc(0),
-    m_BufferRemaining(0)
+    m_BufferRemaining(0),
+    m_Frequency(0),
+    m_SegmentBytes(0),
+    m_NetFraction(0),
+    m_NetHaveLast(false),
+    m_NetLowBytes(0),
+    m_NetMode(false),
+    m_NetDroppedBytes(0),
+    m_NetUnderruns(0),
+    m_NetPushes(0)
 {
+    m_NetLast[0] = m_NetLast[1] = 0;
     memset(&m_Buffer, 0, sizeof(m_Buffer));
 }
 
@@ -38,11 +50,148 @@ void SoundDriverBase::AI_SetFrequency(uint32_t Frequency, uint32_t BufferSize)
         m_MaxBufferSize = MAX_SIZE;
     }
     m_CurrentReadLoc = m_CurrentWriteLoc = m_BufferRemaining = 0;
+    m_Frequency = Frequency;
+    m_SegmentBytes = BufferSize * 2;
+    m_NetFraction = 0;
+    m_NetHaveLast = false;
+    m_NetMode = false;
+}
+
+void SoundDriverBase::SetNetplayMode(bool Netplay)
+{
+    // Called with m_CS held. Netplay keeps more room in the ring (a game
+    // may hand over 50 ms of sound at a time and nothing may ever wait for
+    // room), so switching empties it.
+    if (m_NetMode == Netplay)
+    {
+        return;
+    }
+    m_NetMode = Netplay;
+    m_AI_DMAPrimaryBytes = m_AI_DMASecondaryBytes = 0;
+    m_AI_DMAPrimaryBuffer = m_AI_DMASecondaryBuffer = nullptr;
+    m_CurrentReadLoc = m_CurrentWriteLoc = m_BufferRemaining = 0;
+    m_MaxBufferSize = m_SegmentBytes * (Netplay ? 16 : 4);
+    if (m_MaxBufferSize > MAX_SIZE || m_MaxBufferSize == 0)
+    {
+        m_MaxBufferSize = MAX_SIZE;
+    }
+    m_NetFraction = 0;
+    m_NetHaveLast = false;
+    m_NetLowBytes = 0;
+}
+
+void SoundDriverBase::NetplayPush(const uint8_t * start, uint32_t length)
+{
+    CGuard guard(m_CS);
+    if (m_Frequency == 0 || m_SegmentBytes == 0)
+    {
+        return;
+    }
+    SetNetplayMode(true);
+    m_NetPushes += 1;
+
+    // Aim: one and a half of the sound card's bites still waiting when new
+    // sound arrives (the lowest point), so it doesn't run dry between two
+    // arrivals and nothing waits longer than it must
+    const uint32_t Target = (m_SegmentBytes + m_SegmentBytes / 2) & ~3u;
+    const uint32_t Limit = m_MaxBufferSize - 4;
+    if (m_BufferRemaining == 0)
+    {
+        // First sound, or the sound card ran dry (the game stopped for a
+        // moment): one clean gap, then start again at the target
+        if (m_NetPushes > 1)
+        {
+            m_NetUnderruns += 1;
+        }
+        m_NetLowBytes = (double)Target;
+        while (m_BufferRemaining < Target)
+        {
+            *(uint32_t *)(m_Buffer + m_CurrentWriteLoc) = 0;
+            m_CurrentWriteLoc = (m_CurrentWriteLoc + 4) % m_MaxBufferSize;
+            m_BufferRemaining += 4;
+        }
+    }
+    else if (m_BufferRemaining > Target + m_SegmentBytes * 4)
+    {
+        // Far too much waiting (the game ran fast to catch up, or the sound
+        // card stalled): throw the oldest away
+        uint32_t Drop = (m_BufferRemaining - Target) & ~3u;
+        m_CurrentReadLoc = (m_CurrentReadLoc + Drop) % m_MaxBufferSize;
+        m_BufferRemaining -= Drop;
+        m_NetDroppedBytes += Drop;
+        m_NetLowBytes = (double)Target;
+    }
+    m_NetLowBytes += ((double)m_BufferRemaining - m_NetLowBytes) * 0.05;
+    // Too much waiting: play a little faster (fewer frames out for the
+    // frames in); too little: a little slower. The error is worked off
+    // over about a second.
+    double Adjust = (m_NetLowBytes - (double)Target) / ((double)m_Frequency * 4.0);
+    Adjust = Adjust > 0.015 ? 0.015 : (Adjust < -0.015 ? -0.015 : Adjust);
+    const double Step = 1.0 + Adjust; // input frames per output frame
+
+    // Linear resampling. N64 sound in memory has the two channels of a
+    // frame swapped compared with what the sound card takes.
+    const int16_t * In = (const int16_t *)start;
+    uint32_t Frames = (length & ~3u) / 4;
+    for (uint32_t i = 0; i < Frames; i++)
+    {
+        int16_t Now[2] = {In[i * 2 + 1], In[i * 2]};
+        if (!m_NetHaveLast)
+        {
+            m_NetLast[0] = Now[0];
+            m_NetLast[1] = Now[1];
+            m_NetHaveLast = true;
+        }
+        while (m_NetFraction < 1.0)
+        {
+            if (m_BufferRemaining + 4 > Limit)
+            {
+                m_NetDroppedBytes += 4;
+            }
+            else
+            {
+                int16_t * Out = (int16_t *)(m_Buffer + m_CurrentWriteLoc);
+                Out[0] = (int16_t)((double)m_NetLast[0] + ((double)Now[0] - (double)m_NetLast[0]) * m_NetFraction);
+                Out[1] = (int16_t)((double)m_NetLast[1] + ((double)Now[1] - (double)m_NetLast[1]) * m_NetFraction);
+                m_CurrentWriteLoc = (m_CurrentWriteLoc + 4) % m_MaxBufferSize;
+                m_BufferRemaining += 4;
+            }
+            m_NetFraction += Step;
+        }
+        m_NetFraction -= 1.0;
+        m_NetLast[0] = Now[0];
+        m_NetLast[1] = Now[1];
+    }
+
+    // PJ64_NETPLAY_AUDIO_LOG=file: a line every 10 s or so, for tests
+    static const char * LogPath = getenv("PJ64_NETPLAY_AUDIO_LOG");
+    if (LogPath != nullptr && LogPath[0] != '\0' && (m_NetPushes % 300) == 0)
+    {
+        FILE * Log = fopen(LogPath, "a");
+        if (Log != nullptr)
+        {
+            double MsPerByte = 1000.0 / ((double)m_Frequency * 4.0);
+            fprintf(Log, "pushes %u, gaps %u, thrown away %.0f ms, waiting at the low point %.1f ms (aim %.1f), now %.1f ms, speed %+.2f%%, chunk %.1f ms\n", m_NetPushes, m_NetUnderruns,
+                    (double)m_NetDroppedBytes * MsPerByte, m_NetLowBytes * MsPerByte, (double)Target * MsPerByte, (double)m_BufferRemaining * MsPerByte, Adjust * 100.0, (double)(length & ~3u) * MsPerByte);
+            fclose(Log);
+        }
+    }
 }
 
 void SoundDriverBase::AI_LenChanged(uint8_t *start, uint32_t length)
 {
     WriteTrace(TraceAudioDriver, TraceDebug, "Start");
+    if (g_settings->NetplayActive())
+    {
+        NetplayPush(start, length);
+        WriteTrace(TraceAudioDriver, TraceDebug, "Done (netplay)");
+        return;
+    }
+    if (m_NetMode)
+    {
+        CGuard guard(m_CS);
+        SetNetplayMode(false);
+    }
 
     // Bleed off some of this buffer to smooth out audio
     if (g_settings->SyncAudio() || !g_settings->FullSpeed())

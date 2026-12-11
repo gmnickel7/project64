@@ -84,6 +84,10 @@ EXPORT void CALL AiDacrateChanged(int SystemType)
         return;
     }
 
+    if (g_settings != nullptr)
+    {
+        g_settings->ReadSettings(); // a netplay match may have started since the plugin loaded
+    }
     if (g_SoundDriver && g_Dacrate != *g_AudioInfo.AI_DACRATE_REG)
     {
         g_Dacrate = *g_AudioInfo.AI_DACRATE_REG & 0x00003FFF;

@@ -465,7 +465,7 @@ void NetplayApplySessionSettings(const NetplayGameFile & Game, const std::vector
     for (size_t i = 0; i < Host.size(); i++)
     {
         const NetplayGameSetting * Setting = FindGameSetting(Host[i].Key);
-        if (Setting == nullptr)
+        if (Setting == nullptr || !Host[i].HasRaw)
         {
             continue;
         }

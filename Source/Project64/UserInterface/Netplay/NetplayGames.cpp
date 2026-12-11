@@ -576,6 +576,10 @@ void NetplayApplyPictureSetting()
         {"POKEMON%20STADIUM", "frameBufferEmulation\\nativeResFactor", Picture},
         {"POKEMON%20STADIUM", "frameBufferEmulation\\copyToRDRAM", "0"},
         {"POKEMON%20STADIUM", "frameBufferEmulation\\copyDepthToRDRAM", "0"},
+        // v2.1, Pokemon Puzzle League: the lobby (GfxSync) needs the copies
+        // off. Not yet checked on a PC that the picture is right without them.
+        {"PUZZLE%20LEAGUE%20N64", "frameBufferEmulation\\copyToRDRAM", "0"},
+        {"PUZZLE%20LEAGUE%20N64", "frameBufferEmulation\\copyDepthToRDRAM", "0"},
     };
     for (size_t i = 0; i < sizeof(Values) / sizeof(Values[0]); i++)
     {

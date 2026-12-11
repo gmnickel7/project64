@@ -507,6 +507,9 @@ void CNetplayLobbyDlg::StartNetwork()
     if (m_IsHost)
     {
         m_Session.reset(new CNetplaySession(CNetplaySession::Role_Host));
+        // A two-player game (Pokemon Puzzle League) takes one joiner; a
+        // second is told the lobby is full
+        m_Session->SetMaxJoiners(Netplay::MaxPlayersForGame(m_Game.Game) - 1);
         m_Session->Link().SetHideAddress(Hide);
         m_ServerNote.clear();
         // Reopening after Player 2 left keeps the same code, if the server
@@ -817,7 +820,7 @@ void CNetplayLobbyDlg::ShowConnectCode()
         }
         std::string Left = !m_LeftNote.empty() && ::GetTickCount() - m_LeftNoteAt < 5000 ? m_LeftNote : std::string();
         m_LeftNote.clear();
-        SetBanner(Left + "Send the other players (up to 3) the code " + m_Code + ". (Someone on your own home network can also use " + m_DirectAddress + ".)");
+        SetBanner(Left + (Netplay::MaxPlayersForGame(m_Game.Game) == 2 ? "Send the other player the code " : "Send the other players (up to 3) the code ") + m_Code + ". (Someone on your own home network can also use " + m_DirectAddress + ".)");
     }
     std::string Problem = m_Session->Link().ServerProblem();
     if (!Problem.empty() && Problem != m_ServerNote)

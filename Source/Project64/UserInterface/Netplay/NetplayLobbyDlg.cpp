@@ -988,11 +988,6 @@ void CNetplayLobbyDlg::Launch()
     bool BootSkip = m_Game.Game == Netplay::Game_Stadium2 && m_Game.Header.CountryCode == 'E';
     m_Session->SetBootSkip(BootSkip);
     NetplayLog("lobby: boot script to the mode menu %s", BootSkip ? "on" : "off (not Pokemon Stadium 2 US)");
-    // Run-ahead is a per-game value every player's lobby works out from the
-    // shared game and the host's delay, so all machines agree
-    const int RunAhead = Netplay::RunAheadFor(Netplay::TuningFor(m_Game.Game), m_InputDelay);
-    m_Session->SetRunAhead((uint32_t)RunAhead);
-    NetplayLog("lobby: run-ahead %d ticks", RunAhead);
     CNetplaySession::SetActive(m_Session);
     m_Result.Play = true;
     m_Result.IsHost = m_IsHost;

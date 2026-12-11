@@ -1390,8 +1390,8 @@ struct ChaosCase
 
 static void RunChaos(const ChaosCase & Case)
 {
-    // NETPLAY_TEST_DELAY=n: every chaos, fuzz and smooth case runs with that
-    // input delay (0 with PJ64_NETPLAY_RUNAHEAD set: run-ahead everywhere)
+    // NETPLAY_TEST_DELAY=n: every chaos and fuzz case runs with that input
+    // delay (the Stadium games play at 0)
     ChaosCase c = Case;
     if (getenv("NETPLAY_TEST_DELAY") != nullptr)
     {

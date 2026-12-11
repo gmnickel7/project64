@@ -668,7 +668,7 @@ void SessionOverrides::Restore(std::vector<SyncedSetting> & Local)
 
 GameTuning TuningFor(StadiumGame Game)
 {
-    GameTuning Tuning = {InputDelayDefault, 3, 0};
+    GameTuning Tuning = {InputDelayDefault, 3};
     switch (Game)
     {
     case Game_Stadium1:
@@ -678,8 +678,6 @@ GameTuning TuningFor(StadiumGame Game)
         // after reading it, never sooner than 5. A rollback of up to 4
         // ticks is therefore never seen, and on ordinary home links that
         // covers all of the network lag: no input delay, as on a console.
-        // Run-ahead would make the game react sooner than a console does,
-        // so it stays off unless asked for (PJ64_NETPLAY_RUNAHEAD).
         Tuning.DelayFloor = 0;
         Tuning.RollbackFrames = 4;
         break;
@@ -687,11 +685,6 @@ GameTuning TuningFor(StadiumGame Game)
         break;
     }
     return Tuning;
-}
-
-int RunAheadFor(const GameTuning & Tuning, int InputDelay)
-{
-    return InputDelay == 0 && Tuning.RunAhead > 0 ? Tuning.RunAhead : 0;
 }
 
 int SuggestedInputDelay(const std::vector<double> & JoinerPingsMs)

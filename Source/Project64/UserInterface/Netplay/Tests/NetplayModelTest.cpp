@@ -236,7 +236,7 @@ static void TestInputDelay()
     // floor of 2
     {
         const GameTuning Stadium = TuningFor(Game_Stadium2);
-        CHECK(TuningFor(Game_Stadium1).DelayFloor == 0 && Stadium.DelayFloor == 0 && Stadium.RollbackFrames == 4 && Stadium.RunAhead == 0);
+        CHECK(TuningFor(Game_Stadium1).DelayFloor == 0 && Stadium.DelayFloor == 0 && Stadium.RollbackFrames == 4);
         CHECK(TuningFor(Game_NotStadium).DelayFloor == InputDelayDefault);
         CHECK(SuggestedInputDelay(std::vector<double>(), Stadium) == 0);
         CHECK(SuggestedInputDelay(std::vector<double>(1, 5), Stadium) == 0);
@@ -244,10 +244,6 @@ static void TestInputDelay()
         CHECK(SuggestedInputDelay(std::vector<double>(1, 110), Stadium) == 0); // 55 ms one way: 3 + 1 ticks
         CHECK(SuggestedInputDelay(std::vector<double>(1, 150), Stadium) == 2); // 75 ms one way
         CHECK(SuggestedInputDelay(std::vector<double>(1, 400), Stadium) == 4); // capped
-        CHECK(RunAheadFor(Stadium, 0) == 0);
-        GameTuning Ahead = Stadium;
-        Ahead.RunAhead = 2;
-        CHECK(RunAheadFor(Ahead, 0) == 2 && RunAheadFor(Ahead, 1) == 0);
     }
 }
 

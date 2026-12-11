@@ -4,15 +4,22 @@
 #include <algorithm>
 #include <string.h>
 
-CNetplayInputs::CNetplayInputs(int LocalPort, uint32_t InputDelay, int Players) :
+CNetplayInputs::CNetplayInputs(int LocalPort, uint32_t InputDelay, int Players, uint32_t RunAhead) :
     m_LocalPort(0),
     m_Players(Players < 2 ? 2 : (Players > MaxPlayers ? MaxPlayers : Players)),
     m_Delay(InputDelay),
+    m_RunAhead(InputDelay != 0 ? 0 : (RunAhead > (uint32_t)MaxRunAhead ? (uint32_t)MaxRunAhead : RunAhead)),
     m_LocalLatest(0),
     m_RollbackFrom(0),
     m_Mispredictions(0),
-    m_Local(RingSize)
+    m_Local(RingSize),
+    m_UsedLocal(RingSize)
 {
+    for (size_t i = 0; i < RingSize; i++)
+    {
+        m_UsedLocal[i].Tick = UINT64_MAX;
+        m_UsedLocal[i].Buttons = 0;
+    }
     m_LocalPort = LocalPort < 0 ? 0 : (LocalPort >= m_Players ? m_Players - 1 : LocalPort);
     for (size_t i = 0; i < RingSize; i++)
     {
@@ -55,17 +62,41 @@ CNetplayInputs::CNetplayInputs(int LocalPort, uint32_t InputDelay, int Players) 
 
 uint64_t CNetplayInputs::AddLocalInput(uint64_t Tick, uint32_t Buttons)
 {
-    uint64_t Target = Tick + m_Delay;
+    if (Tick + m_Delay <= m_RunAhead)
+    {
+        return 0; // run-ahead: before the first tick
+    }
+    uint64_t Target = Tick + m_Delay - m_RunAhead;
     if (Target <= m_LocalLatest)
     {
-        return Target; // a blank warm-up tick (delay 0 or 1)
+        return Target; // a blank warm-up tick (delay 0 or 1, or run-ahead)
     }
     // Ticks are added in order, so Target == m_LocalLatest + 1
     SLOT & Slot = m_Local[Target % RingSize];
     Slot.Tick = Target;
     Slot.Buttons = Buttons;
     m_LocalLatest = Target;
+    if (m_RunAhead != 0)
+    {
+        // The tick already ran, with a guess
+        SLOT & Used = m_UsedLocal[Target % RingSize];
+        if (Used.Tick == Target && Used.Buttons != Buttons)
+        {
+            Used.Buttons = Buttons;
+            Mispredicted(Target);
+        }
+    }
     return Target;
+}
+
+void CNetplayInputs::Mispredicted(uint64_t Tick)
+{
+    m_Mispredictions += 1;
+    m_MispredictedTicks.push_back(Tick);
+    if (m_RollbackFrom == 0 || Tick < m_RollbackFrom)
+    {
+        m_RollbackFrom = Tick;
+    }
 }
 
 void CNetplayInputs::OverrideLocal(uint64_t Tick, uint32_t Buttons, uint64_t LiveTick)
@@ -86,14 +117,16 @@ void CNetplayInputs::OverrideLocal(uint64_t Tick, uint32_t Buttons, uint64_t Liv
     {
         m_LocalLatest = Tick;
     }
-    if (Had && Tick <= LiveTick)
+    // Run-ahead: a tick with no input of ours yet may have run with a guess
+    SLOT & Used = m_UsedLocal[Tick % RingSize];
+    bool Guessed = !Had && m_RunAhead != 0 && Used.Tick == Tick && Used.Buttons != Buttons;
+    if (Used.Tick == Tick)
     {
-        m_Mispredictions += 1;
-        m_MispredictedTicks.push_back(Tick);
-        if (m_RollbackFrom == 0 || Tick < m_RollbackFrom)
-        {
-            m_RollbackFrom = Tick;
-        }
+        Used.Buttons = Buttons;
+    }
+    if ((Had || Guessed) && Tick <= LiveTick)
+    {
+        Mispredicted(Tick);
     }
 }
 
@@ -294,7 +327,17 @@ void CNetplayInputs::InputsForTick(uint64_t Tick, uint32_t Buttons[4])
         Buttons[Port] = 0;
         if (Port == m_LocalPort)
         {
-            LocalInput(Tick, Buttons[Port]);
+            if (!LocalInput(Tick, Buttons[Port]) && m_RunAhead != 0 && Tick > m_LocalLatest)
+            {
+                // Run-ahead: not read yet; the newest reading, repeated
+                LocalInput(m_LocalLatest, Buttons[Port]);
+            }
+            if (m_RunAhead != 0)
+            {
+                SLOT & Used = m_UsedLocal[Tick % RingSize];
+                Used.Tick = Tick;
+                Used.Buttons = Buttons[Port];
+            }
         }
         else if (IsRemotePort(Port))
         {

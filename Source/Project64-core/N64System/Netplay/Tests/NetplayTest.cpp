@@ -1388,8 +1388,15 @@ struct ChaosCase
     double MaxGapMs;     // paced: longest pause allowed for anyone whose own PC doesn't freeze (0: no check)
 };
 
-static void RunChaos(const ChaosCase & c)
+static void RunChaos(const ChaosCase & Case)
 {
+    // NETPLAY_TEST_DELAY=n: every chaos, fuzz and smooth case runs with that
+    // input delay (0 with PJ64_NETPLAY_RUNAHEAD set: run-ahead everywhere)
+    ChaosCase c = Case;
+    if (getenv("NETPLAY_TEST_DELAY") != nullptr)
+    {
+        c.Delay = (uint32_t)atoi(getenv("NETPLAY_TEST_DELAY"));
+    }
     printf("Chaos, %d players: %s (delay %u, %llu ticks%s)\n", c.Players, c.Name, c.Delay, (unsigned long long)c.Ticks, c.Paced ? ", real time" : "");
     Group g;
     if (!ConnectGroup(g, c.Players, c.Delay, 0, 0, 0))

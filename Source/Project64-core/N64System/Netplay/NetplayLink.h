@@ -73,6 +73,8 @@ public:
     // a join by address
     std::string MatchCode();
     std::string ServerProblem();
+    // The connect-code server this link used; false for a link by address
+    bool ServerAddress(NetAddress & Out);
     // Sends a goodbye (best effort) and closes the socket
     void Close(const std::string & Reason);
 

@@ -1526,7 +1526,8 @@ void CNetplayLink::HandleDecrypted(const uint8_t * Data, size_t Size)
     case Pkt_Bye:
     {
         std::string Reason = r.Str();
-        CloseLocked(Reason.empty() ? std::string("The other player left.") : "The other player left: " + Reason, false);
+        // (a plain goodbye has nothing more to say)
+        CloseLocked(Reason.empty() || Reason == "left" || Reason == "left the game" ? std::string("The other player left.") : "The other player left: " + Reason, false);
         break;
     }
     }

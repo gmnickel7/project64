@@ -32,6 +32,9 @@ public:
     virtual void AppInitDone(void) = 0;
     virtual bool ProcessGuiMessages(void) const = 0;
     virtual void ChangeFullScreen(void) const = 0;
+    // Back to a window if the game is in full screen (netplay: the match
+    // ended and the player needs the window to read why and close it)
+    virtual void ExitFullScreen(void) const = 0;
 };
 
 extern CNotification * g_Notify;

@@ -469,8 +469,14 @@ void CNetplayLobbyDlg::PeerInfoArrived(const NetplayPeerInfo & Info)
         {
             Settings += (i == 0 ? "" : ", ") + m_Peer.Settings[i].Key + "=" + m_Peer.Settings[i].Value;
         }
-        NetplayLog("lobby: other player %s, version %s, graphics %s, game %s (%08X-%08X), settings: %s", m_Peer.Nickname.c_str(), m_Peer.EmulatorVersion.c_str(),
-                   m_Peer.GfxPlugin.c_str(), m_Peer.RomName.c_str(), m_Peer.RomCrc1, m_Peer.RomCrc2, Settings.c_str());
+        std::string Line = stdstr_f("lobby: other player %s, version %s, graphics %s, game %s (%08X-%08X), settings: %s", m_Peer.Nickname.c_str(), m_Peer.EmulatorVersion.c_str(),
+                                    m_Peer.GfxPlugin.c_str(), m_Peer.RomName.c_str(), m_Peer.RomCrc1, m_Peer.RomCrc2, Settings.c_str());
+        // The info can arrive again (a resend); log it once
+        if (m_LoggedInfo != Line)
+        {
+            m_LoggedInfo = Line;
+            NetplayLog("%s", Line.c_str());
+        }
     }
     if (m_IsHost)
     {

@@ -133,6 +133,9 @@ private:
 
     DeviceNotification m_DeviceNotification;
     DEVICE_MAP m_Devices;
+    // Pads whose model id is already in m_Devices (a second pad of the same
+    // model): kept open so a device change doesn't reopen them
+    std::map<SDL_JoystickID, SDL_Joystick *> m_ExtraPads;
     CriticalSection m_DeviceCS;
     HINSTANCE m_hinst;
     HWND m_hWnd;

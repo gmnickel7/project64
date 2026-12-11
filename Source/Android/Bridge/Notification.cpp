@@ -142,6 +142,10 @@ bool CNotificationImp::ProcessGuiMessages(void) const
     return false;
 }
 
+void CNotificationImp::ExitFullScreen(void) const
+{
+}
+
 void CNotificationImp::ChangeFullScreen(void) const
 {
 }

@@ -558,7 +558,8 @@ void CNetplayLobbyDlg::PeerLeft(const std::string & Reason)
         m_Peer = Netplay::CompatInfo();
         StartNetwork();
         GetDlgItem(IDC_NP_LOBBY_CODE).SetWindowText(stdstr(m_Code).ToUTF16().c_str());
-        SetBanner(Reason.find("left the lobby") != std::string::npos ? Name + " left. Waiting for Player 2 again." : Name + " is gone (" + Reason + "). Waiting for Player 2 again.");
+        m_LeftNote = Reason.find("left the lobby") != std::string::npos ? Name + " left. " : Name + " is gone (" + Reason + "). ";
+        SetBanner(m_LeftNote + "Waiting for Player 2 again.");
         return;
     }
     m_NetworkFailed = true;
@@ -619,7 +620,9 @@ void CNetplayLobbyDlg::ShowConnectCode()
                 fclose(File);
             }
         }
-        SetBanner("Send Player 2 the code " + m_Code + ". (Someone on your own home network can also use " + m_DirectAddress + ".)");
+        // After a player left, say so first: this banner comes right after
+        SetBanner(m_LeftNote + "Send Player 2 the code " + m_Code + ". (Someone on your own home network can also use " + m_DirectAddress + ".)");
+        m_LeftNote.clear();
     }
     std::string Problem = m_Session->Link().ServerProblem();
     if (!Problem.empty() && Problem != m_ServerNote)
@@ -835,7 +838,7 @@ void CNetplayLobbyDlg::ReadyBanner()
     }
     if (m_IsHost)
     {
-        SetBanner(Netplay::CanStartGame(m_State) ? "Both players are ready. Press Start." : (m_State.LocalReady ? "Waiting for Player 2 to press Ready." : "Player 2 can play. Press Ready, then Start when they are ready too."));
+        SetBanner(Netplay::CanStartGame(m_State) ? "Both players are ready. Press Start." : (m_State.LocalReady ? "Waiting for Player 2 to press Ready." : (m_State.PeerReady ? "Player 2 is ready. Press Ready, then Start." : "Player 2 can play. Press Ready, then Start when they are ready too.")));
     }
     else
     {

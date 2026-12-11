@@ -302,6 +302,7 @@ private:
     void OnLeave(UINT Code, int Id, CWindow Control);
     void OnReady(UINT Code, int Id, CWindow Control);
     void OnStart(UINT Code, int Id, CWindow Control);
+    void ReadyBanner();
     void OnController(UINT Code, int Id, CWindow Control);
     void ReturnToStart(const std::string & Message);
     void OnDelayChange(UINT Code, int Id, CWindow Control);

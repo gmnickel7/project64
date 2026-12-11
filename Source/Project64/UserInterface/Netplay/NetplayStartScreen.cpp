@@ -697,7 +697,7 @@ void CNetplayJoinDlg::OnOk(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)
     Netplay::JoinTarget Target = Netplay::ParseJoinText(Typed);
     if (Target.What == Netplay::JoinTarget::Invalid)
     {
-        GetDlgItem(IDC_NP_JOIN_HINT).SetWindowText(L"That isn't a code. Codes look like PKMN-4821.");
+        GetDlgItem(IDC_NP_JOIN_HINT).SetWindowText(L"That isn't a code or an address. Codes look like PKMN-4821.");
         GetDlgItem(IDC_NP_JOIN_CODE).SetFocus();
         return;
     }

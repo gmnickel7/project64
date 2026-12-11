@@ -201,6 +201,8 @@ void CNetplayStartScreen::SetStatus(const std::string & Text)
 {
     // With nothing to report, the space says how a match starts
     static const char * const Idle = "Host opens a lobby and gives you a connect code to send to your friends. Join takes a friend's code. Up to 4 players, everyone with the same game file.";
+    // (quieter than a real message, so a problem stands out when one shows)
+    NetplayTheme::SetTextColour(m_hWnd, IDC_NP_START_STATUS, Text.empty() ? NetplayTheme::Colour_Muted : NetplayTheme::Colour_Count);
     GetDlgItem(IDC_NP_START_STATUS).SetWindowText(stdstr(Text.empty() ? std::string(Idle) : Text).ToUTF16().c_str());
 }
 

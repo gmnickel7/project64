@@ -71,5 +71,8 @@ std::string NetplayAutoMode();
 // lobby, game) opens far off-screen and never takes focus, so test runs on a
 // PC someone is using stay out of sight. Window positions are not saved.
 bool NetplayTestOffscreen();
+// A netplay match is starting and this player wants it in full screen
+// (Netplay_FullScreen, on by default; never for unattended test copies)
+bool NetplayStartsFullScreen();
 // Moves a window off-screen when that switch is on
 void NetplayMoveOffscreen(HWND Window);

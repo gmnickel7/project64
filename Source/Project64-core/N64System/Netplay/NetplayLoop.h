@@ -149,6 +149,11 @@ public:
     {
         return m_HashesMatched;
     }
+    // Joiner, 3-4 players: direct packets received from that player's port
+    uint64_t MeshPackets(int Port) const
+    {
+        return Port >= 0 && Port < NetplayInputPacket::MaxPorts ? m_MeshHints[Port] : 0;
+    }
     uint64_t ConfirmedTick() const
     {
         return m_Inputs.Confirmed();
@@ -221,6 +226,8 @@ private:
     };
 
     void Receive();
+    void ReceiveMesh();
+    void SendMesh();
     void SendInputs();
     void ForwardIfNeeded();
     bool WaitForRemote();
@@ -265,6 +272,10 @@ private:
     bool m_HeardInputs;    // input packets received from every peer (false while booting)
     bool m_ForwardPending; // host: inputs arrived that the other joiners don't have yet
     int m_DroppedPlayers = 0;
+    // Joiner, 3-4 players: direct links to the other joiners, by port
+    uint64_t m_MeshAck[NetplayInputPacket::MaxPorts] = {0, 0, 0, 0};   // that player has our inputs up to here
+    uint64_t m_MeshHints[NetplayInputPacket::MaxPorts] = {0, 0, 0, 0}; // direct packets received from that player
+    bool m_MeshLogged[NetplayInputPacket::MaxPorts] = {false, false, false, false};
     double m_LastSendUs;
 
     // Pacing and time sync

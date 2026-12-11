@@ -260,6 +260,32 @@ public:
     // Joiner: waits for the host's save. False on timeout or a closed link.
     bool ReceiveSave(std::vector<uint8_t> & Image, int TimeoutMs, std::string & Error);
 
+    // ---- Direct links between joiners (3-4 players) ----
+    // At the start the host gives each pair of joiners the other's address
+    // and a shared key (Msg_Mesh). A joiner then sends its own inputs
+    // straight to the others as well, so they hear them one hop sooner;
+    // only the copy forwarded by the host confirms a tick (see
+    // CNetplayInputs::AddHint), so a lost or blocked direct packet costs
+    // nothing but that head start. Players who joined through the relay
+    // ("Hide my IP") get no direct links. PJ64_NETPLAY_MESH=0 on the host
+    // turns it off.
+    size_t MeshPeerCount() const
+    {
+        return m_Mesh.size();
+    }
+    int MeshPeerPort(size_t Index) const
+    {
+        return m_Mesh[Index].Port;
+    }
+    // Packets that arrived from that player so far
+    uint64_t MeshPeerPackets(size_t Index) const
+    {
+        return m_Mesh[Index].Received;
+    }
+    void SendMesh(size_t Index, const std::vector<uint8_t> & Plain);
+    // Next direct packet from another joiner (already opened and checked)
+    bool ReceiveMesh(int & FromPort, std::vector<uint8_t> & Plain);
+
     void SendInputPacket(size_t Peer, const NetplayInputPacket & Packet);
     // Next input packet waiting from any peer, if any. Also handles reliable
     // messages (a goodbye closes that link).
@@ -293,7 +319,18 @@ private:
         Msg_Input = 8,       // unreliable
         Msg_Roster = 9,      // host to joiners
         Msg_PlayerLeft = 10, // host to joiners, in the game: a player is out, the rest play on
+        Msg_Mesh = 11,       // host to joiners, at the start: the other joiners' addresses and keys
     };
+
+    struct MESH_PEER
+    {
+        int Port = 0;
+        NetAddress Address;
+        uint8_t Key[32] = {0};
+        uint64_t SendSeq = 0;
+        uint64_t Received = 0;
+    };
+    void SendMeshInfo();
 
     struct SLOT
     {
@@ -341,6 +378,7 @@ private:
     std::vector<GAME_PEER> m_GamePeers;
     size_t m_NextPeer;              // round robin for ReceiveInputPacket
     std::vector<int> m_PlayersLeft; // joiner: ports from Msg_PlayerLeft not yet taken
+    std::vector<MESH_PEER> m_Mesh;  // joiner: direct links to the other joiners
 
     // Save transfer (joiner side)
     bool m_SaveBegun;

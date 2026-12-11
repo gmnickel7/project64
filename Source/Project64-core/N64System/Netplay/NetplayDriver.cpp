@@ -380,6 +380,8 @@ void CNetplayDriver::SessionEnded(const std::string & Text)
 {
     // The status bar cuts long text, so the instruction comes first
     std::string Message = "Close this window to play again. " + Text;
+    // Full screen has no window to close and hides the status bar
+    g_Notify->ExitFullScreen();
     g_Notify->DisplayMessage(0, Message.c_str());
     // An online game can't go on alone: pause it, and the player closes it.
     // The pause shows this message instead of "CPU paused".
@@ -396,15 +398,16 @@ void CNetplayDriver::LogLine(const std::string & Line)
     }
     // The important ones go to the events log too; stalls only when a
     // player would notice (a quarter second or more)
-    static const char * const Kinds[] = {"start,", "connected,", "ended,", "desync,", "save,", "secure,", "closed,", "stats,"};
+    static const char * const Kinds[] = {"start,", "connected,", "ended,", "desync,", "save,", "secure,", "closed,", "stats,", "player-left,", "smooth,"};
     bool Keep = false;
     for (size_t i = 0; i < sizeof(Kinds) / sizeof(Kinds[0]) && !Keep; i++)
     {
         Keep = Line.compare(0, strlen(Kinds[i]), Kinds[i]) == 0;
     }
-    if (!Keep && Line.compare(0, 6, "stall,") == 0)
+    // A hitch on this PC of a quarter second or more (who froze everyone)
+    if (!Keep && (Line.compare(0, 6, "stall,") == 0 || Line.compare(0, 9, "slowtick,") == 0))
     {
-        size_t Comma = Line.find(',', 6);
+        size_t Comma = Line.find(',', Line.find(',') + 1);
         Keep = Comma != std::string::npos && atof(Line.c_str() + Comma + 1) >= 250.0;
     }
     if (Keep)

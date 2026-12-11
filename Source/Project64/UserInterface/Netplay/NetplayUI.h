@@ -359,6 +359,12 @@ private:
     // until the host picks a value by hand (off in unattended test runs, or
     // with PJ64_NETPLAY_DELAY_AUTO=0)
     bool m_DelayAuto = true;
+    // Host: the automatic delay only moves once a new suggestion has held
+    // for a few seconds (one slow ping made it flip between 2 and 3)
+    Netplay::AutoDelayState m_AutoDelay;
+    // The last settings line logged per player, so a resent one isn't
+    // logged again
+    std::string m_LoggedInfo[Netplay::MaxPlayers];
     std::shared_ptr<CNetplaySession> m_Session;
     bool m_NetworkFailed = false;
     bool m_PopupOpen = false;

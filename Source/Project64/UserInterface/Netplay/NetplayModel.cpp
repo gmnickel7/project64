@@ -681,7 +681,11 @@ int SuggestedInputDelay(const std::vector<double> & JoinerPingsMs)
         return InputDelayDefault;
     }
     std::sort(Pings.begin(), Pings.end());
-    double OneWayMs = Pings.size() >= 2 ? (Pings[Pings.size() - 1] + Pings[Pings.size() - 2]) / 2 : Pings[0] / 2;
+    // The slowest one-way trip an input takes that matters for rollback:
+    // host to joiner, or joiner to joiner, which goes straight between them
+    // (estimated as the slower of the two links; the copy through the host
+    // only confirms)
+    double OneWayMs = Pings[Pings.size() - 1] / 2;
     // Delay is felt on every press, a short rollback mostly isn't: leave
     // the first three frames of lag to rollback and only cover the rest
     // with delay (decided 2026-12-10: the lowest delay that stays smooth).
@@ -695,6 +699,27 @@ int SuggestedInputDelay(const std::vector<double> & JoinerPingsMs)
     // between joiners cross two links (their rollback window is longer too)
     int Cap = Pings.size() >= 2 ? 5 : 4;
     return Frames > Cap ? Cap : Frames;
+}
+
+int SettleAutoDelay(AutoDelayState & State, int Suggested, int Current, double NowMs)
+{
+    if (Suggested == Current)
+    {
+        State.Pending = -1;
+        return Current;
+    }
+    if (Suggested != State.Pending)
+    {
+        State.Pending = Suggested;
+        State.SinceMs = NowMs;
+        return Current;
+    }
+    if (NowMs - State.SinceMs < AutoDelaySettleMs)
+    {
+        return Current;
+    }
+    State.Pending = -1;
+    return Suggested;
 }
 
 int ClampInputDelay(int Frames)

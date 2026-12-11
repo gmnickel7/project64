@@ -268,6 +268,81 @@ void CRollbackSyncTest::OnSafePoint()
     Current.Frame = m_Frame;
     Current.Data.swap(m_Scratch);
 
+    // PJ64_ROLLBACK_EXPORT="file|frame": that frame's snapshot goes to a file.
+    // PJ64_ROLLBACK_IMPORT="file": another run of the same recording loads it
+    // at its first frame and carries on from the exported frame. The "hash"
+    // rows of both runs must then agree: the proof that a copy of the game
+    // which never ran the earlier frames can take a running match over (a
+    // netplay player rejoining).
+    static const char * const Export = getenv("PJ64_ROLLBACK_EXPORT");
+    static const char * const Import = getenv("PJ64_ROLLBACK_IMPORT");
+    if (Export != nullptr && m_ResimTarget == 0)
+    {
+        std::string Spec = Export;
+        size_t Bar = Spec.find('|');
+        if (Bar != std::string::npos && strtoull(Spec.c_str() + Bar + 1, nullptr, 10) == m_Frame)
+        {
+            FILE * File = fopen(Spec.substr(0, Bar).c_str(), "wb");
+            if (File != nullptr)
+            {
+                uint64_t Frame = m_Frame;
+                uint32_t SaveUsing = (uint32_t)m_System.m_SaveUsing;
+                fwrite("PJRX", 1, 4, File);
+                fwrite(&Frame, sizeof(Frame), 1, File);
+                fwrite(&SaveUsing, sizeof(SaveUsing), 1, File);
+                fwrite(Current.Data.data(), 1, Current.Data.size(), File);
+                fclose(File);
+                LogLine(stdstr_f("export,%llu,,,,,,,,,,%u bytes, save chip %u", (unsigned long long)m_Frame, (unsigned)Current.Data.size(), SaveUsing).c_str());
+            }
+        }
+    }
+    if (Import != nullptr && m_Frame == 1 && m_ResimTarget == 0)
+    {
+        FILE * File = fopen(Import, "rb");
+        char Magic[4] = {0};
+        uint64_t Frame = 0;
+        uint32_t SaveUsing = 0;
+        bool Ok = File != nullptr && fread(Magic, 1, 4, File) == 4 && memcmp(Magic, "PJRX", 4) == 0 && fread(&Frame, sizeof(Frame), 1, File) == 1 && fread(&SaveUsing, sizeof(SaveUsing), 1, File) == 1;
+        std::vector<uint8_t> Data;
+        if (Ok)
+        {
+            uint8_t Chunk[65536];
+            size_t Got = 0;
+            while ((Got = fread(Chunk, 1, sizeof(Chunk), File)) > 0)
+            {
+                Data.insert(Data.end(), Chunk, Chunk + Got);
+            }
+            double l0 = NowUs();
+            Ok = m_System.LoadStateFromOtherMachine(Data, SaveUsing);
+            LogLine(stdstr_f("import,%llu,%.2f,,,,,,,,,%s: %u bytes, save chip %u; ms to load", (unsigned long long)Frame, (NowUs() - l0) / 1000.0, Ok ? "loaded" : "FAILED", (unsigned)Data.size(), SaveUsing).c_str());
+        }
+        else
+        {
+            LogLine("error,0,0,,,,,,,,,cannot read the exported snapshot");
+        }
+        if (File != nullptr)
+        {
+            fclose(File);
+        }
+        if (Ok)
+        {
+            // Carry on as that frame: nothing from before it is kept, and the
+            // recording continues with the frame after it
+            for (size_t i = 0; i < m_Ring.size(); i++)
+            {
+                m_Ring[i].Frame = UINT64_MAX;
+                m_Inputs[i].Frame = UINT64_MAX;
+            }
+            m_Frame = Frame;
+            m_LastRollbackFrame = Frame;
+            if (m_InputPlay != nullptr)
+            {
+                fseek(m_InputPlay, 4 + (long)(Frame * sizeof(uint32_t) * 4), SEEK_SET);
+            }
+            return;
+        }
+    }
+
     // Whole-machine hash every 300 live frames, to check two runs of one recording match
     if (m_ResimTarget == 0 && (m_InputPlay != nullptr || m_InputRecord != nullptr || m_InputEnded) && (m_Frame % 300) == 0)
     {

@@ -434,6 +434,50 @@ std::mutex g_LogLock;
 FILE * g_LogFile = nullptr;
 } // namespace
 
+void NetplayTrimFile(const std::string & Path, long MaxBytes)
+{
+    FILE * Old = fopen(Path.c_str(), "rb");
+    if (Old == nullptr)
+    {
+        return;
+    }
+    fseek(Old, 0, SEEK_END);
+    long Size = ftell(Old);
+    if (Size <= MaxBytes)
+    {
+        fclose(Old);
+        return;
+    }
+    std::string Keep((size_t)(MaxBytes / 2), '\0');
+    fseek(Old, Size - (long)Keep.size(), SEEK_SET);
+    Keep.resize(fread(&Keep[0], 1, Keep.size(), Old));
+    fclose(Old);
+    // Starts at a whole line
+    size_t LineStart = Keep.find('\n');
+    FILE * Trimmed = fopen(Path.c_str(), "wb");
+    if (Trimmed != nullptr)
+    {
+        if (LineStart != std::string::npos)
+        {
+            fwrite(Keep.data() + LineStart + 1, 1, Keep.size() - LineStart - 1, Trimmed);
+        }
+        fclose(Trimmed);
+    }
+}
+
+bool NetplayAppendFile(const std::string & Path, const std::string & Text, long MaxBytes)
+{
+    NetplayTrimFile(Path, MaxBytes);
+    FILE * File = fopen(Path.c_str(), "ab");
+    if (File == nullptr)
+    {
+        return false;
+    }
+    bool Ok = fwrite(Text.data(), 1, Text.size(), File) == Text.size();
+    fclose(File);
+    return Ok;
+}
+
 void NetplayLogOpen(const std::string & Path)
 {
     std::lock_guard<std::mutex> Guard(g_LogLock);
@@ -447,34 +491,7 @@ void NetplayLogOpen(const std::string & Path)
         return;
     }
     // Kept small: past 1 MB, only the newest half stays
-    FILE * Old = fopen(Path.c_str(), "rb");
-    if (Old != nullptr)
-    {
-        fseek(Old, 0, SEEK_END);
-        long Size = ftell(Old);
-        if (Size > 1024 * 1024)
-        {
-            std::string Keep((size_t)(512 * 1024), '\0');
-            fseek(Old, Size - (long)Keep.size(), SEEK_SET);
-            Keep.resize(fread(&Keep[0], 1, Keep.size(), Old));
-            fclose(Old);
-            Old = nullptr;
-            size_t LineStart = Keep.find('\n');
-            FILE * Trimmed = fopen(Path.c_str(), "wb");
-            if (Trimmed != nullptr)
-            {
-                if (LineStart != std::string::npos)
-                {
-                    fwrite(Keep.data() + LineStart + 1, 1, Keep.size() - LineStart - 1, Trimmed);
-                }
-                fclose(Trimmed);
-            }
-        }
-        if (Old != nullptr)
-        {
-            fclose(Old);
-        }
-    }
+    NetplayTrimFile(Path, 1024 * 1024);
     g_LogFile = fopen(Path.c_str(), "ab");
 }
 

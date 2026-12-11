@@ -904,6 +904,17 @@ void CNetplayLink::SendViaRelay(const uint8_t * Data, size_t Size)
     m_Sock->SendTo(m_Server, Packet.data(), Packet.size());
 }
 
+bool CNetplayLink::ServerAddress(NetAddress & Out)
+{
+    std::lock_guard<std::recursive_mutex> Guard(m_Lock);
+    if (!m_UseServer)
+    {
+        return false;
+    }
+    Out = m_Server;
+    return true;
+}
+
 bool CNetplayLink::Relayed()
 {
     std::lock_guard<std::recursive_mutex> Guard(m_Lock);

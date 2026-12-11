@@ -558,6 +558,7 @@ void CNetplayLoop::CheckPeers()
     {
         Log("player-left,%llu,%d,,,player: %s is out of the game, their controller is left alone from here", (unsigned long long)m_LiveTick, Port + 1, m_Session->PlayerName(Port).c_str());
         m_WaitShown = true;
+        m_NoticeUntilUs = CNetplayLink::NowUs() + NoticeMs * 1000; // long enough to read
         m_Machine.ShowStatus(Format("Netplay: %s left the game. Play goes on without them.", m_Session->PlayerName(Port).c_str()));
     }
     while (!m_Ended && m_Session->TakePlayerBack(Port))
@@ -566,6 +567,7 @@ void CNetplayLoop::CheckPeers()
         Log("player-back,%llu,%d,,,player: %s plays again", (unsigned long long)m_LiveTick, Port + 1, m_Session->PlayerName(Port).c_str());
         m_PlayersBack += 1;
         m_WaitShown = true;
+        m_NoticeUntilUs = CNetplayLink::NowUs() + NoticeMs * 1000; // long enough to read
         m_Machine.ShowStatus(Me ? std::string("Netplay: you are back in the game.") : Format("Netplay: %s is back in the game.", m_Session->PlayerName(Port).c_str()));
     }
 }
@@ -601,6 +603,7 @@ void CNetplayLoop::DropPeer(size_t PeerIndex, const std::string & Why, const std
     m_HeardInputs = m_HeardInputs || All;
     m_ForwardPending = true;
     m_WaitShown = true;
+    m_NoticeUntilUs = CNetplayLink::NowUs() + NoticeMs * 1000; // long enough to read
     m_Machine.ShowStatus(Format(WasRejoining ? "Netplay: %s could not rejoin. Play goes on without them." : "Netplay: %s left the game. Play goes on without them.", m_Session->PlayerName(Port).c_str()));
 }
 
@@ -703,6 +706,7 @@ void CNetplayLoop::EndFill(size_t PeerIndex, double Now)
         Log("rejoin-done,%llu,%d,%llu,%.0f,player / first tick with their own inputs again / ms it took: %s is back", (unsigned long long)m_LiveTick, Port + 1,
             (unsigned long long)Peer.FilledThrough + 1, (Now - Peer.FillSinceUs) / 1000.0, m_Session->PlayerName(Port).c_str());
         m_WaitShown = true;
+        m_NoticeUntilUs = CNetplayLink::NowUs() + NoticeMs * 1000; // long enough to read
         m_Machine.ShowStatus(Format("Netplay: %s is back in the game.", m_Session->PlayerName(Port).c_str()));
     }
 }
@@ -780,6 +784,7 @@ void CNetplayLoop::StartRejoin(size_t PeerIndex)
     Log("rejoin,%llu,%d,%llu,%u,player / tick of the game they get / bytes: %s is coming back", (unsigned long long)m_LiveTick, Port + 1, (unsigned long long)Tick, (unsigned)Data.size(),
         m_Session->PlayerName(Port).c_str());
     m_WaitShown = true;
+    m_NoticeUntilUs = CNetplayLink::NowUs() + NoticeMs * 1000; // long enough to read
     m_Machine.ShowStatus(Format("Netplay: %s is rejoining.", m_Session->PlayerName(Port).c_str()));
 }
 
@@ -1057,6 +1062,7 @@ bool CNetplayLoop::WaitForRemote()
         {
             Shown = true;
             m_WaitShown = true;
+            m_NoticeUntilUs = 0; // goes as soon as play goes on
             m_Machine.ShowStatus(m_HeardInputs ? Format("Netplay: waiting for %s...", Who.c_str()) : Format("Netplay: waiting for %s's game to start...", Who.c_str()));
         }
         // While booting (or just after a fast-forwarded boot script, when a
@@ -1900,7 +1906,7 @@ void CNetplayLoop::ShowStatus()
     // game); ping, delay and rollbacks go to the netplay log. Only a
     // "waiting for..." message is cleared once play goes on.
     m_RollbacksThisSecond = 0;
-    if (m_WaitShown)
+    if (m_WaitShown && CNetplayLink::NowUs() >= m_NoticeUntilUs)
     {
         m_WaitShown = false;
         m_Machine.ShowStatus("");

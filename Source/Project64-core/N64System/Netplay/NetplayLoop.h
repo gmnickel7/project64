@@ -466,5 +466,10 @@ private:
     uint64_t m_HashesMatched;
     uint32_t m_RollbacksThisSecond;
     bool m_WaitShown = true; // a startup or "waiting for..." message is on screen
+    enum
+    {
+        NoticeMs = 4000
+    }; // a "player left / is back" line stays this long
+    double m_NoticeUntilUs = 0;
     double m_ResimStartUs;
 };

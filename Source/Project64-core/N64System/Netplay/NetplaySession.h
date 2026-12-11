@@ -41,6 +41,10 @@ struct NetplaySetting
     std::string Key;
     std::string Label;
     std::string Value;
+    // The value as Project64 stores it, for a joiner who takes over the
+    // host's settings (HasRaw false: from a build that didn't send it)
+    uint32_t Raw = 0;
+    bool HasRaw = false;
 };
 
 struct NetplayPeerInfo
@@ -254,6 +258,10 @@ public:
     void DropPeer(size_t Peer, const std::string & Reason, bool Tell = true);
     // Joiner: a player the host said is out of the game (port), once each
     bool TakePlayerLeft(int & Port);
+    // Host: a dropped player has caught up and plays again; everyone is told.
+    // Joiner: TakePlayerBack gives the port (its own for the one who returned)
+    void SendPlayerBack(size_t Peer);
+    bool TakePlayerBack(int & Port);
 
     // ---- A dropped player rejoins (3-4 players) ----
     // At the start the host gives every joiner a random token of its own.
@@ -329,6 +337,18 @@ public:
     void SendMesh(size_t Index, const std::vector<uint8_t> & Plain);
     // Next direct packet from another joiner (already opened and checked)
     bool ReceiveMesh(int & FromPort, std::vector<uint8_t> & Plain);
+    // Direct packets that arrived from that player (since their link was set up)
+    uint64_t MeshReceivedFrom(int Port) const
+    {
+        for (size_t i = 0; i < m_Mesh.size(); i++)
+        {
+            if (m_Mesh[i].Port == Port)
+            {
+                return m_Mesh[i].Received;
+            }
+        }
+        return 0;
+    }
 
     void SendInputPacket(size_t Peer, const NetplayInputPacket & Packet);
     // Next input packet waiting from any peer, if any. Also handles reliable
@@ -373,6 +393,8 @@ private:
         Msg_StateBegin = 14,   // host to the returning player: the whole game at one tick
         Msg_StateChunk = 15,
         Msg_StateEnd = 16,
+        Msg_PlayerBack = 17, // host to everyone, in the game: a dropped player plays again
+        Msg_MeshPeer = 18,   // host to a joiner, in the game: the direct link to one player is new (they came back)
     };
 
     struct MESH_PEER
@@ -384,6 +406,7 @@ private:
         uint64_t Received = 0;
     };
     void SendMeshInfo();
+    void SendMeshFor(size_t Peer); // a returned player's direct links, with new keys
     void WriteStart(std::vector<uint8_t> & Message, uint8_t Type, size_t Peer);
 
     struct SLOT
@@ -433,6 +456,7 @@ private:
     std::vector<GAME_PEER> m_GamePeers;
     size_t m_NextPeer;              // round robin for ReceiveInputPacket
     std::vector<int> m_PlayersLeft; // joiner: ports from Msg_PlayerLeft not yet taken
+    std::vector<int> m_PlayersBack; // joiner: ports from Msg_PlayerBack not yet taken
     std::vector<MESH_PEER> m_Mesh;  // joiner: direct links to the other joiners
 
     // Rejoin

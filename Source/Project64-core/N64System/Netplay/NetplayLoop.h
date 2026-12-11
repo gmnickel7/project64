@@ -177,6 +177,10 @@ public:
     {
         return m_Rejoins;
     }
+    uint64_t PlayersBack() const
+    {
+        return m_PlayersBack;
+    }
     uint64_t CatchUps() const
     {
         return m_CatchUps;
@@ -344,6 +348,7 @@ private:
     static void RejoinProgress(void * Context, int Percent);
     bool m_RejoinPending = false; // returning player: the game hasn't arrived yet
     uint64_t m_Rejoins = 0;
+    uint64_t m_PlayersBack = 0; // joiner: times the host said a player plays again
     // Host: the game being packed for a returning player (the job last, so
     // it is waited for before what it uses goes away)
     bool m_ExportRunning = false;

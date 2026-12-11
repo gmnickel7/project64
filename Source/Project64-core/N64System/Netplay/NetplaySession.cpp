@@ -367,6 +367,11 @@ void CNetplaySession::EncodeInfo(const NetplayPeerInfo & Info, std::vector<uint8
         w.Str(Info.Settings[i].Label);
         w.Str(Info.Settings[i].Value);
     }
+    // After everything older builds read: the values as stored
+    for (size_t i = 0; i < Count; i++)
+    {
+        w.U32(Info.Settings[i].Raw);
+    }
 }
 
 bool CNetplaySession::DecodeInfo(const std::vector<uint8_t> & Data, NetplayPeerInfo & Info)
@@ -391,6 +396,14 @@ bool CNetplaySession::DecodeInfo(const std::vector<uint8_t> & Data, NetplayPeerI
         Setting.Label = r.Str();
         Setting.Value = r.Str();
         Info.Settings.push_back(Setting);
+    }
+    if (!r.Bad() && Count != 0 && r.Remaining() >= Count * 4)
+    {
+        for (size_t i = 0; i < Count; i++)
+        {
+            Info.Settings[i].Raw = r.U32();
+            Info.Settings[i].HasRaw = true;
+        }
     }
     return !r.Bad();
 }
@@ -1078,6 +1091,58 @@ void CNetplaySession::SendMeshInfo()
     NetplayLog("link: %d players can send each other their inputs directly", Offered);
 }
 
+void CNetplaySession::SendMeshFor(size_t Peer)
+{
+    const char * Mesh = getenv("PJ64_NETPLAY_MESH");
+    if (m_GamePeers.size() < 2 || (Mesh != nullptr && Mesh[0] == '0') || m_GamePeers[Peer].Link->Relayed() || !m_GamePeers[Peer].Link->PeerAddress().Valid())
+    {
+        return;
+    }
+    // The player who came back has a new address and never had the old
+    // keys' counters: a new key with every other joiner it can reach
+    std::random_device Random;
+    std::vector<uint8_t> ForBack;
+    CNetWriter Back(ForBack);
+    Back.U8(Msg_Mesh);
+    size_t CountAt = ForBack.size();
+    Back.U8(0);
+    int Count = 0;
+    NetAddress Address = m_GamePeers[Peer].Link->PeerAddress();
+    for (size_t b = 0; b < m_GamePeers.size(); b++)
+    {
+        CNetplayLink & Link = *m_GamePeers[b].Link;
+        if (b == Peer || m_GamePeers[b].Dropped || Link.Relayed() || !Link.PeerAddress().Valid() || Link.GetState() != CNetplayLink::State_Connected)
+        {
+            continue;
+        }
+        uint8_t Key[32];
+        for (size_t i = 0; i < sizeof(Key); i += 4)
+        {
+            uint32_t Word = Random();
+            memcpy(&Key[i], &Word, 4);
+        }
+        Back.U8((uint8_t)m_GamePeers[b].Port);
+        Back.U32(Link.PeerAddress().Ip);
+        Back.U16(Link.PeerAddress().Port);
+        Back.Bytes(Key, 32);
+        std::vector<uint8_t> Message;
+        CNetWriter w(Message);
+        w.U8(Msg_MeshPeer);
+        w.U8((uint8_t)m_GamePeers[Peer].Port);
+        w.U32(Address.Ip);
+        w.U16(Address.Port);
+        w.Bytes(Key, 32);
+        Link.SendReliable(Message);
+        Count++;
+    }
+    if (Count != 0)
+    {
+        ForBack[CountAt] = (uint8_t)Count;
+        m_GamePeers[Peer].Link->SendReliable(ForBack);
+    }
+    NetplayLog("link: the player who came back can send inputs directly to %d others", Count);
+}
+
 void CNetplaySession::SendMesh(size_t Index, const std::vector<uint8_t> & Plain)
 {
     if (Index >= m_Mesh.size())
@@ -1251,12 +1316,48 @@ void CNetplaySession::HandleGameReliable(const std::vector<uint8_t> & Message)
         }
         break;
     }
+    case Msg_MeshPeer:
+    {
+        MESH_PEER Peer;
+        Peer.Port = r.U8();
+        Peer.Address.Ip = r.U32();
+        Peer.Address.Port = r.U16();
+        r.Bytes(Peer.Key, sizeof(Peer.Key));
+        if (!r.Bad() && Peer.Port > 0 && Peer.Port < m_Players && Peer.Port != m_LocalPort)
+        {
+            bool Known = false;
+            for (size_t i = 0; i < m_Mesh.size(); i++)
+            {
+                if (m_Mesh[i].Port == Peer.Port)
+                {
+                    m_Mesh[i] = Peer;
+                    Known = true;
+                }
+            }
+            if (!Known)
+            {
+                m_Mesh.push_back(Peer);
+            }
+            m_Link.SetMeshOpen(true);
+            NetplayLog("link: new direct link to player %d (they came back)", Peer.Port + 1);
+        }
+        break;
+    }
     case Msg_PlayerLeft:
     {
         int Port = r.U8();
         if (!r.Bad() && Port > 0 && Port < m_Players)
         {
             m_PlayersLeft.push_back(Port);
+        }
+        break;
+    }
+    case Msg_PlayerBack:
+    {
+        int Port = r.U8();
+        if (!r.Bad() && Port > 0 && Port < m_Players)
+        {
+            m_PlayersBack.push_back(Port);
         }
         break;
     }
@@ -1393,6 +1494,37 @@ void CNetplaySession::DropPeer(size_t Peer, const std::string & Reason, bool Tel
             m_GamePeers[i].Link->SendReliable(Message);
         }
     }
+}
+
+void CNetplaySession::SendPlayerBack(size_t Peer)
+{
+    if (m_Role != Role_Host || Peer >= m_GamePeers.size())
+    {
+        return;
+    }
+    std::vector<uint8_t> Message;
+    CNetWriter w(Message);
+    w.U8(Msg_PlayerBack);
+    w.U8((uint8_t)m_GamePeers[Peer].Port);
+    for (size_t i = 0; i < m_GamePeers.size(); i++)
+    {
+        if (!m_GamePeers[i].Dropped && m_GamePeers[i].Link->GetState() == CNetplayLink::State_Connected)
+        {
+            m_GamePeers[i].Link->SendReliable(Message);
+        }
+    }
+    SendMeshFor(Peer);
+}
+
+bool CNetplaySession::TakePlayerBack(int & Port)
+{
+    if (m_PlayersBack.empty())
+    {
+        return false;
+    }
+    Port = m_PlayersBack.front();
+    m_PlayersBack.erase(m_PlayersBack.begin());
+    return true;
 }
 
 bool CNetplaySession::TakePlayerLeft(int & Port)

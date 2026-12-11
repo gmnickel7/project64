@@ -18,7 +18,7 @@
 // Logs/netplay-events.log (what happened, with UTC times), the last
 // matches' detailed logs in Logs/netplay-history (a match cut off by a
 // crash is kept too), and Logs/netplay-server.log (what the connect-code
-// server saw of each match, fetched when it ends). Each is size-capped.
+// server saw of each match, fetched 15 s in and when it ends). Each is size-capped.
 // Opens the events log; call once when the app starts.
 void NetplayOpenEventLog(const std::string & AppInfo);
 // Zips the netplay logs, what the connect-code server logged about the
@@ -63,7 +63,7 @@ private:
     void SessionEnded(const std::string & Text) override;
     void LogLine(const std::string & Line) override;
     void RescueUnfinishedLog(const char * Path);
-    void FetchServerSide();
+    void FetchServerSide(bool MatchStarting);
     void DumpDesync(uint64_t Tick, const std::vector<uint8_t> & Snapshot) override;
 
     void SyncSave();

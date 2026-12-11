@@ -68,6 +68,35 @@ uint64_t CNetplayInputs::AddLocalInput(uint64_t Tick, uint32_t Buttons)
     return Target;
 }
 
+void CNetplayInputs::OverrideLocal(uint64_t Tick, uint32_t Buttons, uint64_t LiveTick)
+{
+    if (Tick == 0 || Tick > m_LocalLatest + 1 || Tick + RingSize / 2 <= m_LocalLatest)
+    {
+        return;
+    }
+    SLOT & Slot = m_Local[Tick % RingSize];
+    bool Had = Slot.Tick == Tick;
+    if (Had && Slot.Buttons == Buttons)
+    {
+        return;
+    }
+    Slot.Tick = Tick;
+    Slot.Buttons = Buttons;
+    if (Tick > m_LocalLatest)
+    {
+        m_LocalLatest = Tick;
+    }
+    if (Had && Tick <= LiveTick)
+    {
+        m_Mispredictions += 1;
+        m_MispredictedTicks.push_back(Tick);
+        if (m_RollbackFrom == 0 || Tick < m_RollbackFrom)
+        {
+            m_RollbackFrom = Tick;
+        }
+    }
+}
+
 bool CNetplayInputs::LocalInput(uint64_t Tick, uint32_t & Buttons) const
 {
     const SLOT & Slot = m_Local[Tick % RingSize];

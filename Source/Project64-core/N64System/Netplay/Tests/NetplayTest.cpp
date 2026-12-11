@@ -912,6 +912,7 @@ struct SIDE
     uint64_t LateTicks;
     double FrozenMs, LongestGapMs;
     uint64_t RollbackCount;
+    uint64_t Fills, CatchUps; // host fills for a frozen joiner; times this joiner caught up
 };
 
 static void PlaySide(SIDE * Side)
@@ -1004,6 +1005,8 @@ static void PlaySide(SIDE * Side)
     Side->RollbackCount = Loop.Rollbacks();
     Side->RollbackTicks = Loop.RollbackTicks();
     Side->Stalls = Loop.Stalls();
+    Side->Fills = Loop.Fills();
+    Side->CatchUps = Loop.CatchUps();
     if (Side->Done != nullptr && !Quit && !Loop.Ended())
     {
         *Side->Done += 1;
@@ -1321,6 +1324,7 @@ struct ChaosCase
     bool Paced;
     ChaosPlayer P[4];
     int MaxStallPercent; // paced: most a surviving player may stall (percent of ticks)
+    double MaxGapMs;     // paced: longest pause allowed for anyone whose own PC doesn't freeze (0: no check)
 };
 
 static void RunChaos(const ChaosCase & c)
@@ -1409,6 +1413,15 @@ static void RunChaos(const ChaosCase & c)
         printf("  SMOOTH per player per minute: %.1f hitches, %.0f ms lost (%.2f%%), longest gap %.0f ms, %.0f rollbacks (depth %.1f), %.1f pauses for inputs\n", Late / n / Minutes,
                Frozen / n / Minutes, Frozen / n / Minutes / 600.0, Longest, Rollbacks / n / Minutes, Rollbacks > 0 ? Depth / Rollbacks : 0.0, Stalls / n / Minutes);
     }
+    if (Sides[0].Fills != 0)
+    {
+        printf("  host filled in for a frozen joiner %llu time(s); caught up:", (unsigned long long)Sides[0].Fills);
+        for (int p = 1; p < c.Players; p++)
+        {
+            printf(" %s %llu", Names[p], (unsigned long long)Sides[p].CatchUps);
+        }
+        printf("\n");
+    }
     int Survivors = 0;
     for (int p = 0; p < c.Players; p++)
     {
@@ -1437,6 +1450,10 @@ static void RunChaos(const ChaosCase & c)
             if (c.Paced && c.MaxStallPercent > 0)
             {
                 CHECK(Sides[p].Stalls * 100 <= c.Ticks * (uint64_t)c.MaxStallPercent);
+            }
+            if (c.Paced && c.MaxGapMs > 0 && c.P[p].HitchMs < c.MaxGapMs)
+            {
+                CHECK(Sides[p].LongestGapMs <= c.MaxGapMs);
             }
         }
         else
@@ -1532,6 +1549,9 @@ static void TestChaos(bool Long, const char * Only = getenv("NETPLAY_TEST_ONLY")
     const ChaosPlayer BadHost = {122, 46, 11, 6, 312, 48, 2, 0, 0, 0, 0};
     const ChaosPlayer DiesQuiet = {0, 11, 1, 3, 59, 218, 1, 0, 0, 700, 2};
     const ChaosPlayer Wiggler = {0, 15, 5, 0, 0, 0, 4, 0, 0, 0, 0};
+    // The game freezes 2 s once (tick 800), as a real PC did in a 4-player session
+    const ChaosPlayer Freezer = {30, 3, 0, 0, 0, 0, 0, 1600, 2000, 0, 0};
+    const ChaosPlayer Home = {30, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     uint64_t n = Long ? 6 : 1;
     const ChaosCase Cases[] = {
         {"everyone different, as fast as possible", 4, 2, 6000 * n, false, {Good, Wifi, Far, SlowPc}, 0},
@@ -1551,6 +1571,10 @@ static void TestChaos(bool Long, const char * Only = getenv("NETPLAY_TEST_ONLY")
         // Found by fuzz seed 9: when the dead player was dropped, a healthy
         // joiner still catching up was dropped with it
         {"a joiner's PC dies while the host's own link is bad", 4, 5, 2500, false, {BadHost, DiesQuiet, Wiggler, SlowPc}, 0},
+        // The host fills in the frozen joiner's inputs: the others pause well
+        // under the 2 s, and the frozen game catches up afterwards
+        {"real time: a joiner's PC freezes for 2 s", 4, 2, 1500, true, {Home, Home, Freezer, Home}, 0, 900},
+        {"real time: a joiner's PC freezes for 2 s, three players", 3, 2, 1500, true, {Home, Freezer, Home}, 0, 900},
     };
     for (size_t i = 0; i < sizeof(Cases) / sizeof(Cases[0]); i++)
     {
@@ -1927,6 +1951,7 @@ int main(int argc, char ** argv)
         // Two of the chaos cases; "netplay_test chaos" runs them all
         TestChaos(false, "PC dies mid-match");
         TestChaos(false, "two joiners go");
+        TestChaos(false, "freezes for 2 s");
     }
     TestDesyncDetected();
     printf(g_Failures == 0 ? "All netplay tests passed\n" : "%d netplay check(s) FAILED\n", g_Failures);

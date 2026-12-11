@@ -27,24 +27,6 @@ const double ResendWhileStalledUs = 8000;
 const uint32_t TimeSyncInterval = 30; // ticks, SLIPPI_ONLINE_LOCKSTEP_INTERVAL
 const uint64_t FastSyncTicks = 120;   // first 2 s: line up quickly
 
-// Run-ahead ticks for this session: the lobby's (from the game), or
-// PJ64_NETPLAY_RUNAHEAD (tests; every player must set the same). Only used
-// with input delay 0.
-uint32_t RunAheadTicks(const std::shared_ptr<CNetplaySession> & Session)
-{
-    uint32_t Ticks = Session->RunAhead();
-    const char * Override = getenv("PJ64_NETPLAY_RUNAHEAD");
-    if (Override != nullptr && Override[0] >= '0' && Override[0] <= '9')
-    {
-        Ticks = (uint32_t)atoi(Override);
-    }
-    if (Session->InputDelay() != 0)
-    {
-        return 0;
-    }
-    return Ticks > (uint32_t)CNetplayInputs::MaxRunAhead ? (uint32_t)CNetplayInputs::MaxRunAhead : Ticks;
-}
-
 std::string Format(const char * Text, ...)
 {
     char Buffer[512];
@@ -59,11 +41,10 @@ std::string Format(const char * Text, ...)
 CNetplayLoop::CNetplayLoop(INetplayMachine & Machine, const std::shared_ptr<CNetplaySession> & Session) :
     m_Machine(Machine),
     m_Session(Session),
-    m_Inputs(Session->LocalPort(), Session->InputDelay(), Session->Players(), RunAheadTicks(Session)),
+    m_Inputs(Session->LocalPort(), Session->InputDelay(), Session->Players()),
     m_Ended(false),
     m_Unpaced(false),
-    // Run-ahead: everyone's inputs count that many ticks further back
-    m_MaxRollback((Session->Players() > 2 ? CNetplaySession::MaxRollbackTicksGroup : CNetplaySession::MaxRollbackTicks) + RunAheadTicks(Session)),
+    m_MaxRollback(Session->Players() > 2 ? CNetplaySession::MaxRollbackTicksGroup : CNetplaySession::MaxRollbackTicks),
     m_BootScriptEnd(0),
     m_BootShowing(false),
     m_Tick(0),
@@ -119,7 +100,7 @@ CNetplayLoop::CNetplayLoop(INetplayMachine & Machine, const std::shared_ptr<CNet
         m_ShowMode = Show_Early;
     }
     const char * TapHold = getenv("PJ64_NETPLAY_TAP_HOLD");
-    m_TapHold = !(TapHold != nullptr && TapHold[0] == '0');
+    m_TapHold = TapHold != nullptr && TapHold[0] == '1';
     for (size_t i = 0; i < m_Peers.size(); i++)
     {
         PEER & Peer = m_Peers[i];
@@ -136,10 +117,6 @@ CNetplayLoop::CNetplayLoop(INetplayMachine & Machine, const std::shared_ptr<CNet
     }
     Log("start,0,%u,%u,%u,%s vs %s", m_Session->InputDelay(), m_Session->Seed(), (unsigned)m_MaxRollback,
         m_Session->IsHost() ? "host" : "joiner", m_Session->PeerNickname().c_str());
-    if (m_Inputs.RunAhead() != 0)
-    {
-        Log("runahead,0,%u,,,ticks: a controller reading counts for that many ticks back", m_Inputs.RunAhead());
-    }
     if (m_Session->Players() > 2)
     {
         Log("players,0,%d,%d,,players / local port", m_Session->Players(), m_Session->LocalPort());
@@ -614,7 +591,7 @@ bool CNetplayLoop::BehindHost() const
 {
     // The host's inputs arrive about as soon as it plays them: when they
     // are this far ahead of us, our game stopped and the others went on
-    return !m_Session->IsHost() && m_Inputs.RemoteConfirmed(0) + m_Inputs.RunAhead() > m_LiveTick + m_Inputs.InputDelay() + CatchUpTicks;
+    return !m_Session->IsHost() && m_Inputs.RemoteConfirmed(0) > m_LiveTick + m_Inputs.InputDelay() + CatchUpTicks;
 }
 
 void CNetplayLoop::SendInputs()
@@ -893,7 +870,7 @@ void CNetplayLoop::Pace()
             m_CatchingUp = true;
             m_CatchUps += 1;
             Log("catchup,%llu,%llu,,,ticks behind the host: this game stopped, catching up", (unsigned long long)m_LiveTick,
-                (unsigned long long)(m_Inputs.RemoteConfirmed(0) + m_Inputs.RunAhead() - m_LiveTick - m_Inputs.InputDelay()));
+                (unsigned long long)(m_Inputs.RemoteConfirmed(0) - m_LiveTick - m_Inputs.InputDelay()));
         }
         m_NextDeadlineUs = 0;
         return;
@@ -1255,9 +1232,9 @@ void CNetplayLoop::LogLag()
 {
     double GapMean = m_ShownGaps != 0 ? m_ShownGapSum / (double)m_ShownGaps : 0;
     double GapSpread = m_ShownGaps != 0 ? sqrt((std::max)(0.0, m_ShownGapSquares / (double)m_ShownGaps - GapMean * GapMean)) : 0;
-    Log("lag,%llu,%.1f,%.1f,%.1f,ms from reading the controller to its frame on screen: typical / slowest 5%% / average; worst %.0f; frames %llu; uneven frames (over 5 ms off pace) %llu; frame pace spread %.2f ms; short taps held %llu; delay %u; run-ahead %u; frames shown %s",
+    Log("lag,%llu,%.1f,%.1f,%.1f,ms from reading the controller to its frame on screen: typical / slowest 5%% / average; worst %.0f; frames %llu; uneven frames (over 5 ms off pace) %llu; frame pace spread %.2f ms; short taps held %llu; delay %u; frames shown %s",
         (unsigned long long)m_LiveTick, PadToScreenMs(0.5), PadToScreenMs(0.95), PadToScreenAvgMs(), m_LagMaxMs, (unsigned long long)m_LagCount, (unsigned long long)m_UnevenFrames, GapSpread,
-        (unsigned long long)m_HeldTaps, m_Inputs.InputDelay(), m_Inputs.RunAhead(), m_ShowMode == Show_Late ? "late" : (m_ShowMode == Show_Early ? "early" : "steady"));
+        (unsigned long long)m_HeldTaps, m_Inputs.InputDelay(), m_ShowMode == Show_Late ? "late" : (m_ShowMode == Show_Early ? "early" : "steady"));
 }
 
 uint32_t CNetplayLoop::ProtectTaps(uint32_t Pad)
@@ -1400,11 +1377,9 @@ void CNetplayLoop::OnTickStart(uint32_t Buttons[4])
     // Read the controller after waiting, so the input is as fresh as it can be
     // (always read: a test recording stays in step through the boot script)
     uint32_t Pad = m_Machine.ReadLocalController();
-    // The tick this reading counts for (0 or less with run-ahead: none yet)
-    int64_t ForTick = (int64_t)m_Tick + (int64_t)m_Inputs.InputDelay() - (int64_t)m_Inputs.RunAhead();
-    if (ForTick < (int64_t)m_BootScriptEnd)
+    if (m_Tick + m_Inputs.InputDelay() < m_BootScriptEnd)
     {
-        Pad = BootScriptButtons(m_Inputs.LocalPort(), ForTick > 0 ? (uint64_t)ForTick : 0);
+        Pad = BootScriptButtons(m_Inputs.LocalPort(), m_Tick + m_Inputs.InputDelay());
     }
     else if (m_TapHold)
     {

@@ -39,8 +39,8 @@ STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | DS_CENTER | WS_POPUP | WS_CAPTI
 CAPTION "Join a lobby"
 FONT 8, "MS Shell Dlg", 400, 0, 0x1
 BEGIN
-    LTEXT         "Type the host's connect code (like PKMN-4821), or their address.",IDC_NP_JOIN_PROMPT,7,7,206,16,SS_NOPREFIX
-    EDITTEXT      IDC_NP_JOIN_CODE,7,26,150,14,ES_AUTOHSCROLL
+    LTEXT         "Type the host's connect code, like PKMN-4821.\nThe host's address works too.",IDC_NP_JOIN_PROMPT,7,7,206,16,SS_NOPREFIX
+    EDITTEXT      IDC_NP_JOIN_CODE,7,26,206,14,ES_AUTOHSCROLL
     LTEXT         "",IDC_NP_JOIN_HINT,7,45,206,8,SS_NOPREFIX | SS_ENDELLIPSIS
     DEFPUSHBUTTON "Join",IDOK,109,63,50,14
     PUSHBUTTON    "Cancel",IDCANCEL,163,63,50,14
@@ -64,7 +64,7 @@ BEGIN
     LTEXT         "Controller plugin:",IDC_NP_CONTROLS_PLUGIN,8,40,274,8,SS_NOPREFIX | SS_ENDELLIPSIS
     PUSHBUTTON    "Configure controller...",IDC_NP_CONTROLS_CONFIG,8,54,110,14
     LTEXT         "Rumble Pak is turned on or off per controller in the controller setup. Transfer Paks are off during netplay.",IDC_NP_CONTROLS_PAK_INFO,8,76,274,26,SS_NOPREFIX
-    LTEXT         "Steam Controller: if a button maps to a keyboard key (Up arrow, Enter...), Steam is turning the pad into keys. In Steam, use Games > Add a Non-Steam Game to add Project64.exe, start it from Steam and pick a gamepad layout. Or turn off Steam Input for that pad in Steam's controller settings.",IDC_NP_CONTROLS_STEAM_INFO,8,106,274,44,SS_NOPREFIX
+    LTEXT         "",IDC_NP_CONTROLS_STEAM_INFO,8,106,274,44,SS_NOPREFIX
 END
 
 IDD_Netplay_Page_Audio DIALOGEX 0, 0, 290, 176
@@ -101,13 +101,13 @@ BEGIN
     EDITTEXT      IDC_NP_SERVER_EDIT,110,76,172,14,ES_AUTOHSCROLL
     LTEXT         "Direct IP port:",IDC_NP_PORT_LABEL,8,98,98,8
     EDITTEXT      IDC_NP_PORT_EDIT,110,96,50,14,ES_NUMBER
-    LTEXT         "Leave the server empty to play by address only. Its port is 51065 unless you add one.",IDC_NP_SERVER_HINT,8,116,274,18,SS_NOPREFIX
+    LTEXT         "Leave the server empty to play by address only. The server's port is 51065 unless you type another.",IDC_NP_SERVER_HINT,8,116,274,18,SS_NOPREFIX
     CONTROL       "Hide my IP address from the other players",IDC_NP_HIDE_IP,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,8,138,274,10
     LTEXT         "With connect codes, the match goes through the server instead of straight between you. Adds a little lag.",IDC_NP_HIDE_IP_HINT,20,150,262,18,SS_NOPREFIX
 END
 
 IDD_Netplay_Lobby DIALOGEX 0, 0, 500, 300
-STYLE DS_SETFONT | DS_FIXEDSYS | DS_CENTER | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME
+STYLE DS_SETFONT | DS_FIXEDSYS | DS_CENTER | WS_MINIMIZEBOX | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME
 EXSTYLE WS_EX_APPWINDOW
 CAPTION "Rollback N64 - Lobby"
 FONT 8, "MS Shell Dlg", 400, 0, 0x1

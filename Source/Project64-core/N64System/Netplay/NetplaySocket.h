@@ -44,6 +44,11 @@ std::string NetplayScrubAddresses(const std::string & Text);
 // a text file the player can send with a bug report. Addresses are scrubbed.
 // Does nothing until a file is opened. Safe from any thread.
 void NetplayLogOpen(const std::string & Path);
+// Log files that are always written (never only on request) stay small:
+// past MaxBytes, only the newest half is kept, starting at a whole line.
+void NetplayTrimFile(const std::string & Path, long MaxBytes);
+// Trims the file (as above), then appends Text. False if it can't be written.
+bool NetplayAppendFile(const std::string & Path, const std::string & Text, long MaxBytes);
 void NetplayLog(const char * Format, ...)
 #ifdef __GNUC__
     __attribute__((format(printf, 1, 2)))

@@ -250,7 +250,8 @@ public:
     // Host, 3-4 players: a joiner is out of the game (left, lost or hung)
     // and the others play on. Closes that joiner's link (it is told Reason)
     // and tells the remaining joiners who went.
-    void DropPeer(size_t Peer, const std::string & Reason);
+    // (Tell false: the others were told already, a rejoin attempt failed)
+    void DropPeer(size_t Peer, const std::string & Reason, bool Tell = true);
     // Joiner: a player the host said is out of the game (port), once each
     bool TakePlayerLeft(int & Port);
 
@@ -283,6 +284,19 @@ public:
     // when a dropped player is back: Peer is its entry again, with a new
     // link (PeerLink(Peer)).
     bool PollRejoin(size_t & Peer);
+    // The game itself for the returning player: a snapshot of tick Tick (as
+    // the machine exports it), its desync-check hash, the four controller
+    // words of that tick and a value of the machine's own (Extra).
+    // Host: queues it for that peer; SendStateChunks, called every tick,
+    // hands it to the link a little at a time so the input packets of the
+    // running game are not held up. StateSendPending: not all handed over.
+    void BeginStateSend(size_t Peer, uint64_t Tick, uint64_t Hash, const uint32_t Words[4], uint32_t Extra, const std::vector<uint8_t> & Data);
+    void SendStateChunks();
+    bool StateSendPending(size_t Peer) const;
+    // Returning player: waits for it (Progress, if given, is called with
+    // the percentage as it arrives). False on timeout or a closed link.
+    bool ReceiveState(uint64_t & Tick, uint64_t & Hash, uint32_t Words[4], uint32_t & Extra, std::vector<uint8_t> & Data, int TimeoutMs, std::string & Error, void (*Progress)(void *, int) = nullptr,
+                      void * Context = nullptr);
 
     // Host: sends its frozen save to every joiner. An empty image means "no
     // save yet".
@@ -356,6 +370,9 @@ private:
         // A dropped player coming back (3-4 players):
         Msg_Rejoin = 12,       // the returning player's first message: its token and ROM
         Msg_RejoinAccept = 13, // host: what Msg_Start said (the game state follows from the game loop)
+        Msg_StateBegin = 14,   // host to the returning player: the whole game at one tick
+        Msg_StateChunk = 15,
+        Msg_StateEnd = 16,
     };
 
     struct MESH_PEER
@@ -427,6 +444,21 @@ private:
     std::unique_ptr<CNetplayLink> m_RejoinLink;               // host: listening for a returning player
     double m_RejoinSinceUs = 0;                               // host: when that link connected
     std::vector<std::unique_ptr<CNetplayLink>> m_RejoinLinks; // host: links of players who came back
+
+    struct STATE_SEND
+    {
+        size_t Peer = 0;
+        std::vector<uint8_t> Data;
+        size_t Offset = 0;
+        bool EndSent = false;
+    };
+    std::vector<STATE_SEND> m_StateSends;           // host
+    bool m_StateBegun = false, m_StateDone = false; // returning player
+    uint64_t m_StateTick = 0, m_StateHash = 0, m_StateBytesHash = 0;
+    uint32_t m_StateWords[4] = {0, 0, 0, 0};
+    uint32_t m_StateExtra = 0;
+    size_t m_StateGot = 0;
+    std::vector<uint8_t> m_StateImage;
 
     // Save transfer (joiner side)
     bool m_SaveBegun;

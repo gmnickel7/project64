@@ -18,6 +18,7 @@ enum
     MaxInputsPerPacket = 120,    // one port
     MaxInputsPerPacketAll = 240, // all ports of one packet together
     MaxSaveSize = 16 * 1024 * 1024,
+    MaxStateSize = 64 * 1024 * 1024,
 };
 } // namespace
 
@@ -882,6 +883,137 @@ bool CNetplaySession::PollRejoin(size_t & Peer)
     return true;
 }
 
+void CNetplaySession::BeginStateSend(size_t Peer, uint64_t Tick, uint64_t Hash, const uint32_t Words[4], uint32_t Extra, const std::vector<uint8_t> & Data)
+{
+    if (m_Role != Role_Host || Peer >= m_GamePeers.size())
+    {
+        return;
+    }
+    for (size_t i = 0; i < m_StateSends.size(); i++)
+    {
+        if (m_StateSends[i].Peer == Peer)
+        {
+            m_StateSends.erase(m_StateSends.begin() + i);
+            break;
+        }
+    }
+    std::vector<uint8_t> Message;
+    CNetWriter w(Message);
+    w.U8(Msg_StateBegin);
+    w.U64(Tick);
+    w.U64(Hash);
+    for (int i = 0; i < 4; i++)
+    {
+        w.U32(Words[i]);
+    }
+    w.U32(Extra);
+    w.U32((uint32_t)Data.size());
+    w.U64(HashBytes(Data.data(), Data.size()));
+    m_GamePeers[Peer].Link->SendReliable(Message);
+    m_StateSends.push_back(STATE_SEND());
+    m_StateSends.back().Peer = Peer;
+    m_StateSends.back().Data = Data;
+}
+
+bool CNetplaySession::StateSendPending(size_t Peer) const
+{
+    for (size_t i = 0; i < m_StateSends.size(); i++)
+    {
+        if (m_StateSends[i].Peer == Peer)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+void CNetplaySession::SendStateChunks()
+{
+    // At most this much per call (one tick), and nothing while the link
+    // still has that many reliable packets on their way: the game's own
+    // packets share the connection
+    const int ChunksPerCall = 8;
+    const size_t MostPending = 24;
+    for (size_t i = 0; i < m_StateSends.size();)
+    {
+        STATE_SEND & Send = m_StateSends[i];
+        CNetplayLink & Link = *m_GamePeers[Send.Peer].Link;
+        if (Link.GetState() != CNetplayLink::State_Connected)
+        {
+            m_StateSends.erase(m_StateSends.begin() + i);
+            continue;
+        }
+        for (int n = 0; n < ChunksPerCall && Send.Offset < Send.Data.size() && Link.ReliablePending() < MostPending; n++)
+        {
+            size_t Size = (std::min)(Send.Data.size() - Send.Offset, (size_t)SaveChunkSize);
+            std::vector<uint8_t> Message;
+            CNetWriter w(Message);
+            w.U8(Msg_StateChunk);
+            w.U32((uint32_t)Send.Offset);
+            w.Bytes(&Send.Data[Send.Offset], Size);
+            Link.SendReliable(Message);
+            Send.Offset += Size;
+        }
+        if (Send.Offset >= Send.Data.size())
+        {
+            std::vector<uint8_t> Message;
+            CNetWriter w(Message);
+            w.U8(Msg_StateEnd);
+            Link.SendReliable(Message);
+            m_StateSends.erase(m_StateSends.begin() + i);
+            continue;
+        }
+        i++;
+    }
+}
+
+bool CNetplaySession::ReceiveState(uint64_t & Tick, uint64_t & Hash, uint32_t Words[4], uint32_t & Extra, std::vector<uint8_t> & Data, int TimeoutMs, std::string & Error, void (*Progress)(void *, int),
+                                   void * Context)
+{
+    double Deadline = CNetplayLink::NowUs() + TimeoutMs * 1000.0;
+    std::vector<uint8_t> Message;
+    int Shown = -1;
+    while (!m_StateDone)
+    {
+        while (!m_StateDone && m_Link.PopReliable(Message))
+        {
+            HandleGameReliable(Message);
+        }
+        if (m_StateDone)
+        {
+            break;
+        }
+        if (m_Link.GetState() == CNetplayLink::State_Closed)
+        {
+            Error = m_Link.CloseReason();
+            return false;
+        }
+        if (CNetplayLink::NowUs() > Deadline)
+        {
+            Error = "The game did not arrive from the host in time.";
+            return false;
+        }
+        int Percent = m_StateImage.empty() ? 0 : (int)(m_StateGot * 100 / m_StateImage.size());
+        if (Progress != nullptr && Percent != Shown)
+        {
+            Shown = Percent;
+            Progress(Context, Percent);
+        }
+        m_Link.WaitForMessage(20);
+    }
+    if (HashBytes(m_StateImage.data(), m_StateImage.size()) != m_StateBytesHash)
+    {
+        Error = "The game arrived damaged from the host.";
+        return false;
+    }
+    Tick = m_StateTick;
+    Hash = m_StateHash;
+    memcpy(Words, m_StateWords, sizeof(m_StateWords));
+    Extra = m_StateExtra;
+    Data.swap(m_StateImage);
+    return true;
+}
+
 void CNetplaySession::SendMeshInfo()
 {
     const char * Mesh = getenv("PJ64_NETPLAY_MESH");
@@ -1057,6 +1189,44 @@ void CNetplaySession::HandleGameReliable(const std::vector<uint8_t> & Message)
             m_SaveDone = true;
         }
         break;
+    case Msg_StateBegin:
+    {
+        m_StateTick = r.U64();
+        m_StateHash = r.U64();
+        for (int i = 0; i < 4; i++)
+        {
+            m_StateWords[i] = r.U32();
+        }
+        m_StateExtra = r.U32();
+        uint32_t Size = r.U32();
+        m_StateBytesHash = r.U64();
+        if (!r.Bad() && m_Rejoining && Size <= MaxStateSize)
+        {
+            m_StateBegun = true;
+            m_StateDone = false;
+            m_StateGot = 0;
+            m_StateImage.assign(Size, 0);
+        }
+        break;
+    }
+    case Msg_StateChunk:
+        if (m_StateBegun)
+        {
+            uint32_t Offset = r.U32();
+            size_t Size = r.Remaining();
+            if (!r.Bad() && (size_t)Offset + Size <= m_StateImage.size())
+            {
+                r.Bytes(&m_StateImage[Offset], Size);
+                m_StateGot += Size;
+            }
+        }
+        break;
+    case Msg_StateEnd:
+        if (m_StateBegun)
+        {
+            m_StateDone = true;
+        }
+        break;
     case Msg_Mesh:
     {
         int Count = r.U8();
@@ -1200,7 +1370,7 @@ bool CNetplaySession::PeerLinkClosed(size_t Peer, std::string & Why)
     return true;
 }
 
-void CNetplaySession::DropPeer(size_t Peer, const std::string & Reason)
+void CNetplaySession::DropPeer(size_t Peer, const std::string & Reason, bool Tell)
 {
     if (m_Role != Role_Host || Peer >= m_GamePeers.size())
     {
@@ -1208,6 +1378,10 @@ void CNetplaySession::DropPeer(size_t Peer, const std::string & Reason)
     }
     m_GamePeers[Peer].Link->Close(Reason);
     m_GamePeers[Peer].Dropped = true;
+    if (!Tell)
+    {
+        return;
+    }
     std::vector<uint8_t> Message;
     CNetWriter w(Message);
     w.U8(Msg_PlayerLeft);

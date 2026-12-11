@@ -113,7 +113,10 @@ BOOL CNetplayStartScreen::OnInitDialog(CWindow /*Focus*/, LPARAM /*InitParam*/)
     {
         PostMessage(WM_COMMAND, MAKEWPARAM(IDC_NP_REJOIN, BN_CLICKED), 0);
     }
-    return TRUE;
+    // Start on the button the player most likely wants, not in the nickname
+    // box with its text selected
+    GetDlgItem(CanRejoin ? IDC_NP_REJOIN : (SelectedGame() != nullptr ? IDC_NP_HOST : IDC_NP_CHOOSE_FOLDER)).SetFocus();
+    return FALSE;
 }
 
 void CNetplayStartScreen::ShowRejoin(bool Show)

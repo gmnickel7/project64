@@ -211,6 +211,17 @@ public:
     {
         return m_BootSkip;
     }
+    // Run-ahead ticks (see CNetplayInputs), used when the input delay is 0.
+    // Like the boot script, every player's lobby sets it from the shared
+    // game, so all machines agree.
+    void SetRunAhead(uint32_t Ticks)
+    {
+        m_RunAhead = Ticks;
+    }
+    uint32_t RunAhead() const
+    {
+        return m_RunAhead;
+    }
     // The other player's nickname; with more than two players, everyone
     // else's, joined with ", "
     std::string PeerNickname() const;
@@ -368,6 +379,7 @@ private:
     uint32_t m_Seed;
     uint32_t m_InputDelay;
     bool m_BootSkip = false;
+    uint32_t m_RunAhead = 0;
     bool m_LocalReady;
     bool m_HaveLocalInfo;
     NetplayPeerInfo m_LocalInfo;

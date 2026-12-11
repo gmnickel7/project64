@@ -8,6 +8,16 @@
 // (Slippi's rule). When the real input arrives and differs from what a tick
 // already used, that tick is the rollback point.
 //
+// Run-ahead (only with delay 0): a local input read on tick t counts for
+// tick t - RunAhead, which this machine has already run with a guess (the
+// input before it, repeated). When the reading differs, that tick is a
+// rollback point like a wrong guess for another player, so the frame shown
+// right after the reading already has it RunAhead ticks into the game: the
+// game's own lag between reading the pad and showing the result (two or more
+// ticks in most N64 games) is hidden. Nothing visible is skipped as long as
+// RunAhead is no more than that lag. The other players get the input for
+// tick t - RunAhead like any other and roll back that much deeper.
+//
 // Port 0 is always the host (player 1); the joiners are ports 1 to
 // Players - 1. Ports past the player count are unplugged and read as 0.
 // Each remote port is predicted and confirmed on its own; a tick is final
@@ -31,7 +41,12 @@ public:
         MaxPlayers = 4,
     };
 
-    CNetplayInputs(int LocalPort, uint32_t InputDelay, int Players = 2);
+    enum
+    {
+        MaxRunAhead = 4,
+    };
+
+    CNetplayInputs(int LocalPort, uint32_t InputDelay, int Players = 2, uint32_t RunAhead = 0);
 
     int LocalPort() const
     {
@@ -46,8 +61,14 @@ public:
         return m_Delay;
     }
 
+    uint32_t RunAhead() const
+    {
+        return m_RunAhead;
+    }
+
     // Call once per new tick, in order (1, 2, 3...). Returns the tick the
-    // input is for (Tick + delay).
+    // input is for (Tick + delay, or Tick - run-ahead; 0: none, the tick
+    // would be before the first).
     uint64_t AddLocalInput(uint64_t Tick, uint32_t Buttons);
     // Highest tick that has a local input
     uint64_t LocalLatest() const
@@ -156,10 +177,12 @@ private:
     bool FindRemote(int Port, uint64_t Tick, uint32_t & Buttons) const;
     bool FindHint(int Port, uint64_t Tick, uint32_t & Buttons) const;
     void CheckUsed(int Port, uint64_t Tick, uint32_t Buttons);
+    void Mispredicted(uint64_t Tick);
 
     int m_LocalPort;
     int m_Players;
     uint32_t m_Delay;
+    uint32_t m_RunAhead;
     uint64_t m_LocalLatest;
     uint64_t m_LocalConfirmed = 0;
     bool m_LocalConfirmedSet = false;
@@ -167,6 +190,7 @@ private:
     uint64_t m_RollbackFrom;
     uint64_t m_Mispredictions;
     std::vector<SLOT> m_Local;
+    std::vector<SLOT> m_UsedLocal; // run-ahead: what each simulated tick used for the local port
     std::vector<SLOT> m_Remote[MaxPlayers];
     std::vector<SLOT> m_UsedRemote[MaxPlayers]; // what each simulated tick used for each remote port
     std::vector<SLOT> m_Hint[MaxPlayers];       // inputs heard straight from that player (not yet confirmed)

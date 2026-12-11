@@ -927,7 +927,7 @@ void CNetplayLobbyDlg::RunCompatibilityCheck()
         {
             // An older Player 2 build joined with no game picked: every other
             // check is meaningless then
-            Text = m_IsHost ? "Player 2 has no game picked. They need to leave, pick a Pokemon Stadium game on their start screen, then join again."
+            Text = m_IsHost ? "A player has no game picked. They need to leave, pick a Pokemon Stadium game on their start screen, then join again."
                             : "Pick a Pokemon Stadium game on the start screen first: leave, pick it, then join again.";
         }
         SetBanner(Text);

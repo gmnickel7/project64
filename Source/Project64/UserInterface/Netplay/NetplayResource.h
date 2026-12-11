@@ -33,6 +33,7 @@
 #define IDC_NP_QUIT 3013
 #define IDC_NP_SAVE_LOGS 3016
 #define IDC_NP_SUBTITLE 3017
+#define IDC_NP_REJOIN 3018
 
 // Join code popup
 #define IDC_NP_JOIN_PROMPT 3020

@@ -65,6 +65,7 @@ public:
         COMMAND_ID_HANDLER_EX(IDC_NP_OPEN_FILE, OnOpenFile);
         COMMAND_ID_HANDLER_EX(IDC_NP_HOST, OnHost);
         COMMAND_ID_HANDLER_EX(IDC_NP_JOIN, OnJoin);
+        COMMAND_ID_HANDLER_EX(IDC_NP_REJOIN, OnRejoin);
         COMMAND_ID_HANDLER_EX(IDC_NP_SETTINGS, OnSettings);
         COMMAND_ID_HANDLER_EX(IDC_NP_SAVE_LOGS, OnSaveLogs);
         COMMAND_HANDLER_EX(IDC_NP_START_NICK, EN_CHANGE, OnNicknameChange);
@@ -84,6 +85,7 @@ private:
     void OnOpenFile(UINT Code, int Id, CWindow Control);
     void OnHost(UINT Code, int Id, CWindow Control);
     void OnJoin(UINT Code, int Id, CWindow Control);
+    void OnRejoin(UINT Code, int Id, CWindow Control);
     void OnSettings(UINT Code, int Id, CWindow Control);
     void OnSaveLogs(UINT Code, int Id, CWindow Control);
     void OnNicknameChange(UINT Code, int Id, CWindow Control);
@@ -103,6 +105,10 @@ private:
     void ShowReportIssue(const std::string & What);
     const NetplayGameFile * SelectedGame();
     void RunLobby(bool IsHost, const std::string & Code);
+    // The Rejoin button is there only while a match can be rejoined; the
+    // controls below it move up when it is not
+    void ShowRejoin(bool Show);
+    bool m_RejoinShown = true;
 
     NetplayGameList m_FolderGames;
     bool m_HasSingleFile = false;
@@ -305,6 +311,7 @@ private:
     void OnLeave(UINT Code, int Id, CWindow Control);
     void OnReady(UINT Code, int Id, CWindow Control);
     void OnStart(UINT Code, int Id, CWindow Control);
+    void ReadyBanner();
     void OnController(UINT Code, int Id, CWindow Control);
     void OnPlayerNameClick(UINT Code, int Id, CWindow Control);
     void ReturnToStart(const std::string & Message);

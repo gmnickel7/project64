@@ -527,6 +527,70 @@ static void TestCpuBuild()
     CHECK(CheckCompatibility(Host, Joiner).CanPlay());
 }
 
+static void TestRejoinTicket()
+{
+    std::vector<uint8_t> Bytes, Back;
+    for (int i = 0; i < 16; i++)
+    {
+        Bytes.push_back((uint8_t)(i * 17 + 3));
+    }
+    std::string Hex = BytesToHex(Bytes);
+    CHECK(Hex.size() == 32 && HexToBytes(Hex, Back) && Back == Bytes);
+    CHECK(!HexToBytes("abc", Back) && !HexToBytes("zz", Back) && HexToBytes("", Back) && Back.empty());
+
+    RejoinTicket Ticket;
+    Ticket.Token = Hex;
+    Ticket.JoinText = "PKMN-4821";
+    Ticket.RomPath = "C:\\Games\\N64\\Pokemon Stadium 2 (USA).z64";
+    Ticket.Crc1 = 0x03571182;
+    Ticket.Crc2 = 0x892FD06D;
+    Ticket.SavedAt = 1796976000;
+    SyncedSetting Setting;
+    Setting.Key = "CounterFactor";
+    Setting.Raw = 2;
+    Ticket.Settings.push_back(Setting);
+    Setting.Key = "RDRAMSize";
+    Setting.Raw = 0x800000;
+    Ticket.Settings.push_back(Setting);
+    Setting.Key = "NotSent";
+    Setting.HasRaw = false;
+    Ticket.Settings.push_back(Setting);
+    std::string Text = FormatRejoinTicket(Ticket);
+    RejoinTicket Read;
+    CHECK(ParseRejoinTicket(Text, Read));
+    CHECK(Read.Token == Ticket.Token && Read.JoinText == Ticket.JoinText && Read.RomPath == Ticket.RomPath);
+    CHECK(Read.Crc1 == Ticket.Crc1 && Read.Crc2 == Ticket.Crc2 && Read.SavedAt == Ticket.SavedAt);
+    CHECK(Read.Settings.size() == 2 && Read.Settings[1].Key == "RDRAMSize" && Read.Settings[1].Raw == 0x800000 && Read.Settings[1].HasRaw);
+    // Windows line ends read the same
+    std::string Crlf;
+    for (size_t i = 0; i < Text.size(); i++)
+    {
+        Crlf += Text[i] == '\n' ? std::string("\r\n") : std::string(1, Text[i]);
+    }
+    CHECK(ParseRejoinTicket(Crlf, Read) && Read.RomPath == Ticket.RomPath && Read.Settings.size() == 2);
+    // An address works as the way back too
+    Ticket.JoinText = "192.168.1.20:51064";
+    CHECK(ParseRejoinTicket(FormatRejoinTicket(Ticket), Read) && Read.JoinText == Ticket.JoinText);
+    // Broken tickets open nothing
+    CHECK(!ParseRejoinTicket("", Read));
+    CHECK(!ParseRejoinTicket("token=" + Hex + "\njoin=PKMN-4821\nrom=x.z64\ncrc=00000001-00000002\nsaved=5\n", Read)); // not marked
+    RejoinTicket Bad = Ticket;
+    Bad.Token = Hex.substr(0, 30);
+    CHECK(!ParseRejoinTicket(FormatRejoinTicket(Bad), Read));
+    Bad = Ticket;
+    Bad.JoinText = "";
+    CHECK(!ParseRejoinTicket(FormatRejoinTicket(Bad), Read));
+    Bad = Ticket;
+    Bad.RomPath = "";
+    CHECK(!ParseRejoinTicket(FormatRejoinTicket(Bad), Read));
+    Bad = Ticket;
+    Bad.SavedAt = 0;
+    CHECK(!ParseRejoinTicket(FormatRejoinTicket(Bad), Read));
+    // Two hours, no more
+    CHECK(RejoinTicketFresh(Ticket, Ticket.SavedAt) && RejoinTicketFresh(Ticket, Ticket.SavedAt + 7200));
+    CHECK(!RejoinTicketFresh(Ticket, Ticket.SavedAt + 7201) && !RejoinTicketFresh(Ticket, Ticket.SavedAt - 1));
+}
+
 int main()
 {
     TestGlidenSync();
@@ -543,6 +607,7 @@ int main()
     TestLobbyState();
     TestCombineJoiners();
     TestLobbyLayout();
+    TestRejoinTicket();
     printf("%d checks, %d failures\n", g_Checks, g_Failures);
     return g_Failures == 0 ? 0 : 1;
 }

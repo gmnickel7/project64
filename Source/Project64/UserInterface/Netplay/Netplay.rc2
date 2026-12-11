@@ -7,14 +7,14 @@
 
 IDB_NETPLAY_PUPPY       BITMAP                  "Netplay\\puppy.bmp"
 
-IDD_Netplay_Start DIALOGEX 0, 0, 300, 240
+IDD_Netplay_Start DIALOGEX 0, 0, 300, 260
 STYLE DS_SETFONT | DS_FIXEDSYS | DS_CENTER | WS_MINIMIZEBOX | WS_POPUP | WS_CAPTION | WS_SYSMENU
 EXSTYLE WS_EX_APPWINDOW
 CAPTION "Rollback N64"
 FONT 8, "MS Shell Dlg", 400, 0, 0x1
 BEGIN
     LTEXT         "Rollback N64",IDC_NP_TITLE,7,6,286,16,SS_NOPREFIX
-    LTEXT         "Online play for Pokemon Stadium 2",IDC_NP_SUBTITLE,7,23,286,8,SS_NOPREFIX | SS_ENDELLIPSIS
+    LTEXT         "Online play for Pokemon Stadium and Pokemon Stadium 2",IDC_NP_SUBTITLE,7,23,286,8,SS_NOPREFIX | SS_ENDELLIPSIS
     LTEXT         "Nickname:",IDC_NP_PLAYING_AS,7,43,48,8
     EDITTEXT      IDC_NP_START_NICK,58,40,90,14,ES_AUTOHSCROLL
     LTEXT         "3 to 16 letters (A-Z) and digits (0-9).",IDC_NP_START_NICK_HINT,154,43,139,8,SS_NOPREFIX | SS_ENDELLIPSIS
@@ -27,10 +27,11 @@ BEGIN
     PUSHBUTTON    "Open game file...",IDC_NP_OPEN_FILE,133,110,100,14
     PUSHBUTTON    "Host",IDC_NP_HOST,7,140,140,32
     PUSHBUTTON    "Join",IDC_NP_JOIN,153,140,140,32
-    CONTROL       "",IDC_NP_START_STATUS,"SysLink",WS_TABSTOP,7,178,286,34
-    PUSHBUTTON    "Settings",IDC_NP_SETTINGS,7,219,70,14
-    PUSHBUTTON    "Save logs for a bug report",IDC_NP_SAVE_LOGS,83,219,134,14
-    PUSHBUTTON    "Quit",IDCANCEL,223,219,70,14
+    PUSHBUTTON    "Rejoin the match you dropped from",IDC_NP_REJOIN,7,178,286,16
+    CONTROL       "",IDC_NP_START_STATUS,"SysLink",WS_TABSTOP,7,198,286,34
+    PUSHBUTTON    "Settings",IDC_NP_SETTINGS,7,239,70,14
+    PUSHBUTTON    "Save logs for a bug report",IDC_NP_SAVE_LOGS,83,239,134,14
+    PUSHBUTTON    "Quit",IDCANCEL,223,239,70,14
 END
 
 IDD_Netplay_Join DIALOGEX 0, 0, 220, 84
@@ -38,8 +39,8 @@ STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | DS_CENTER | WS_POPUP | WS_CAPTI
 CAPTION "Join a lobby"
 FONT 8, "MS Shell Dlg", 400, 0, 0x1
 BEGIN
-    LTEXT         "Type the host's connect code (like PKMN-4821), or their address.",IDC_NP_JOIN_PROMPT,7,7,206,16,SS_NOPREFIX
-    EDITTEXT      IDC_NP_JOIN_CODE,7,26,150,14,ES_AUTOHSCROLL
+    LTEXT         "Type the host's connect code, like PKMN-4821.\nThe host's address works too.",IDC_NP_JOIN_PROMPT,7,7,206,16,SS_NOPREFIX
+    EDITTEXT      IDC_NP_JOIN_CODE,7,26,206,14,ES_AUTOHSCROLL
     LTEXT         "",IDC_NP_JOIN_HINT,7,45,206,8,SS_NOPREFIX | SS_ENDELLIPSIS
     DEFPUSHBUTTON "Join",IDOK,109,63,50,14
     PUSHBUTTON    "Cancel",IDCANCEL,163,63,50,14
@@ -63,7 +64,7 @@ BEGIN
     LTEXT         "Controller plugin:",IDC_NP_CONTROLS_PLUGIN,8,40,274,8,SS_NOPREFIX | SS_ENDELLIPSIS
     PUSHBUTTON    "Configure controller...",IDC_NP_CONTROLS_CONFIG,8,54,110,14
     LTEXT         "Rumble Pak is turned on or off per controller in the controller setup. Transfer Paks are off during netplay.",IDC_NP_CONTROLS_PAK_INFO,8,76,274,26,SS_NOPREFIX
-    LTEXT         "Steam Controller: if a button maps to a keyboard key (Up arrow, Enter...), Steam is turning the pad into keys. In Steam, use Games > Add a Non-Steam Game to add Project64.exe, start it from Steam and pick a gamepad layout. Or turn off Steam Input for that pad in Steam's controller settings.",IDC_NP_CONTROLS_STEAM_INFO,8,106,274,44,SS_NOPREFIX
+    LTEXT         "",IDC_NP_CONTROLS_STEAM_INFO,8,106,274,44,SS_NOPREFIX
 END
 
 IDD_Netplay_Page_Audio DIALOGEX 0, 0, 290, 176
@@ -72,7 +73,7 @@ FONT 8, "MS Shell Dlg", 400, 0, 0x1
 BEGIN
     LTEXT         "Audio plugin:",IDC_NP_AUDIO_PLUGIN,8,8,274,8,SS_NOPREFIX | SS_ENDELLIPSIS
     PUSHBUTTON    "Configure audio...",IDC_NP_AUDIO_CONFIG,8,22,110,14
-    LTEXT         "Volume is set in the audio setup. Audio settings only change your own sound and never affect the other player.",IDC_NP_AUDIO_INFO,8,44,274,26,SS_NOPREFIX
+    LTEXT         "Volume is set in the audio setup. Audio settings only change your own sound and never affect the other players.",IDC_NP_AUDIO_INFO,8,44,274,26,SS_NOPREFIX
 END
 
 IDD_Netplay_Page_Video DIALOGEX 0, 0, 290, 176
@@ -95,18 +96,18 @@ BEGIN
     LTEXT         "3 to 16 letters (A-Z) and digits (0-9).",IDC_NP_NICK_HINT,110,25,172,8,SS_NOPREFIX | SS_ENDELLIPSIS
     LTEXT         "Input delay (frames):",IDC_NP_DELAY_LABEL_S,8,44,98,8
     COMBOBOX      IDC_NP_DELAY_COMBO_S,110,42,40,120,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    LTEXT         "Default 2. The host's value is used.",IDC_NP_DELAY_HINT_S,110,59,172,8,SS_NOPREFIX | SS_ENDELLIPSIS
+    LTEXT         "The lobby picks it for you; the host can change it.",IDC_NP_DELAY_HINT_S,110,59,172,8,SS_NOPREFIX | SS_ENDELLIPSIS
     LTEXT         "Connect-code server:",IDC_NP_SERVER_LABEL,8,78,98,8
     EDITTEXT      IDC_NP_SERVER_EDIT,110,76,172,14,ES_AUTOHSCROLL
     LTEXT         "Direct IP port:",IDC_NP_PORT_LABEL,8,98,98,8
     EDITTEXT      IDC_NP_PORT_EDIT,110,96,50,14,ES_NUMBER
-    LTEXT         "Leave the server empty to play by address only. Its port is 51065 unless you add one.",IDC_NP_SERVER_HINT,8,116,274,18,SS_NOPREFIX
-    CONTROL       "Hide my IP address from the other player",IDC_NP_HIDE_IP,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,8,138,274,10
+    LTEXT         "Leave the server empty to play by address only. The server's port is 51065 unless you type another.",IDC_NP_SERVER_HINT,8,116,274,18,SS_NOPREFIX
+    CONTROL       "Hide my IP address from the other players",IDC_NP_HIDE_IP,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,8,138,274,10
     LTEXT         "With connect codes, the match goes through the server instead of straight between you. Adds a little lag.",IDC_NP_HIDE_IP_HINT,20,150,262,18,SS_NOPREFIX
 END
 
 IDD_Netplay_Lobby DIALOGEX 0, 0, 500, 300
-STYLE DS_SETFONT | DS_FIXEDSYS | DS_CENTER | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME
+STYLE DS_SETFONT | DS_FIXEDSYS | DS_CENTER | WS_MINIMIZEBOX | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME
 EXSTYLE WS_EX_APPWINDOW
 CAPTION "Rollback N64 - Lobby"
 FONT 8, "MS Shell Dlg", 400, 0, 0x1

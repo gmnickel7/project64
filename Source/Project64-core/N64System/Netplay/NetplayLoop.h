@@ -24,6 +24,7 @@
 //     host checks every joiner, each joiner checks the host).
 #include "NetplayInputs.h"
 #include "NetplaySession.h"
+#include <future>
 #include <map>
 #include <math.h>
 #include <memory>
@@ -57,6 +58,22 @@ public:
     virtual void PrepareLiveTick()
     {
     }
+    // A player rejoining a running game. The host turns one of its
+    // snapshots into what goes over the wire (Extra: one value of the
+    // machine's own that a snapshot lacks); the returning player's machine,
+    // which never ran those ticks, becomes that game.
+    // ExportState runs on a helper thread while the game goes on: it may
+    // only read Snapshot and values that no longer change.
+    virtual bool ExportState(const std::vector<uint8_t> & Snapshot, std::vector<uint8_t> & Data, uint32_t & Extra)
+    {
+        Data = Snapshot;
+        Extra = 0;
+        return true;
+    }
+    virtual bool ImportState(const std::vector<uint8_t> & Data, uint32_t /*Extra*/)
+    {
+        return LoadState(Data);
+    }
     // The emulator is shutting down: stop waiting
     virtual bool StopRequested() = 0;
     virtual void ShowStatus(const std::string & Text) = 0;
@@ -79,7 +96,7 @@ public:
     // plugin would hold the game to real time) and most frames aren't drawn
     bool IsResimulating() const
     {
-        return m_Tick < m_LiveTick || m_SkipDraw || (m_LiveTick < m_BootScriptEnd && !m_BootShowing) || (m_CatchingUp && !m_CatchUpShowing);
+        return m_Tick < m_LiveTick || m_SkipDraw || (m_LiveTick < m_BootScriptEnd && !m_BootShowing) || (m_CatchingUp && !m_CatchUpShowing) || m_RejoinPending;
     }
     // Whether the frame the machine has just finished (the one on screen at
     // the coming VI refresh) is to be left undrawn: asked before OnTickStart
@@ -155,6 +172,14 @@ public:
     uint64_t Fills() const
     {
         return m_Fills;
+    }
+    uint64_t Rejoins() const
+    {
+        return m_Rejoins;
+    }
+    uint64_t PlayersBack() const
+    {
+        return m_PlayersBack;
     }
     uint64_t CatchUps() const
     {
@@ -287,6 +312,9 @@ private:
         uint64_t FilledThrough = 0;                 // host: newest tick of this player's the host set itself
         double FillSinceUs = 0;
         uint64_t LiveSeen = 0;       // host, while filling: newest tick its game reported running
+        bool RejoinWaiting = false;  // host: dropped, connected again, the game not sent yet
+        bool Rejoining = false;      // host: back in, catching up (filled like a stopped game)
+        uint64_t LastOwnInput = 0;   // host: last tick with this player's own input before it was dropped
         double Samples[TimeSamples]; // ticks we are ahead (negative: behind)
         uint32_t SampleCount;
         double Advantage;
@@ -309,10 +337,31 @@ private:
     void ShowStatus();
     void Log(const char * Format, ...);
     void FillBootScript();
+    // A dropped player coming back (3-4 players). Host: once its link is up
+    // again it gets the game at the last checked tick and every input since,
+    // and its port is filled with blanks, like a joiner whose game stopped,
+    // until its game has caught up. Returning player: its first tick waits
+    // for that game and becomes it.
+    void StartRejoin(size_t Peer);
+    void EndFill(size_t Peer, double Now);
+    void TakeOverRunningGame();
+    static bool RejoinProgress(void * Context, int Percent);
+    bool m_RejoinPending = false; // returning player: the game hasn't arrived yet
+    int m_RejoinPercent = -1;
+    uint64_t m_Rejoins = 0;
+    uint64_t m_PlayersBack = 0; // joiner: times the host said a player plays again
+    // Host: the game being packed for a returning player (the job last, so
+    // it is waited for before what it uses goes away)
+    bool m_ExportRunning = false;
+    size_t m_ExportPeer = 0;
+    uint64_t m_ExportTick = 0, m_ExportHash = 0;
+    uint32_t m_ExportWords[4] = {0, 0, 0, 0}, m_ExportExtra = 0;
+    std::vector<uint8_t> m_ExportSnapshot, m_ExportData;
+    std::future<bool> m_ExportJob;
     // Host, 3-4 players: a joiner who leaves, loses the connection or hangs
     // is dropped and the others play on with that controller left alone
     bool CanDrop(size_t Peer) const;
-    void DropPeer(size_t Peer, const std::string & Why, const std::string & TellThem);
+    void DropPeer(size_t Peer, const std::string & Why, const std::string & TellThem, bool TellOthers = true);
     void FillDropped();
     void CheckPeers();
     // Host, 3-4 players: a joiner everyone has waited FillAfterMs for gets

@@ -4,6 +4,7 @@
 #include <Project64-core/N64System/Netplay/NetplayMatch.h>
 #include <Project64/Settings/UISettings.h>
 #include <algorithm>
+#include <time.h>
 
 enum
 {
@@ -135,6 +136,10 @@ void CNetplayLobbyDlg::OnGetMinMaxInfo(LPMINMAXINFO Info)
     AdjustWindowRectEx(&Min, GetStyle(), FALSE, GetExStyle());
     Info->ptMinTrackSize.x = Min.Width();
     Info->ptMinTrackSize.y = Min.Height();
+    // A little room to grow, not more: everything fits at the smallest size,
+    // and a much larger window only pulls the controls apart
+    Info->ptMaxTrackSize.x = Min.Width() * 5 / 4;
+    Info->ptMaxTrackSize.y = Min.Height() * 5 / 4;
 }
 
 void CNetplayLobbyDlg::OnSize(UINT /*Type*/, CSize /*Size*/)
@@ -192,6 +197,15 @@ void CNetplayLobbyDlg::Layout()
     // A combo box's height includes its drop-down list
     Place(m_hWnd, IDC_NP_LOBBY_DELAY_COMBO, L.DelayCombo, u.Y(100));
     Place(m_hWnd, IDC_NP_LOBBY_DELAY_SUFFIX, L.DelaySuffix);
+    if (!m_IsHost)
+    {
+        // No Start button for a joiner: Ready takes the corner
+        int Shift = L.Start.Left - L.Ready.Left;
+        L.Controller.Left += Shift;
+        L.Controller.Right += Shift;
+        L.Ready.Left += Shift;
+        L.Ready.Right += Shift;
+    }
     Place(m_hWnd, IDC_NP_LOBBY_CONTROLLER, L.Controller);
     Place(m_hWnd, IDC_NP_LOBBY_READY, L.Ready);
     Place(m_hWnd, IDC_NP_LOBBY_START, L.Start);
@@ -348,7 +362,9 @@ void CNetplayLobbyDlg::Refresh()
         }
         SetText(Pak[i], Cards[i].Used ? "Pak: none (rentals)" : "");
         SetText(Status[i], Cards[i].Status);
+        // The save bar shows only while the game is starting
         CProgressBarCtrl(GetDlgItem(Progress[i])).SetPos(s.Starting && Cards[i].Used ? 100 : 0);
+        GetDlgItem(Progress[i]).ShowWindow(s.Starting && Cards[i].Used ? SW_SHOWNA : SW_HIDE);
     }
 
     // Ping: the worst of this player's links. Security code: each link has
@@ -366,14 +382,14 @@ void CNetplayLobbyDlg::Refresh()
             {
                 Rtt = (std::max)(Rtt, Link->RttMs());
                 JoinerPings.push_back(Link->RttMs());
-                Code = Slots.size() == 1 ? Link->SecurityCode() : (Link->SecurityCode().empty() ? Code : std::string("each player has their own"));
+                Code = Slots.size() == 1 ? Link->SecurityCode() : (Link->SecurityCode().empty() ? Code : std::string("*"));
             }
         }
     }
     // Both ends of a link see the same code; if the codes differ, someone
     // is in between
-    SetText(IDC_NP_LOBBY_SECURE, Code.empty() ? std::string() : "Encrypted, code " + Code);
-    SetText(IDC_NP_LOBBY_PING, Rtt > 0 ? std::string(stdstr_f("Ping %d ms", (int)(Rtt + 0.5))) : std::string("Ping -"));
+    SetText(IDC_NP_LOBBY_SECURE, Code.empty() ? std::string() : (Code == "*" ? std::string("Encrypted (a code per player)") : "Encrypted, code " + Code));
+    SetText(IDC_NP_LOBBY_PING, Rtt > 0 ? std::string(stdstr_f("Ping %d ms", (int)(Rtt + 0.5))) : std::string());
     SetButtonText(IDC_NP_LOBBY_READY, Netplay::ReadyButtonLabel(s));
     GetDlgItem(IDC_NP_LOBBY_READY).EnableWindow(Netplay::CanToggleReady(s));
     GetDlgItem(IDC_NP_LOBBY_START).EnableWindow(Netplay::CanStartGame(s));
@@ -421,6 +437,8 @@ static Netplay::CompatInfo FromPeerInfo(const NetplayPeerInfo & Info)
         Setting.Key = Info.Settings[i].Key;
         Setting.Label = Info.Settings[i].Label;
         Setting.Value = Info.Settings[i].Value;
+        Setting.Raw = Info.Settings[i].Raw;
+        Setting.HasRaw = Info.Settings[i].HasRaw;
         Compat.Settings.push_back(Setting);
     }
     return Compat;
@@ -441,6 +459,8 @@ static NetplayPeerInfo ToPeerInfo(const Netplay::CompatInfo & Compat)
         Setting.Key = Compat.Settings[i].Key;
         Setting.Label = Compat.Settings[i].Label;
         Setting.Value = Compat.Settings[i].Value;
+        Setting.Raw = Compat.Settings[i].Raw;
+        Setting.HasRaw = true;
         Info.Settings.push_back(Setting);
     }
     return Info;
@@ -593,7 +613,7 @@ void CNetplayLobbyDlg::JoinerLeft(int Slot, const std::string & Reason)
     std::string Name = m_Joiners[Slot].HaveInfo ? m_Joiners[Slot].Info.Nickname : std::string("A player");
     m_Joiners[Slot] = JOINER();
     CombineJoiners();
-    SetBanner(Reason.find(RemovedReason) != std::string::npos ? "You removed " + Name + ". Their spot is open again." : Name + " left (" + Reason + "). Their spot is open again.");
+    SetBanner(Reason.find(RemovedReason) != std::string::npos ? "You removed " + Name + ". Their spot is open again." : (Reason.find("left the lobby") != std::string::npos ? Name + " left. Their spot is open again." : Name + " is gone (" + Reason + "). Their spot is open again."));
 }
 
 void CNetplayLobbyDlg::PeerInfoArrived(int Slot, const NetplayPeerInfo & Info)
@@ -808,6 +828,11 @@ void CNetplayLobbyDlg::NetTick()
             break;
         case CNetplaySession::Ev_PeerInfo:
             PeerInfoArrived(Event.Slot, Event.Info);
+            if (m_IsHost && m_Session)
+            {
+                // A player who joined later hasn't heard the input delay yet
+                m_Session->SendInputDelay((uint32_t)m_InputDelay);
+            }
             break;
         case CNetplaySession::Ev_PeerReady:
             if (m_IsHost && Event.Slot >= 1 && Event.Slot < Netplay::MaxPlayers)
@@ -819,6 +844,7 @@ void CNetplayLobbyDlg::NetTick()
             {
                 m_State.PeerReady = Event.Flag;
             }
+            ReadyBanner();
             break;
         case CNetplaySession::Ev_InputDelay:
             m_InputDelay = Netplay::ClampInputDelay((int)Event.Value);
@@ -901,7 +927,7 @@ void CNetplayLobbyDlg::CheckJoiner(int Slot)
     }
     else
     {
-        SetBanner(j.Info.Nickname + " can play. Press Ready, then Start when everyone is ready.");
+        SetBanner(j.Info.Nickname + " joined. Press Ready, then Start when everyone is ready.");
     }
     Refresh();
 }
@@ -925,7 +951,7 @@ void CNetplayLobbyDlg::RunCompatibilityCheck()
         {
             // An older Player 2 build joined with no game picked: every other
             // check is meaningless then
-            Text = m_IsHost ? "Player 2 has no game picked. They need to leave, pick a Pokemon Stadium game on their start screen, then join again."
+            Text = m_IsHost ? "A player has no game picked. They need to leave, pick a Pokemon Stadium game on their start screen, then join again."
                             : "Pick a Pokemon Stadium game on the start screen first: leave, pick it, then join again.";
         }
         SetBanner(Text);
@@ -992,6 +1018,28 @@ void CNetplayLobbyDlg::Launch()
     m_Session->SetBootSkip(BootSkip);
     NetplayLog("lobby: boot script to the mode menu %s", BootSkip ? "on" : "off (not Pokemon Stadium 2 US)");
     CNetplaySession::SetActive(m_Session);
+    if (!m_IsHost && m_Session->Players() > 2 && m_Session->RejoinToken().size() == (size_t)CNetplaySession::RejoinTokenSize)
+    {
+        // The way back in after a crash or a lost connection: the start
+        // screen offers it for two hours
+        Netplay::RejoinTicket Ticket;
+        Ticket.Token = Netplay::BytesToHex(m_Session->RejoinToken());
+        Ticket.JoinText = m_Code;
+        Ticket.RomPath = m_Game.Path;
+        Ticket.Crc1 = m_Game.Header.Crc1;
+        Ticket.Crc2 = m_Game.Header.Crc2;
+        Ticket.SavedAt = (int64_t)time(nullptr);
+        if (m_Overrides.Active())
+        {
+            Ticket.Settings = m_Peer.Settings;
+        }
+        NetplaySaveRejoinTicket(Ticket);
+        NetplayLog("lobby: rejoin ticket saved");
+    }
+    else
+    {
+        NetplayForgetRejoinTicket(); // an older match's ticket opens nothing now
+    }
     m_Result.Play = true;
     m_Result.IsHost = m_IsHost;
     m_Result.RomPath = m_Game.Path;
@@ -1034,7 +1082,25 @@ void CNetplayLobbyDlg::OnReady(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)
     }
     m_State.LocalReady = !m_State.LocalReady;
     m_Session->SendReady(m_State.LocalReady);
+    ReadyBanner();
     Refresh();
+}
+
+void CNetplayLobbyDlg::ReadyBanner()
+{
+    // What to do next, once everyone here can play
+    if (!Netplay::CanToggleReady(m_State))
+    {
+        return;
+    }
+    if (m_IsHost)
+    {
+        SetBanner(Netplay::CanStartGame(m_State) ? "Everyone is ready. Press Start." : (m_State.LocalReady ? "Waiting for the other players to press Ready." : "Press Ready, then Start when everyone is ready."));
+    }
+    else
+    {
+        SetBanner(m_State.LocalReady ? "You are ready. The host starts the game." : "Ready to play. Press Ready; the host starts the game.");
+    }
 }
 
 void CNetplayLobbyDlg::OnStart(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)

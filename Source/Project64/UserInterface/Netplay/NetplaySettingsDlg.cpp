@@ -52,10 +52,15 @@ BOOL CNetplaySettingsDlg::OnInitDialog(CWindow /*Focus*/, LPARAM /*InitParam*/)
     m_Audio.GetDlgItem(IDC_NP_AUDIO_PLUGIN).SetWindowText(stdstr(PluginLabel("Audio plugin: ", PluginName(PLUGIN_TYPE_AUDIO))).ToUTF16().c_str());
 
     // Video: the plugin itself is locked so both players match
-    std::string VideoText = std::string("Graphics plugin: ") + Netplay::LockedGfxPluginName + ". Both players use the same graphics plugin, so it can't be changed here.";
+    std::string VideoText = std::string("Graphics plugin: ") + Netplay::LockedGfxPluginName + ". All players use the same graphics plugin, so it can't be changed here.";
     m_Video.GetDlgItem(IDC_NP_VIDEO_PLUGIN).SetWindowText(stdstr(VideoText).ToUTF16().c_str());
     m_Video.GetDlgItem(IDC_NP_VIDEO_CONFIG).EnableWindow(m_AllowVideoChanges);
     CButton(m_Video.GetDlgItem(IDC_NP_VIDEO_FULLSCREEN)).SetCheck(UISettingsLoadBool(Netplay_FullScreen) ? BST_CHECKED : BST_UNCHECKED);
+
+    // Longer than a resource string may be (256 characters), so set here
+    m_Controls.GetDlgItem(IDC_NP_CONTROLS_STEAM_INFO)
+        .SetWindowText(L"Steam Controller: if a button maps to a keyboard key (Up arrow, Enter...), Steam is turning the pad into keys. In Steam, use Games > Add a Non-Steam Game to add "
+                       L"Project64.exe, start it from Steam and pick a gamepad layout. Or turn off Steam Input for that pad in Steam's controller settings.");
 
     // Netplay
     CEdit Nick(m_Netplay.GetDlgItem(IDC_NP_NICK_EDIT));

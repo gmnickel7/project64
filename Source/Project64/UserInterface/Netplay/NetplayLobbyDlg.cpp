@@ -104,7 +104,9 @@ BOOL CNetplayLobbyDlg::OnInitDialog(CWindow /*Focus*/, LPARAM /*InitParam*/)
     Layout();
     Refresh();
     SetTimer(NetTimerId, NetTimerMs);
-    GetDlgItem(m_IsHost ? IDC_NP_LOBBY_COPY : IDC_NP_LOBBY_READY).SetFocus();
+    // (a joiner's Ready is still greyed out here, and focus would fall on the
+    // address box and select its text)
+    GetDlgItem(m_IsHost ? IDC_NP_LOBBY_COPY : IDC_NP_LOBBY_LEAVE).SetFocus();
     return FALSE;
 }
 

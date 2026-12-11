@@ -345,8 +345,9 @@ private:
     void StartRejoin(size_t Peer);
     void EndFill(size_t Peer, double Now);
     void TakeOverRunningGame();
-    static void RejoinProgress(void * Context, int Percent);
+    static bool RejoinProgress(void * Context, int Percent);
     bool m_RejoinPending = false; // returning player: the game hasn't arrived yet
+    int m_RejoinPercent = -1;
     uint64_t m_Rejoins = 0;
     uint64_t m_PlayersBack = 0; // joiner: times the host said a player plays again
     // Host: the game being packed for a returning player (the job last, so

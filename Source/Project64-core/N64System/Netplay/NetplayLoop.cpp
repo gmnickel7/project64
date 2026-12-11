@@ -750,10 +750,17 @@ void CNetplayLoop::StartRejoin(size_t PeerIndex)
     m_Machine.ShowStatus(Format("Netplay: %s is rejoining.", m_Session->PlayerName(Port).c_str()));
 }
 
-void CNetplayLoop::RejoinProgress(void * Context, int Percent)
+bool CNetplayLoop::RejoinProgress(void * Context, int Percent)
 {
+    // Called every few milliseconds while the game arrives; false stops the
+    // wait (the player is closing the emulator)
     CNetplayLoop * Loop = (CNetplayLoop *)Context;
-    Loop->m_Machine.ShowStatus(Format("Netplay: rejoining, receiving the game %d%%", Percent));
+    if (Percent != Loop->m_RejoinPercent)
+    {
+        Loop->m_RejoinPercent = Percent;
+        Loop->m_Machine.ShowStatus(Format("Netplay: rejoining, receiving the game %d%%", Percent));
+    }
+    return !Loop->m_Machine.StopRequested();
 }
 
 void CNetplayLoop::TakeOverRunningGame()

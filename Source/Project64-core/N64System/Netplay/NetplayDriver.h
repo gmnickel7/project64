@@ -68,6 +68,8 @@ private:
     bool SaveState(std::vector<uint8_t> & Data) override;
     bool LoadState(const std::vector<uint8_t> & Data) override;
     uint64_t HashState(const std::vector<uint8_t> & Data) override;
+    bool ExportState(const std::vector<uint8_t> & Snapshot, std::vector<uint8_t> & Data, uint32_t & Extra) override;
+    bool ImportState(const std::vector<uint8_t> & Data, uint32_t Extra) override;
     uint32_t ReadLocalController() override;
     void SetTickInputs(const uint32_t Buttons[4]) override;
     int TakePadRead() override;

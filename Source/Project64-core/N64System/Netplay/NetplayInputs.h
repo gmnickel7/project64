@@ -20,7 +20,9 @@ class CNetplayInputs
 public:
     enum
     {
-        RingSize = 1024, // ticks of input history kept (about 17 s)
+        // Ticks of input history kept (over 2 minutes): a player rejoining a
+        // running game is sent every input since the snapshot it starts from
+        RingSize = 8192,
         // The first ticks after power-on run with no input on both machines, so
         // the snapshot before tick 1 is never needed for a rollback
         WarmupTicks = 2,
@@ -117,6 +119,10 @@ public:
     // ran with a different input (LiveTick and before) is the rollback point.
     // Ticks must come in order from at most LocalLatest() + 1.
     void OverrideLocal(uint64_t Tick, uint32_t Buttons, uint64_t LiveTick);
+    // A player rejoining a running game: forget everything and start as if
+    // tick Tick had just been run with these inputs (all ports confirmed up
+    // to it; the local port blank for the delay ticks after it)
+    void StartAt(uint64_t Tick, const uint32_t Words[4]);
     // A real (not predicted) input of any port, local or remote
     bool KnownInput(int Port, uint64_t Tick, uint32_t & Buttons) const;
     bool IsRemotePort(int Port) const

@@ -31,6 +31,18 @@ Branch `netplay-v2-4p`. Everything in `netplay.md` still holds; this file lists 
 - `Msg_PlayerLeft` (reliable, host to the remaining joiners) names the port, for the status line and the log (`player-left`). The dropped player's own game ends with "the game went on without you".
 - The host skips a dropped player in time sync and the desync check. When the last joiner goes, or the host itself, the game ends as before.
 
+## A dropped player comes back (3-4 players)
+
+A joiner whose game crashed or whose connection went away can get back into the same running match, as the same player. Nobody else can take that place.
+
+- When the match starts, the host gives every joiner a secret 16-byte token (in `Msg_Start`). The joiner keeps it in `Config/netplay-rejoin` with the connect code or address, the game file and the host's settings it took over. The file is never logged and is ignored after two hours.
+- The start screen then shows **Rejoin the match you dropped from**. It connects to the host again and sends the token (`Msg_Rejoin`). The host listens only while a player is missing, and only the missing player's token (compared in constant time) and the same ROM get in; anyone else is refused. The button keeps knocking for up to 30 seconds, because the host needs about 5 seconds to give up on the old connection.
+- The host sends the game as it was at the newest tick all players agreed on (`Msg_StateBegin/Chunk/End`): the snapshot, packed on a helper thread, in small pieces between the input packets, so nobody's game waits for it. The returning player's emulator loads it, checks its hash against the host's, and replays the inputs since then at full speed.
+- Meanwhile the host keeps that controller blank, exactly as while the player was away. Once the returning game runs close behind the others, the player's own buttons count again from an agreed tick, everyone is told (`Msg_PlayerBack`), and the returned player and the other joiners get fresh keys to send each other inputs directly (`Msg_MeshPeer`).
+- A returning player who goes silent for 15 seconds or is not caught up after 2 minutes is dropped again without a message to the others, and may try again.
+- Not covered: 2-player matches, the host (the host leaving ends the match), and the last remaining joiner.
+- Tests: `netplay_test rejoin [delay] [kind]` (0 comes back, 1 first try goes silent, 2 dies again and comes back again, 3 with the connect code). Unattended on Windows: `PJ64_NETPLAY_AUTO=rejoin` presses the button.
+
 ## A joiner's game stops for a moment (3-4 players)
 - A hitch, a full-screen switch or a controller being plugged in can stop one PC for a second or two. Everyone used to wait for it. Now, once the host has waited 300 ms (`FillAfterMs`) on that one joiner (and only when it is the only one holding things up), the host gives that joiner's port blank inputs, just enough for everyone to keep playing (`FillFrozen`), and forwards them as usual. The others see one short pause instead of the whole freeze.
 - The host also sends those blanks back to the frozen joiner as the final word on its own port (`OverrideLocal`). On a joiner in a 3-4 player game, its own input for a tick is only final once the host has it (`LocalConfirmed`), and it never runs more than a rollback window past that, so a replaced input can always be rolled back. The host ignores the joiner's own copies of filled ticks. Only the host's copy ever confirms a tick, so all games stay identical.

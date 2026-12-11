@@ -366,6 +366,26 @@ bool CN64System::LoadStateFromBuffer(const std::vector<uint8_t> & Buffer, uint32
     return true;
 }
 
+bool CN64System::LoadStateFromOtherMachine(const std::vector<uint8_t> & Buffer, uint32_t SaveUsing)
+{
+    // Which save chip the game uses is found out while it runs (the first
+    // DMA to the cartridge's save area decides) and is not in a snapshot:
+    // a machine that never ran those ticks would pick again, maybe otherwise
+    m_SaveUsing = (SAVE_CHIP_TYPE)SaveUsing;
+    if (!LoadStateFromBuffer(Buffer))
+    {
+        return false;
+    }
+    // LoadStateFromBuffer only drops compiled code in pages that differ;
+    // code this machine compiled for its own earlier ticks may be linked
+    // in ways that fit only them
+    if (m_Recomp != nullptr)
+    {
+        m_Recomp->ResetRecompCode(true);
+    }
+    return true;
+}
+
 bool CN64System::IsRollbackResimulating() const
 {
     return m_RollbackTest != nullptr && m_RollbackTest->IsResimulating();

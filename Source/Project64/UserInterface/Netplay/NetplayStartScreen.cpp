@@ -2,9 +2,11 @@
 
 #include "NetplayUI.h"
 #include <Project64-core/N64System/Netplay/NetplayDriver.h>
+#include <Project64-core/N64System/Netplay/NetplayMatch.h>
 #include <Project64/Settings/UISettings.h>
 #include <Project64/UserInterface/WTLControls/GetCWindowText.h>
 #include <shlobj.h>
+#include <time.h>
 
 void CNetplayTips::Attach(HWND Dialog)
 {
@@ -93,12 +95,52 @@ BOOL CNetplayStartScreen::OnInitDialog(CWindow /*Focus*/, LPARAM /*InitParam*/)
     LoadRememberedFile();
     RescanFolder();
 
+    // A match this player dropped out of that may still be running
+    Netplay::RejoinTicket Ticket;
+    bool CanRejoin = NetplayLoadRejoinTicket(Ticket);
+    ShowRejoin(CanRejoin);
+    if (CanRejoin)
+    {
+        m_Tips.SetText(GetDlgItem(IDC_NP_REJOIN), "Goes back into the match you were in, as the same player, if it is still running. Only you can take your place.");
+    }
+
     std::string Auto = NetplayAutoMode();
     if (Auto == "host" || Auto.compare(0, 5, "join:") == 0)
     {
         PostMessage(WM_COMMAND, MAKEWPARAM(Auto == "host" ? IDC_NP_HOST : IDC_NP_JOIN, BN_CLICKED), 0);
     }
+    else if (Auto == "rejoin" && CanRejoin)
+    {
+        PostMessage(WM_COMMAND, MAKEWPARAM(IDC_NP_REJOIN, BN_CLICKED), 0);
+    }
     return TRUE;
+}
+
+void CNetplayStartScreen::ShowRejoin(bool Show)
+{
+    if (Show == m_RejoinShown)
+    {
+        return;
+    }
+    m_RejoinShown = Show;
+    // The button's row (16 high plus the gap of 4, in dialog units)
+    RECT Row = {0, 0, 0, 20};
+    MapDialogRect(&Row);
+    int Move = Show ? Row.bottom : -Row.bottom;
+    static const int Below[] = {IDC_NP_START_STATUS, IDC_NP_SETTINGS, IDC_NP_SAVE_LOGS, IDCANCEL};
+    for (size_t i = 0; i < sizeof(Below) / sizeof(Below[0]); i++)
+    {
+        CWindow Control = GetDlgItem(Below[i]);
+        RECT Rect;
+        Control.GetWindowRect(&Rect);
+        ScreenToClient(&Rect);
+        Control.SetWindowPos(nullptr, Rect.left, Rect.top + Move, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    RECT Window;
+    GetWindowRect(&Window);
+    SetWindowPos(nullptr, 0, 0, Window.right - Window.left, Window.bottom - Window.top + Move, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    GetDlgItem(IDC_NP_REJOIN).ShowWindow(Show ? SW_SHOWNA : SW_HIDE);
+    Invalidate();
 }
 
 void CNetplayStartScreen::RefreshPlayingAs()
@@ -455,6 +497,124 @@ void CNetplayStartScreen::OnJoin(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)
         return;
     }
     RunLobby(false, Join.Code);
+}
+
+void CNetplayStartScreen::OnRejoin(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)
+{
+    Netplay::RejoinTicket Ticket;
+    NetplayGameFile Game;
+    std::vector<uint8_t> Token;
+    if (!NetplayLoadRejoinTicket(Ticket) || !Netplay::HexToBytes(Ticket.Token, Token))
+    {
+        ShowRejoin(false);
+        SetStatus("That match can't be rejoined any more (it started over two hours ago, or its game file is gone).");
+        return;
+    }
+    if (!NetplayReadGameFile(Ticket.RomPath, Game) || Game.Header.Crc1 != Ticket.Crc1 || Game.Header.Crc2 != Ticket.Crc2)
+    {
+        SetStatus("The game file of that match changed or can't be read, so it can't be rejoined.");
+        return;
+    }
+    if (!EnsureControllerSetUp())
+    {
+        return;
+    }
+    Netplay::JoinTarget Target = Netplay::ParseJoinText(Ticket.JoinText);
+    uint32_t PortSetting = UISettingsLoadDword(Netplay_DirectPort);
+    uint16_t Port = PortSetting >= 1024 && PortSetting <= 65535 ? (uint16_t)PortSetting : (uint16_t)Netplay::DirectPortDefault;
+    const char * ServerOverride = getenv("PJ64_NETPLAY_SERVER");
+    std::string ServerText = ServerOverride != nullptr ? std::string(ServerOverride) : UISettingsLoadStringVal(Netplay_ServerAddress);
+    const char * HideOverride = getenv("PJ64_NETPLAY_HIDE");
+    bool Hide = UISettingsLoadBool(Netplay_HideAddress) || (HideOverride != nullptr && HideOverride[0] == '1');
+    NetAddress Server, Address;
+    if (Target.What == Netplay::JoinTarget::ConnectCode ? (ServerText.empty() || !NetParseAddress(ServerText, NetplayMatch::DefaultPort, Server)) : !NetParseAddress(Target.Text, Port, Address))
+    {
+        SetStatus("Can't rejoin: the way to the host (connect-code server or address) isn't set any more.");
+        return;
+    }
+
+    // The host lets this player back in once it has given up on the old
+    // connection (about 5 seconds after it went quiet): knock until then
+    NetplayLog("start: rejoining the match");
+    SetStatus("Rejoining your match...");
+    EnableWindow(FALSE);
+    HCURSOR OldCursor = SetCursor(LoadCursor(nullptr, IDC_WAIT));
+    std::shared_ptr<CNetplaySession> Session;
+    std::string Problem = "the host did not answer. The match may be over.";
+    bool In = false, GiveUp = false;
+    DWORD Started = GetTickCount();
+    while (!In && !GiveUp && GetTickCount() - Started < 30000)
+    {
+        Session.reset(new CNetplaySession(CNetplaySession::Role_Joiner));
+        Session->Link().SetHideAddress(Hide);
+        Session->SetRejoin(Token, Ticket.Crc1, Ticket.Crc2);
+        if (!(Target.What == Netplay::JoinTarget::ConnectCode ? Session->Link().JoinWithCode(Server, Target.Text) : Session->Join(Address)))
+        {
+            Problem = Session->Link().CloseReason();
+            break;
+        }
+        bool Closed = false;
+        DWORD TryStarted = GetTickCount();
+        while (!In && !Closed && GetTickCount() - TryStarted < 12000)
+        {
+            CNetplaySession::Event Event;
+            while (Session->PollEvent(Event))
+            {
+                if (Event.Kind == CNetplaySession::Ev_Start && Event.Flag)
+                {
+                    In = true;
+                }
+                else if (Event.Kind == CNetplaySession::Ev_Closed)
+                {
+                    Closed = true;
+                    Problem = Event.Text;
+                }
+            }
+            // The window keeps painting while this waits
+            MSG Message;
+            while (PeekMessage(&Message, nullptr, 0, 0, PM_REMOVE))
+            {
+                TranslateMessage(&Message);
+                DispatchMessage(&Message);
+            }
+            Sleep(10);
+        }
+        if (!In)
+        {
+            // "Still playing" is the host not having noticed the drop yet;
+            // anything else (other ROM, match over) will not change
+            GiveUp = Closed && Problem.find("only a player who dropped out") == std::string::npos;
+            Session->Leave("rejoin attempt ended");
+            Session.reset();
+            if (!GiveUp)
+            {
+                Sleep(1500);
+            }
+        }
+    }
+    SetCursor(OldCursor);
+    EnableWindow(TRUE);
+    if (!In)
+    {
+        NetplayLog("start: rejoin failed: %s", Problem.c_str());
+        SetStatus("Could not rejoin: " + Problem);
+        return;
+    }
+    // Same preparation as leaving the lobby for the game: the host's
+    // settings this player had taken over, and the boot script switch
+    if (!Ticket.Settings.empty())
+    {
+        NetplayApplySessionSettings(Game, Ticket.Settings);
+    }
+    Session->SetBootSkip(Game.Game == Netplay::Game_Stadium2 && Game.Header.CountryCode == 'E');
+    Ticket.SavedAt = (int64_t)time(nullptr);
+    NetplaySaveRejoinTicket(Ticket);
+    NetplayLog("start: back in the match as player %d", Session->LocalPort() + 1);
+    CNetplaySession::SetActive(Session);
+    m_Launch.Play = true;
+    m_Launch.IsHost = false;
+    m_Launch.RomPath = Game.Path;
+    EndDialog(IDOK);
 }
 
 void CNetplayStartScreen::OnSettings(UINT /*Code*/, int /*Id*/, CWindow /*Control*/)

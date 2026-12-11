@@ -4,6 +4,7 @@
 #include <Project64-core/N64System/Netplay/NetplayMatch.h>
 #include <Project64/Settings/UISettings.h>
 #include <algorithm>
+#include <time.h>
 
 enum
 {
@@ -421,6 +422,8 @@ static Netplay::CompatInfo FromPeerInfo(const NetplayPeerInfo & Info)
         Setting.Key = Info.Settings[i].Key;
         Setting.Label = Info.Settings[i].Label;
         Setting.Value = Info.Settings[i].Value;
+        Setting.Raw = Info.Settings[i].Raw;
+        Setting.HasRaw = Info.Settings[i].HasRaw;
         Compat.Settings.push_back(Setting);
     }
     return Compat;
@@ -441,6 +444,8 @@ static NetplayPeerInfo ToPeerInfo(const Netplay::CompatInfo & Compat)
         Setting.Key = Compat.Settings[i].Key;
         Setting.Label = Compat.Settings[i].Label;
         Setting.Value = Compat.Settings[i].Value;
+        Setting.Raw = Compat.Settings[i].Raw;
+        Setting.HasRaw = true;
         Info.Settings.push_back(Setting);
     }
     return Info;
@@ -989,6 +994,28 @@ void CNetplayLobbyDlg::Launch()
     m_Session->SetBootSkip(BootSkip);
     NetplayLog("lobby: boot script to the mode menu %s", BootSkip ? "on" : "off (not Pokemon Stadium 2 US)");
     CNetplaySession::SetActive(m_Session);
+    if (!m_IsHost && m_Session->Players() > 2 && m_Session->RejoinToken().size() == (size_t)CNetplaySession::RejoinTokenSize)
+    {
+        // The way back in after a crash or a lost connection: the start
+        // screen offers it for two hours
+        Netplay::RejoinTicket Ticket;
+        Ticket.Token = Netplay::BytesToHex(m_Session->RejoinToken());
+        Ticket.JoinText = m_Code;
+        Ticket.RomPath = m_Game.Path;
+        Ticket.Crc1 = m_Game.Header.Crc1;
+        Ticket.Crc2 = m_Game.Header.Crc2;
+        Ticket.SavedAt = (int64_t)time(nullptr);
+        if (m_Overrides.Active())
+        {
+            Ticket.Settings = m_Peer.Settings;
+        }
+        NetplaySaveRejoinTicket(Ticket);
+        NetplayLog("lobby: rejoin ticket saved");
+    }
+    else
+    {
+        NetplayForgetRejoinTicket(); // an older match's ticket opens nothing now
+    }
     m_Result.Play = true;
     m_Result.IsHost = m_IsHost;
     m_Result.RomPath = m_Game.Path;

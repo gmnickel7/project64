@@ -3,6 +3,7 @@
 #include "NetplayLoop.h"
 #include "NetplayWire.h"
 #include <algorithm>
+#include <ctype.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -205,6 +206,27 @@ void CNetplayLoop::Log(const char * Text, ...)
     m_Machine.LogLine(Buffer);
 }
 
+// Link messages speak of "the other player"; with three or four players the
+// one meant is named instead
+static std::string NameInText(std::string Text, const std::string & Name)
+{
+    if (Name.empty())
+    {
+        return Text;
+    }
+    static const char * const Generic[] = {"The other player", "the other player"};
+    for (const char * Find : Generic)
+    {
+        size_t At = 0;
+        while ((At = Text.find(Find, At)) != std::string::npos)
+        {
+            Text.replace(At, strlen(Find), Name);
+            At += Name.size();
+        }
+    }
+    return Text;
+}
+
 void CNetplayLoop::EndSession(const std::string & Message, const char * LeaveReason)
 {
     if (m_Ended)
@@ -307,8 +329,8 @@ void CNetplayLoop::Receive()
                 }
                 if (!m_Inputs.AddRemoteInput(Run.Port, Run.FirstTick + i, Run.Inputs[i]))
                 {
-                    EndSession(m_Session->Players() > 2 ? Format("Netplay stopped: %s's game sent two different inputs for one moment.", m_Session->PlayerName(Run.Port).c_str())
-                                                        : std::string("Netplay stopped: the other player sent two different inputs for one moment."));
+                    EndSession(m_Session->Players() > 2 ? Format("Netplay ended: %s's game sent two different inputs for one moment.", m_Session->PlayerName(Run.Port).c_str())
+                                                        : std::string("Netplay ended: the other player sent two different inputs for one moment."));
                     return;
                 }
             }
@@ -509,12 +531,23 @@ void CNetplayLoop::CheckPeers()
         }
         else
         {
-            std::string Text = "Netplay ended. " + (m_Session->Players() > 2 ? m_Session->PlayerName(m_Session->PeerPort(i)) + ": " + Why : Why);
-            if (!m_Session->IsHost() && m_Session->Players() > 2 && Why.find("Connection lost") != std::string::npos)
+            bool Group = m_Session->Players() > 2;
+            std::string Text = "Netplay ended. " + NameInText(Why, Group ? m_Session->PlayerName(m_Session->PeerPort(i)) : std::string());
+            static const char Left[] = "The other player left: ";
+            bool PlayedOn = !m_Session->IsHost() && Group && (Why.find("went on without you") != std::string::npos || Why.find("rejoining took too long") != std::string::npos);
+            if (PlayedOn && Why.compare(0, sizeof(Left) - 1, Left) == 0)
+            {
+                // The host put this player out and the others play on: it
+                // did not leave, so say what happened instead
+                std::string What = Why.substr(sizeof(Left) - 1);
+                What[0] = (char)toupper((unsigned char)What[0]);
+                Text = "Netplay ended. " + What + ". Rejoin on the start screen brings you back while the match runs.";
+            }
+            else if (!m_Session->IsHost() && Group && Why.find("Connection lost") != std::string::npos)
             {
                 // The host drops a joiner it hasn't heard from for 5 s and
                 // closes that link, so its goodbye may never get here
-                Text += " If your game or internet stopped for a few seconds, the others played on without you.";
+                Text += " If your game or internet stopped for a few seconds, the others played on without you; Rejoin on the start screen brings you back while the match runs.";
             }
             EndSession(Text);
         }
@@ -1734,13 +1767,14 @@ void CNetplayLoop::OnTickEnd()
         SNAPSHOT * Target = NewestSnapshotAtOrBefore(From);
         if (Target == nullptr || Target->Tick + m_MaxRollback + 4 < From)
         {
-            EndSession(Format("Netplay stopped: a correction for tick %llu came too late to undo.", (unsigned long long)From));
+            Log("late-correction,%llu,%llu,,,tick now / tick to correct: no snapshot that old is kept", (unsigned long long)m_LiveTick, (unsigned long long)From);
+            EndSession("Netplay ended: the connection fell too far behind to keep the games the same. Details are in the netplay log.");
             return;
         }
         m_ResimStartUs = SaveStartUs;
         if (!m_Machine.LoadState(Target->Data))
         {
-            EndSession("Netplay stopped: a rollback could not load its snapshot.");
+            EndSession("Netplay ended: the game could not be rewound (a rollback failed to load). Details are in the netplay log.");
             return;
         }
         uint64_t Depth = m_Tick - Target->Tick;
@@ -1833,13 +1867,12 @@ void CNetplayLoop::CompareHashes()
                 }
                 if (m_Session->Players() > 2)
                 {
-                    EndSession(Format("Netplay stopped: this game and %s's went out of sync at tick %llu (desync). Details are in the netplay log.", m_Session->PlayerName(m_Session->PeerPort(p)).c_str(),
-                                      (unsigned long long)Tick),
+                    EndSession(Format("Netplay ended: this game and %s's went out of sync (desync). Details are in the netplay log.", m_Session->PlayerName(m_Session->PeerPort(p)).c_str()),
                                "the games went out of sync (desync)");
                 }
                 else
                 {
-                    EndSession(Format("Netplay stopped: the two games went out of sync at tick %llu (desync). Details are in the netplay log.", (unsigned long long)Tick),
+                    EndSession("Netplay ended: the two games went out of sync (desync). Details are in the netplay log.",
                                "the games went out of sync (desync)");
                 }
                 return;

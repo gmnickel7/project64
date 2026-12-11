@@ -66,6 +66,17 @@ public:
     {
         return AddRemoteInput(m_LocalPort == 0 ? 1 : 0, Tick, Buttons);
     }
+    // A remote player's input heard straight from that player (3-4 players:
+    // joiners send each other their inputs directly as well as through the
+    // host). Only the host's copy confirms a tick; a hint is used in place of
+    // a guess, and when a tick already ran with a different guess, that tick
+    // is the rollback point at once (one hop sooner than the host's copy).
+    // Ignored when the real input is already known.
+    void AddHint(int Port, uint64_t Tick, uint32_t Buttons);
+    // Newest tick of a port with an input known in a row from the confirmed
+    // ones (real or hinted)
+    uint64_t HintedThrough(int Port) const;
+
     // Highest tick T such that every remote input (all remote players) up to
     // T has arrived
     uint64_t RemoteConfirmed() const;
@@ -77,8 +88,35 @@ public:
     uint64_t Confirmed() const
     {
         uint64_t Remote = RemoteConfirmed();
-        return Remote < m_LocalLatest ? Remote : m_LocalLatest;
+        uint64_t Local = LocalConfirmed();
+        return Remote < Local ? Remote : Local;
     }
+
+    // ---- The host fills in a frozen joiner's inputs (3-4 players) ----
+    // When one joiner's game stops (a hitch, a full-screen switch, a
+    // controller being plugged in), the host doesn't make everyone wait: it
+    // gives that joiner blank inputs for the ticks it missed, and the joiner
+    // catches up when it comes back. So on a joiner, its own input for a
+    // tick is only final once the host has it (or has set it).
+    // Joiner: own inputs are final up to here (from the host's ack or the
+    // host's own copy of our port). Until set, the local inputs count.
+    void SetLocalConfirmed(uint64_t Tick)
+    {
+        m_LocalConfirmedSet = true;
+        if (Tick > m_LocalConfirmed)
+        {
+            m_LocalConfirmed = Tick;
+        }
+    }
+    uint64_t LocalConfirmed() const
+    {
+        return !m_LocalConfirmedSet ? m_LocalLatest : (m_LocalConfirmed < m_LocalLatest ? m_LocalConfirmed : m_LocalLatest);
+    }
+    // Joiner: the host's word on our own input for a tick. Replaces our own
+    // (and fills ticks we never read, while frozen); a tick that already
+    // ran with a different input (LiveTick and before) is the rollback point.
+    // Ticks must come in order from at most LocalLatest() + 1.
+    void OverrideLocal(uint64_t Tick, uint32_t Buttons, uint64_t LiveTick);
     // A real (not predicted) input of any port, local or remote
     bool KnownInput(int Port, uint64_t Tick, uint32_t & Buttons) const;
     bool IsRemotePort(int Port) const
@@ -116,16 +154,21 @@ private:
 
     uint32_t PredictRemote(int Port, uint64_t Tick) const;
     bool FindRemote(int Port, uint64_t Tick, uint32_t & Buttons) const;
+    bool FindHint(int Port, uint64_t Tick, uint32_t & Buttons) const;
+    void CheckUsed(int Port, uint64_t Tick, uint32_t Buttons);
 
     int m_LocalPort;
     int m_Players;
     uint32_t m_Delay;
     uint64_t m_LocalLatest;
+    uint64_t m_LocalConfirmed = 0;
+    bool m_LocalConfirmedSet = false;
     uint64_t m_RemoteConfirmed[MaxPlayers]; // per port; the local port's is unused
     uint64_t m_RollbackFrom;
     uint64_t m_Mispredictions;
     std::vector<SLOT> m_Local;
     std::vector<SLOT> m_Remote[MaxPlayers];
     std::vector<SLOT> m_UsedRemote[MaxPlayers]; // what each simulated tick used for each remote port
+    std::vector<SLOT> m_Hint[MaxPlayers];       // inputs heard straight from that player (not yet confirmed)
     std::vector<uint64_t> m_MispredictedTicks;
 };

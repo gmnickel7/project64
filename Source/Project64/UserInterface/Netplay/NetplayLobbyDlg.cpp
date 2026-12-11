@@ -383,12 +383,13 @@ void CNetplayLobbyDlg::Refresh()
     // Automatic input delay: the host's delay follows the suggestion for the
     // measured pings (fewer rollbacks than a fixed 2 on slower links) until
     // the host picks a value by hand
-    const int Suggested = Netplay::SuggestedInputDelay(JoinerPings);
+    const int Suggested = Netplay::SuggestedInputDelay(JoinerPings, Netplay::TuningFor(m_Game.Game));
     const char * AutoOverride = getenv("PJ64_NETPLAY_DELAY_AUTO");
     const bool AutoDelay = m_IsHost && m_DelayAuto && NetplayAutoMode().empty() && !(AutoOverride != nullptr && AutoOverride[0] == '0');
-    if (AutoDelay && !s.Starting && !JoinerPings.empty() && Suggested != m_InputDelay)
+    const int Settled = Netplay::SettleAutoDelay(m_AutoDelay, Suggested, m_InputDelay, (double)GetTickCount64());
+    if (AutoDelay && !s.Starting && !JoinerPings.empty() && Settled != m_InputDelay)
     {
-        m_InputDelay = Suggested;
+        m_InputDelay = Settled;
         NetplayLog("lobby: input delay set to %d from the players' pings", m_InputDelay);
         if (m_Session)
         {
@@ -604,8 +605,15 @@ void CNetplayLobbyDlg::PeerInfoArrived(int Slot, const NetplayPeerInfo & Info)
         {
             Settings += (i == 0 ? "" : ", ") + Peer.Settings[i].Key + "=" + Peer.Settings[i].Value;
         }
-        NetplayLog("lobby: %s %s, version %s, graphics %s, game %s (%08X-%08X), settings: %s", m_IsHost ? "joiner" : "host", Peer.Nickname.c_str(), Peer.EmulatorVersion.c_str(),
-                   Peer.GfxPlugin.c_str(), Peer.RomName.c_str(), Peer.RomCrc1, Peer.RomCrc2, Settings.c_str());
+        std::string Line = stdstr_f("lobby: %s %s, version %s, graphics %s, game %s (%08X-%08X), settings: %s", m_IsHost ? "joiner" : "host", Peer.Nickname.c_str(), Peer.EmulatorVersion.c_str(),
+                                    Peer.GfxPlugin.c_str(), Peer.RomName.c_str(), Peer.RomCrc1, Peer.RomCrc2, Settings.c_str());
+        // Players send their info again whenever someone joins; log it once
+        int Index = Slot >= 0 && Slot < Netplay::MaxPlayers ? Slot : 0;
+        if (m_LoggedInfo[Index] != Line)
+        {
+            m_LoggedInfo[Index] = Line;
+            NetplayLog("%s", Line.c_str());
+        }
     }
     if (m_IsHost)
     {

@@ -31,6 +31,20 @@ CNetplayDriver::CNetplayDriver(CN64System & System, const std::shared_ptr<CNetpl
     m_SummaryStalls(0),
     m_SummaryRollbackTicks(0)
 {
+    m_TimingLast = g_RollbackLiveProfile;
+    m_ShotFirst = m_ShotLast = 0;
+    const char * Shots = getenv("PJ64_NETPLAY_SHOTS");
+    if (Shots != nullptr)
+    {
+        std::string Text(Shots);
+        size_t A = Text.find('|'), B = A == std::string::npos ? A : Text.find('|', A + 1);
+        if (B != std::string::npos)
+        {
+            m_ShotFolder = Text.substr(0, A);
+            m_ShotFirst = strtoull(Text.substr(A + 1, B - A - 1).c_str(), nullptr, 10);
+            m_ShotLast = strtoull(Text.substr(B + 1).c_str(), nullptr, 10);
+        }
+    }
 #ifdef _WIN32
     timeBeginPeriod(1); // 1 ms sleeps for pacing
 #endif
@@ -106,6 +120,8 @@ CNetplayDriver::CNetplayDriver(CN64System & System, const std::shared_ptr<CNetpl
         LogLine(Code.empty() ? "secure,0,,,,NOT encrypted" + Who : "secure,0,,,," + Link.CipherSuite() + " security code " + Code + (Link.Relayed() ? " (through the relay)" : "") + Who);
     }
 
+    // The audio plugin plays netplay sound without ever holding the game up
+    g_Settings->SaveBool(Setting_NetplayActive, true);
     CControl_Plugin::SetNetplayLayout(true, m_Session->Players());
     m_Loop.reset(new CNetplayLoop(*this, m_Session));
     FetchServerSide(true);
@@ -120,8 +136,10 @@ CNetplayDriver::~CNetplayDriver()
                      (unsigned long long)m_Loop->Snapshots(), (unsigned long long)m_Loop->LiveTick()));
     // Every player gets the smoothness row, also one who closes the game
     // (the loop only writes it when the session ends by itself)
+    LogTiming(m_Loop->LiveTick());
     if (!m_Loop->Ended())
     {
+        m_Loop->LogLag();
         LogLine(stdstr_f("smooth,%llu,%llu,%.0f,%.0f,late ticks (over 33 ms since the one before) / ms lost to them / longest gap ms", (unsigned long long)m_Loop->LiveTick(),
                          (unsigned long long)m_Loop->LateTicks(), m_Loop->FrozenMs(), m_Loop->LongestGapMs()));
     }
@@ -129,6 +147,7 @@ CNetplayDriver::~CNetplayDriver()
     m_Session->Leave("left the game");
     CNetplaySession::SetActive(std::shared_ptr<CNetplaySession>());
     CControl_Plugin::SetNetplayLayout(false);
+    g_Settings->SaveBool(Setting_NetplayActive, false);
     CFlashRam::SetNetplayImage(nullptr);
 #ifdef _WIN32
     timeEndPeriod(1);
@@ -229,11 +248,40 @@ void CNetplayDriver::OnViRefresh(uint32_t Buttons[4])
         NetplayLog("game: minute %llu: %llu rollbacks (%llu ticks re-run), %llu stalls, ping %.0f ms", (unsigned long long)(Live / 3600),
                    (unsigned long long)(m_Loop->Rollbacks() - m_SummaryRollbacks), (unsigned long long)(m_Loop->RollbackTicks() - m_SummaryRollbackTicks),
                    (unsigned long long)(m_Loop->Stalls() - m_SummaryStalls), WorstRttMs());
+        // Lag as the player feels it, and where a tick's time goes
+        m_Loop->LogLag();
+        LogTiming(Live);
         m_SummaryTick = Live;
         m_SummaryRollbacks = m_Loop->Rollbacks();
         m_SummaryRollbackTicks = m_Loop->RollbackTicks();
         m_SummaryStalls = m_Loop->Stalls();
     }
+}
+
+void CNetplayDriver::WaitToPresent()
+{
+    m_Loop->WaitToShow();
+    uint64_t Live = m_Loop->LiveTick();
+    if (!m_ShotFolder.empty() && Live >= m_ShotFirst && Live <= m_ShotLast && m_System.m_Plugins->Gfx()->CaptureScreen != nullptr)
+    {
+        LogLine(stdstr_f("shot,%llu,,,,screenshot of this tick's frame", (unsigned long long)Live));
+        m_System.m_Plugins->Gfx()->CaptureScreen(m_ShotFolder.c_str());
+    }
+}
+
+void CNetplayDriver::LogTiming(uint64_t Live)
+{
+    // Since the last row: average ms the graphics plugin took to put a frame
+    // on screen (with vsync on it waits for the display), and how long the
+    // audio plugin held the game up each time it was handed sound
+    const RollbackProfile & Now = g_RollbackLiveProfile;
+    uint32_t Presents = Now.Presents - m_TimingLast.Presents, AudioCalls = Now.AudioCalls - m_TimingLast.AudioCalls;
+    LogLine(stdstr_f("timing,%llu,%.2f,%.2f,%.1f,ms per frame shown / ms per sound hand-over / longest sound hand-over ms (frames %u, sound hand-overs %u)", (unsigned long long)Live,
+                     Presents != 0 ? (Now.PresentUs - m_TimingLast.PresentUs) / 1000.0 / Presents : 0.0, AudioCalls != 0 ? (Now.AudioWaitUs - m_TimingLast.AudioWaitUs) / 1000.0 / AudioCalls : 0.0,
+                     Now.AudioWaitMaxUs / 1000.0, Presents, AudioCalls));
+    m_TimingLast = Now;
+    g_RollbackLiveProfile.AudioWaitMaxUs = 0;
+    m_TimingLast.AudioWaitMaxUs = 0;
 }
 
 void CNetplayDriver::OnSafePoint()
@@ -380,6 +428,8 @@ void CNetplayDriver::SessionEnded(const std::string & Text)
 {
     // The status bar cuts long text, so the instruction comes first
     std::string Message = "Close this window to play again. " + Text;
+    // Full screen has no window to close and hides the status bar
+    g_Notify->ExitFullScreen();
     g_Notify->DisplayMessage(0, Message.c_str());
     // An online game can't go on alone: pause it, and the player closes it.
     // The pause shows this message instead of "CPU paused".
@@ -396,15 +446,16 @@ void CNetplayDriver::LogLine(const std::string & Line)
     }
     // The important ones go to the events log too; stalls only when a
     // player would notice (a quarter second or more)
-    static const char * const Kinds[] = {"start,", "connected,", "ended,", "desync,", "save,", "secure,", "closed,", "stats,"};
+    static const char * const Kinds[] = {"start,", "connected,", "ended,", "desync,", "save,", "secure,", "closed,", "stats,", "player-left,", "smooth,"};
     bool Keep = false;
     for (size_t i = 0; i < sizeof(Kinds) / sizeof(Kinds[0]) && !Keep; i++)
     {
         Keep = Line.compare(0, strlen(Kinds[i]), Kinds[i]) == 0;
     }
-    if (!Keep && Line.compare(0, 6, "stall,") == 0)
+    // A hitch on this PC of a quarter second or more (who froze everyone)
+    if (!Keep && (Line.compare(0, 6, "stall,") == 0 || Line.compare(0, 9, "slowtick,") == 0))
     {
-        size_t Comma = Line.find(',', 6);
+        size_t Comma = Line.find(',', Line.find(',') + 1);
         Keep = Comma != std::string::npos && atof(Line.c_str() + Comma + 1) >= 250.0;
     }
     if (Keep)

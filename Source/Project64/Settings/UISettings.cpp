@@ -96,6 +96,7 @@ void RegisterUISettings(void)
     AddUISetting(Netplay_RestoreSettings, new CSettingTypeApplication("Netplay", "Restore Game Settings", ""));
     AddUISetting(Netplay_ControllerSetUp, new CSettingTypeApplication("Netplay", "Controller Set Up", false));
     AddUISetting(Netplay_NativeResolution, new CSettingTypeApplication("Netplay", "N64 Resolution", true));
+    AddUISetting(Netplay_FullScreen, new CSettingTypeApplication("Netplay", "Full Screen", true));
 }
 
 float DPIScale(void)

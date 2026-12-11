@@ -1,6 +1,7 @@
 #include "stdafx.h"
 
 #include "NetplayGames.h"
+#include <Project64-core/N64System/Netplay/NetplaySession.h>
 #include <Project64-core/N64System/Netplay/NetplaySocket.h>
 #include <Project64/Settings/UISettings.h>
 #include <shlobj.h>
@@ -13,6 +14,16 @@ bool NetplayTestOffscreen()
 {
     const char * Value = getenv("PJ64_NETPLAY_OFFSCREEN");
     return Value != nullptr && Value[0] == '1';
+}
+
+bool NetplayStartsFullScreen()
+{
+    std::shared_ptr<CNetplaySession> Session = CNetplaySession::Active();
+    if (!Session || !Session->Started() || NetplayTestOffscreen() || !NetplayAutoMode().empty())
+    {
+        return false;
+    }
+    return UISettingsLoadBool(Netplay_FullScreen);
 }
 
 void NetplayMoveOffscreen(HWND Window)

@@ -428,6 +428,7 @@ void CSettings::AddHowToHandleSetting(const char * BaseDirectory)
     AddHandler(Logging_LogCache, new CSettingTypeApplication("Logging", "Log Cache", false));
     AddHandler(Logging_LogRomHeader, new CSettingTypeApplication("Logging", "Log Rom Header", false));
     AddHandler(Logging_LogUnknown, new CSettingTypeApplication("Logging", "Log Unknown", false));
+    AddHandler(Setting_NetplayActive, new CSettingTypeTempBool(false, "NetplayActive"));
 
     WriteTrace(TraceAppInit, TraceDebug, "Done");
 }

@@ -302,6 +302,7 @@ private:
     void OnLeave(UINT Code, int Id, CWindow Control);
     void OnReady(UINT Code, int Id, CWindow Control);
     void OnStart(UINT Code, int Id, CWindow Control);
+    void ReadyBanner();
     void OnController(UINT Code, int Id, CWindow Control);
     void ReturnToStart(const std::string & Message);
     void OnDelayChange(UINT Code, int Id, CWindow Control);
@@ -343,6 +344,7 @@ private:
     bool m_PopupOpen = false;
     NetplayLaunch m_Result;
     std::string m_LeaveMessage;
+    std::string m_LeftNote; // "X left. ", shown with the next lobby banner
     CNetplayTips m_Tips;
     std::map<int, std::string> m_Texts;
 };

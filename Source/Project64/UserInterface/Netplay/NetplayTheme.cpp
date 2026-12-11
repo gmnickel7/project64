@@ -29,7 +29,7 @@ const COLORREF Palette[NetplayTheme::Colour_Count] = {
     RGB(36, 48, 76),    // Button      #24304C
     RGB(47, 62, 96),    // ButtonHot   #2F3E60
     RGB(29, 39, 62),    // ButtonDown  #1D273E
-    RGB(92, 104, 130),  // Disabled    #5C6882
+    RGB(110, 122, 150), // Disabled    #6E7A96
     RGB(26, 33, 50),    // DisabledFill #1A2132
     RGB(251, 191, 36),  // Warning     #FBBF24
     RGB(74, 222, 128),  // Good        #4ADE80
@@ -220,7 +220,8 @@ LRESULT DrawPushButton(NMCUSTOMDRAW * Draw)
     COLORREF Fill, Edge, Text = NetplayTheme::Get(NetplayTheme::Colour_Text);
     if (Disabled)
     {
-        Fill = Edge = NetplayTheme::Get(NetplayTheme::Colour_DisabledFill);
+        Fill = NetplayTheme::Get(NetplayTheme::Colour_DisabledFill);
+        Edge = NetplayTheme::Get(NetplayTheme::Colour_Border);
         Text = NetplayTheme::Get(NetplayTheme::Colour_Disabled);
     }
     else if (Primary)

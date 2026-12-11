@@ -154,7 +154,9 @@ bool CNetplayStartScreen::SaveNickname()
 
 void CNetplayStartScreen::SetStatus(const std::string & Text)
 {
-    GetDlgItem(IDC_NP_START_STATUS).SetWindowText(stdstr(Text).ToUTF16().c_str());
+    // With nothing to report, the space says how a match starts
+    static const char * const Idle = "Host opens a lobby and gives you a connect code to send to a friend. Join takes a friend's code. 2 players, both with the same game file.";
+    GetDlgItem(IDC_NP_START_STATUS).SetWindowText(stdstr(Text.empty() ? std::string(Idle) : Text).ToUTF16().c_str());
 }
 
 void CNetplayStartScreen::ShowReportIssue(const std::string & What)

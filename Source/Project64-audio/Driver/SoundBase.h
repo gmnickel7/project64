@@ -72,4 +72,5 @@ public:
     // For a log: sound thrown away because too much was waiting, and times
     // the sound card ran dry (a gap in the sound)
     uint32_t m_NetDroppedBytes, m_NetUnderruns, m_NetPushes;
+    uint32_t m_NetAdjustedBytes; // cut out or repeated to keep the right amount waiting
 };

@@ -2,7 +2,7 @@
 
 Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
 
-This policy covers the Windows download of **Project64 Netplay** (also called Rollback N64), the online rollback netplay build of Project64 published from this repository for up to four players. It is built from the `netplay-v2-4p` branch and published on the [releases page](https://github.com/gmnickel7/project64/releases).
+This policy covers the Windows download of **Project64 Netplay** (also called Rollback N64), the online rollback netplay build of Project64 published from this repository for up to four players. It is built from the `netplay-v2-4p` branch and published as [Project64-Netplay.zip](https://github.com/gmnickel7/project64/releases/download/netplay-latest/Project64-Netplay.zip) (release `netplay-latest`). The older link under release `netplay-v2-latest` gets the same build.
 
 This repository is a [GitHub fork](https://github.com/project64/project64) of Project64. The netplay code (lobby, rollback, connect-code server and the networking around them) is maintained here. Everything else comes from upstream Project64 and keeps its own license and credits.
 

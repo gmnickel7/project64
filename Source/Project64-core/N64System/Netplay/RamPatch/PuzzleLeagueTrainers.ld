@@ -1,0 +1,13 @@
+CURSOR   = 0x800B5A10;
+CONF     = 0x8018AAC0;
+STATE    = 0x8018AAC4;
+LASTNAME = 0x8018AACC;
+PAD      = 0x801A5B30;
+GNSCREEN = 0x8018E514;
+GASCREEN = 0x8018E518;
+MENUTYPE = 0x8018A84C;
+VOICE    = 0x8000541C;
+TRINPUT  = 0x80012A64;
+SHOWTEXT = 0x80027E80;
+SETCOLOR = 0x80029244;
+SECTIONS { . = 0x800C8F50; .text : { *(.text) } /DISCARD/ : { *(.reginfo) *(.MIPS.abiflags) *(.pdr) *(.gnu.attributes) *(.mdebug*) } }

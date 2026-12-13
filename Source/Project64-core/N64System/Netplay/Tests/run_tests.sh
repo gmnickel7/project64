@@ -8,11 +8,12 @@ Here=$(cd "$(dirname "$0")" && pwd)
 Src=$(dirname "$Here")
 Work=$(mktemp -d)
 trap 'rm -rf "$Work"' EXIT
-for f in NetplayDtls NetplayInputs NetplayLink NetplayMatch NetplayLoop NetplaySave NetplaySession NetplaySocket; do
+for f in NetplayDtls NetplayInputs NetplayLink NetplayMatch NetplayLoop NetplayRamPatch NetplaySave NetplaySession NetplaySocket; do
     ln -s "$Src/$f.cpp" "$Work/$f.cpp"
     ln -s "$Src/$f.h" "$Work/$f.h"
 done
 ln -s "$Src/NetplayWire.h" "$Work/NetplayWire.h"
+ln -s "$Src/RamPatch" "$Work/RamPatch"
 ln -s "$Here/stdafx.h" "$Work/stdafx.h"
 ln -s "$Here/NetplayTest.cpp" "$Work/NetplayTest.cpp"
 # Mbed TLS (Source/3rdParty/mbedtls), compiled once per run in parallel

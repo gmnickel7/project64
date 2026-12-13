@@ -6,8 +6,8 @@
 
 #include "SoundBase.h"
 #include <Common/Util.h>
-#include <Project64-audio/AudioSettings.h>
 #include <Project64-audio/AudioMain.h>
+#include <Project64-audio/AudioSettings.h>
 #include <Project64-audio/trace.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,7 +30,8 @@ SoundDriverBase::SoundDriverBase() :
     m_NetMode(false),
     m_NetDroppedBytes(0),
     m_NetUnderruns(0),
-    m_NetPushes(0)
+    m_NetPushes(0),
+    m_NetAdjustedBytes(0)
 {
     m_NetLast[0] = m_NetLast[1] = 0;
     memset(&m_Buffer, 0, sizeof(m_Buffer));
@@ -122,45 +123,75 @@ void SoundDriverBase::NetplayPush(const uint8_t * start, uint32_t length)
         m_NetLowBytes = (double)Target;
     }
     m_NetLowBytes += ((double)m_BufferRemaining - m_NetLowBytes) * 0.05;
-    // Too much waiting: play a little faster (fewer frames out for the
-    // frames in); too little: a little slower. The error is worked off
-    // over about a second.
-    double Adjust = (m_NetLowBytes - (double)Target) / ((double)m_Frequency * 4.0);
-    Adjust = Adjust > 0.015 ? 0.015 : (Adjust < -0.015 ? -0.015 : Adjust);
-    const double Step = 1.0 + Adjust; // input frames per output frame
 
-    // Linear resampling. N64 sound in memory has the two channels of a
-    // frame swapped compared with what the sound card takes.
+    // The sound always plays at the game's own rate, so its pitch never
+    // changes. When too much or too little is waiting, a few milliseconds
+    // are cut out of or repeated in this piece instead, blended over 2 ms
+    // so there is no click.
     const int16_t * In = (const int16_t *)start;
-    uint32_t Frames = (length & ~3u) / 4;
-    for (uint32_t i = 0; i < Frames; i++)
+    const uint32_t Frames = (length & ~3u) / 4;
+    const uint32_t Blend = m_Frequency / 500;            // 2 ms
+    const uint32_t MaxChange = (m_Frequency * 3) / 1000; // 3 ms per piece at most
+    const double Slack = (double)(m_SegmentBytes / 4);
+    const double Error = m_NetLowBytes - (double)Target;
+    uint32_t Change = 0;
+    if ((Error > Slack || Error < -Slack) && Frames >= MaxChange + Blend * 2)
     {
-        int16_t Now[2] = {In[i * 2 + 1], In[i * 2]};
-        if (!m_NetHaveLast)
+        uint32_t Wanted = (uint32_t)((Error > 0 ? Error : -Error) / 4.0);
+        Change = Wanted < MaxChange ? Wanted : MaxChange;
+    }
+    // Output = In[0, P), then In[P + k] fading out into In[Q + k] for
+    // k < Blend, then In[Q + Blend, Frames). Q > P repeats nothing and cuts
+    // Q - P frames; Q < P repeats P - Q frames.
+    uint32_t P = Frames, Q = Frames;
+    if (Change != 0 && Error > 0)
+    {
+        P = Frames - Change - Blend;
+        Q = Frames - Blend;
+        m_NetLowBytes -= (double)(Change * 4);
+        m_NetAdjustedBytes += Change * 4;
+    }
+    else if (Change != 0)
+    {
+        P = Frames - Blend;
+        Q = Frames - Change - Blend;
+        m_NetLowBytes += (double)(Change * 4);
+        m_NetAdjustedBytes += Change * 4;
+    }
+    // N64 sound in memory has the two channels of a frame swapped compared
+    // with what the sound card takes.
+    const uint32_t Total = P + (Change != 0 ? Blend + (Frames - Q - Blend) : 0);
+    for (uint32_t i = 0; i < Total; i++)
+    {
+        int32_t Left, Right;
+        if (i < P)
         {
-            m_NetLast[0] = Now[0];
-            m_NetLast[1] = Now[1];
-            m_NetHaveLast = true;
+            Left = In[i * 2 + 1];
+            Right = In[i * 2];
         }
-        while (m_NetFraction < 1.0)
+        else if (i < P + Blend)
         {
-            if (m_BufferRemaining + 4 > Limit)
-            {
-                m_NetDroppedBytes += 4;
-            }
-            else
-            {
-                int16_t * Out = (int16_t *)(m_Buffer + m_CurrentWriteLoc);
-                Out[0] = (int16_t)((double)m_NetLast[0] + ((double)Now[0] - (double)m_NetLast[0]) * m_NetFraction);
-                Out[1] = (int16_t)((double)m_NetLast[1] + ((double)Now[1] - (double)m_NetLast[1]) * m_NetFraction);
-                m_CurrentWriteLoc = (m_CurrentWriteLoc + 4) % m_MaxBufferSize;
-                m_BufferRemaining += 4;
-            }
-            m_NetFraction += Step;
+            uint32_t k = i - P;
+            uint32_t From = P + k, To = Q + k;
+            Left = (In[From * 2 + 1] * (int32_t)(Blend - k) + In[To * 2 + 1] * (int32_t)k) / (int32_t)Blend;
+            Right = (In[From * 2] * (int32_t)(Blend - k) + In[To * 2] * (int32_t)k) / (int32_t)Blend;
         }
-        m_NetFraction -= 1.0;
-        m_NetLast[0] = Now[0];
-        m_NetLast[1] = Now[1];
+        else
+        {
+            uint32_t j = Q + (i - P);
+            Left = In[j * 2 + 1];
+            Right = In[j * 2];
+        }
+        if (m_BufferRemaining + 4 > Limit)
+        {
+            m_NetDroppedBytes += 4;
+            continue;
+        }
+        int16_t * Out = (int16_t *)(m_Buffer + m_CurrentWriteLoc);
+        Out[0] = (int16_t)Left;
+        Out[1] = (int16_t)Right;
+        m_CurrentWriteLoc = (m_CurrentWriteLoc + 4) % m_MaxBufferSize;
+        m_BufferRemaining += 4;
     }
 
     // PJ64_NETPLAY_AUDIO_LOG=file: a line every 10 s or so, for tests
@@ -171,14 +202,14 @@ void SoundDriverBase::NetplayPush(const uint8_t * start, uint32_t length)
         if (Log != nullptr)
         {
             double MsPerByte = 1000.0 / ((double)m_Frequency * 4.0);
-            fprintf(Log, "pushes %u, gaps %u, thrown away %.0f ms, waiting at the low point %.1f ms (aim %.1f), now %.1f ms, speed %+.2f%%, chunk %.1f ms\n", m_NetPushes, m_NetUnderruns,
-                    (double)m_NetDroppedBytes * MsPerByte, m_NetLowBytes * MsPerByte, (double)Target * MsPerByte, (double)m_BufferRemaining * MsPerByte, Adjust * 100.0, (double)(length & ~3u) * MsPerByte);
+            fprintf(Log, "pushes %u, gaps %u, thrown away %.0f ms, waiting at the low point %.1f ms (aim %.1f), now %.1f ms, cut or repeated %.0f ms, chunk %.1f ms\n", m_NetPushes, m_NetUnderruns,
+                    (double)m_NetDroppedBytes * MsPerByte, m_NetLowBytes * MsPerByte, (double)Target * MsPerByte, (double)m_BufferRemaining * MsPerByte, (double)m_NetAdjustedBytes * MsPerByte, (double)(length & ~3u) * MsPerByte);
             fclose(Log);
         }
     }
 }
 
-void SoundDriverBase::AI_LenChanged(uint8_t *start, uint32_t length)
+void SoundDriverBase::AI_LenChanged(uint8_t * start, uint32_t length)
 {
     WriteTrace(TraceAudioDriver, TraceDebug, "Start");
     if (g_settings->NetplayActive())
@@ -258,10 +289,10 @@ uint32_t SoundDriverBase::AI_ReadLength()
     return m_AI_DMAPrimaryBytes & ~0x7;
 }
 
-void SoundDriverBase::LoadAiBuffer(uint8_t *start, uint32_t length)
+void SoundDriverBase::LoadAiBuffer(uint8_t * start, uint32_t length)
 {
     static uint8_t nullBuff[MAX_SIZE];
-    uint8_t *ptrStart = start != nullptr ? start : nullBuff;
+    uint8_t * ptrStart = start != nullptr ? start : nullBuff;
     uint32_t writePtr = 0, bytesToMove = length;
 
     if (bytesToMove > m_MaxBufferSize)
@@ -319,8 +350,10 @@ void SoundDriverBase::BufferAudio()
         if (m_AI_DMAPrimaryBytes == 0)
         {
             WriteTrace(TraceAudioDriver, TraceVerbose, "Emptied primary buffer");
-            m_AI_DMAPrimaryBytes = m_AI_DMASecondaryBytes; m_AI_DMAPrimaryBuffer = m_AI_DMASecondaryBuffer; // Switch
-            m_AI_DMASecondaryBytes = 0; m_AI_DMASecondaryBuffer = nullptr;
+            m_AI_DMAPrimaryBytes = m_AI_DMASecondaryBytes;
+            m_AI_DMAPrimaryBuffer = m_AI_DMASecondaryBuffer; // Switch
+            m_AI_DMASecondaryBytes = 0;
+            m_AI_DMASecondaryBuffer = nullptr;
             *g_AudioInfo.AI_STATUS_REG = AI_STATUS_DMA_BUSY;
             *g_AudioInfo.AI_STATUS_REG &= ~AI_STATUS_FIFO_FULL;
             *g_AudioInfo.MI_INTR_REG |= MI_INTR_AI;

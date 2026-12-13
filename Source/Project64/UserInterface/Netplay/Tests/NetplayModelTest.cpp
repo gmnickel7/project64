@@ -2,6 +2,7 @@
 //   g++ -std=c++14 -Wall -Wextra -I. ../NetplayModel.cpp NetplayModelTest.cpp -o NetplayModelTest && ./NetplayModelTest
 #include "../NetplayModel.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static int g_Failures = 0;
@@ -136,6 +137,99 @@ static void TestRomHeader()
     // Its built-in lag isn't measured: default tuning (delay floor 2, 3 frames left to rollback)
     CHECK(TuningFor(Game_PuzzleLeague).DelayFloor == InputDelayDefault && TuningFor(Game_PuzzleLeague).RollbackFrames == 3);
     CHECK(MaxPlayersForGame(Game_Stadium2) == 4 && MaxPlayersForGame(Game_Stadium1) == 4);
+    // Minigame Master 64 (version 1): only its exact header is let in, and
+    // the whole file is then checked against a SHA-256
+    RomHeaderInfo Mgm;
+    Mgm.InternalName = "MINIGAME MASTER 64";
+    Mgm.Crc1 = 0x9568FAB7u;
+    Mgm.Crc2 = 0x465128B5u;
+    Mgm.CountryCode = 'E';
+    CHECK(ClassifyStadium(Mgm.InternalName) == Game_MinigameMaster);
+    CHECK(IsNetplayGame(Mgm));
+    CHECK(RomDisplayName(Mgm) == "Minigame Master 64");
+    CHECK(RomIniKey(Mgm) == "9568FAB7-465128B5-C:45");
+    CHECK(FileSha256ForGame(Game_MinigameMaster) == MinigameMasterSha256);
+    CHECK(std::string(MinigameMasterSha256) == "a002b63766e2bb13cd6c8d1c50df95ec4121a091d8e158c4182ca399bf18748b");
+    CHECK(FileSha256ForGame(Game_Stadium2) == nullptr && FileSha256ForGame(Game_Stadium1) == nullptr);
+    RomHeaderInfo MgmOther = Mgm;
+    MgmOther.Crc2 ^= 1; // another build of it
+    CHECK(!IsNetplayGame(MgmOther));
+    MgmOther = Mgm;
+    MgmOther.InternalName = "MINIGAME MASTER"; // no "any name with Minigame Master" rule
+    CHECK(!IsNetplayGame(MgmOther));
+    MgmOther.InternalName = "MINIGAME MASTER 65";
+    CHECK(!IsNetplayGame(MgmOther));
+    {
+        Sha256 Empty;
+        CHECK(Empty.HexDigest() == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+        Sha256 Abc;
+        Abc.Update((const uint8_t *)"abc", 3);
+        CHECK(Abc.HexDigest() == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        // A million 'a', fed in uneven pieces
+        Sha256 Million;
+        std::string Piece(977, 'a');
+        size_t Left = 1000000;
+        while (Left > 0)
+        {
+            size_t Take = Left < Piece.size() ? Left : Piece.size();
+            Million.Update((const uint8_t *)Piece.data(), Take);
+            Left -= Take;
+        }
+        CHECK(Million.HexDigest() == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0");
+        // 55, 56 and 64 bytes: the padding's edge cases
+        Sha256 L55, L56, L64;
+        std::string Zeros(64, '\0');
+        L55.Update((const uint8_t *)Zeros.data(), 55);
+        L56.Update((const uint8_t *)Zeros.data(), 56);
+        L64.Update((const uint8_t *)Zeros.data(), 64);
+        CHECK(L55.HexDigest() == "02779466cdec163811d078815c633f21901413081449002f24aa3e80f0b88ef7");
+        CHECK(L56.HexDigest() == "d4817aa5497628e7c77e6b606107042bbba3130888c5f47a375e6179be789fbb");
+        CHECK(L64.HexDigest() == "f5a5fd42d16a20302798ef6ed309979b43003d2320d9f0e8ea9831a92759fb4b");
+    }
+    {
+        // .v64 and .n64 copies of a file hash the same as the .z64
+        uint8_t Z[8] = {0x80, 0x37, 0x12, 0x40, 1, 2, 3, 4};
+        uint8_t V[8] = {0x37, 0x80, 0x40, 0x12, 2, 1, 4, 3};
+        uint8_t N[8] = {0x40, 0x12, 0x37, 0x80, 4, 3, 2, 1};
+        CHECK(DetectRomByteOrder(Z, 8) == RomOrder_Z64 && DetectRomByteOrder(V, 8) == RomOrder_V64 && DetectRomByteOrder(N, 8) == RomOrder_N64);
+        CHECK(DetectRomByteOrder(Z, 3) == RomOrder_Unknown && DetectRomByteOrder(Z + 4, 4) == RomOrder_Unknown);
+        RomToZ64Order(V, 8, RomOrder_V64);
+        RomToZ64Order(N, 8, RomOrder_N64);
+        CHECK(memcmp(Z, V, 8) == 0 && memcmp(Z, N, 8) == 0);
+        RomToZ64Order(V, 8, RomOrder_Z64);
+        CHECK(memcmp(Z, V, 8) == 0);
+    }
+    // With NETPLAY_TEST_MGM_ROM=path the real file (kept out of the repo) is
+    // hashed the way the start screen does it
+    const char * MgmPath = getenv("NETPLAY_TEST_MGM_ROM");
+    if (MgmPath != nullptr && MgmPath[0] != '\0')
+    {
+        FILE * File = fopen(MgmPath, "rb");
+        CHECK(File != nullptr);
+        if (File != nullptr)
+        {
+            static uint8_t Buffer[1 << 16];
+            Sha256 Hash;
+            RomByteOrder Order = RomOrder_Unknown;
+            size_t Read, Total = 0;
+            while ((Read = fread(Buffer, 1, sizeof(Buffer), File)) > 0)
+            {
+                if (Total == 0)
+                {
+                    Order = DetectRomByteOrder(Buffer, Read);
+                    RomHeaderInfo FromFile;
+                    CHECK(ParseRomHeader(Buffer, Read, FromFile) && IsNetplayGame(FromFile) && ClassifyStadium(FromFile.InternalName) == Game_MinigameMaster);
+                }
+                RomToZ64Order(Buffer, Read, Order);
+                Hash.Update(Buffer, Read);
+                Total += Read;
+            }
+            fclose(File);
+            CHECK(Total == 67108864);
+            CHECK(Hash.HexDigest() == MinigameMasterSha256);
+            printf("Minigame Master 64 file checked (%u bytes)\n", (unsigned)Total);
+        }
+    }
     CHECK(HasRomExtension("Stadium 2.Z64"));
     CHECK(HasRomExtension("a.v64"));
     CHECK(!HasRomExtension("a.sav"));
@@ -250,6 +344,7 @@ static void TestInputDelay()
         const GameTuning Stadium = TuningFor(Game_Stadium2);
         CHECK(TuningFor(Game_Stadium1).DelayFloor == 0 && Stadium.DelayFloor == 0 && Stadium.RollbackFrames == 4);
         CHECK(TuningFor(Game_NotStadium).DelayFloor == InputDelayDefault);
+        CHECK(TuningFor(Game_MinigameMaster).DelayFloor == 0 && TuningFor(Game_MinigameMaster).RollbackFrames == 4);
         CHECK(SuggestedInputDelay(std::vector<double>(), Stadium) == 0);
         CHECK(SuggestedInputDelay(std::vector<double>(1, 5), Stadium) == 0);
         CHECK(SuggestedInputDelay(std::vector<double>(1, 63), Stadium) == 0);  // a two-home match
@@ -472,6 +567,9 @@ static void TestGlidenSync()
     const std::string Main = "[General]\r\nversion=29\r\nprofile=User\r\n\r\n[User]\r\ngeneralEmulation\\enableCustomSettings=1\r\nframeBufferEmulation\\copyToRDRAM=2\r\nframeBufferEmulation\\copyDepthToRDRAM=2\r\n";
     const std::string Custom = "[POKEMON%20STADIUM]\nframeBufferEmulation\\copyDepthToRDRAM=0\n\n[POKEMON%20STADIUM%202]\nGood_Name=Pokemon Stadium 2 (E)(F)(G)(I)(J)(S)(U)\nframeBufferEmulation\\copyToRDRAM=0\nframeBufferEmulation\\copyDepthToRDRAM=0\n\n[POKEMON%20STADIUM%20G%26S]\nframeBufferEmulation\\copyToRDRAM=0\nframeBufferEmulation\\copyDepthToRDRAM=0\n";
     CHECK(GlidenSyncProblem(Main, Custom, "POKEMON STADIUM 2").empty());
+    // Minigame Master 64: no GLideN64 entry of its own until the app writes one
+    CHECK(!GlidenSyncProblem(Main, Custom, "MINIGAME MASTER 64").empty());
+    CHECK(GlidenSyncProblem(Main, Custom + "\n[MINIGAME%20MASTER%2064]\nframeBufferEmulation\\copyToRDRAM=0\nframeBufferEmulation\\copyDepthToRDRAM=0\nframeBufferEmulation\\copyAuxToRDRAM=0\nframeBufferEmulation\\copyFromRDRAM=0\n", "MINIGAME MASTER 64").empty());
     CHECK(GlidenSyncProblem(Main, Custom, "POKEMON STADIUM G&S").empty());
     // Stadium 1's entry only turns off depth copies
     CHECK(GlidenSyncProblem(Main, Custom, "POKEMON STADIUM").find("color") != std::string::npos);

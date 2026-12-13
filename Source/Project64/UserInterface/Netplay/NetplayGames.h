@@ -26,7 +26,12 @@ struct NetplayLaunch
 bool NetplayReadGameFile(const std::string & Path, NetplayGameFile & Game);
 // A hash of the whole file (64-bit FNV-1a plus its size), "" if it can't be read
 std::string NetplayGameFileHash(const std::string & Path);
-// Lists the netplay games (Pokemon Stadium 2 for now) in a folder (not its subfolders, guess).
+// Whether netplay offers this game file: its header is on the list
+// (Netplay::IsNetplayGame), and for a game let in by one exact file
+// (Minigame Master 64) the whole file has the known SHA-256. That check reads
+// the file once and is remembered until the file changes.
+bool NetplayIsOfferedGame(const NetplayGameFile & Game);
+// Lists the netplay games in a folder (not its subfolders, guess).
 NetplayGameList NetplayScanGameFolder(const std::string & Folder);
 bool NetplayFolderExists(const std::string & Folder);
 std::string NetplayDocumentsFolder();
@@ -58,8 +63,10 @@ void NetplayApplySessionSettings(const NetplayGameFile & Game, const std::vector
 void NetplayRestoreSessionSettings();
 // Puts the locked graphics plugin in place for both players.
 void NetplayApplyLockedGfxPlugin();
-// Writes GLideN64's per-game settings for Stadium 1 and 2: the lobby's
-// Picture choice, and frame buffer copies off for Stadium 1
+// Writes GLideN64's per-game settings for the netplay games: the lobby's
+// Picture choice, and frame buffer copies off where GLideN64's own entry
+// leaves them on or has no entry. Also turns GLideN64's per-game settings
+// back on when a player had them off, since those entries do nothing then.
 void NetplayApplyPictureSetting();
 
 // Rejoin: the ticket a joiner keeps while a match with 3 or 4 players runs

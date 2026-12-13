@@ -1,4 +1,4 @@
-Rollback N64 - online Pokemon Stadium and Stadium 2, up to 4 players
+Rollback N64 - online Pokemon Stadium, Stadium 2 and Minigame Master 64, up to 4 players
 ====================================================================
 
 Getting started
@@ -7,7 +7,8 @@ Getting started
 2. Start Project64.exe. It opens the netplay start screen.
 3. Type a nickname (3 to 16 letters or digits).
 4. Click "Choose games folder..." and pick the folder with your Pokemon
-   Stadium or Pokemon Stadium 2 ROM (.z64, .n64 or .v64; zipped ROMs are not read), or use
+   Stadium, Pokemon Stadium 2 or Minigame Master 64 (version 1) ROM (.z64, .n64
+   or .v64; zipped ROMs are not read), or use
    "Open game file...". Both players need the same ROM.
 5. Set up your controller: the first time you Host or Join, the controller
    window opens. Set each button, then save and close it. Change it later

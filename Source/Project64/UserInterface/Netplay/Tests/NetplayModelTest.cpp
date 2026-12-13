@@ -134,8 +134,16 @@ static void TestRomHeader()
     CHECK(RomDisplayName(Other) == "Pokemon Puzzle League (U)");
     CHECK(RomIniKey(Other) == "19C553A7-A70F4B52-C:45");
     CHECK(MaxPlayersForGame(Game_PuzzleLeague) == 2);
-    // Its built-in lag isn't measured: default tuning (delay floor 2, 3 frames left to rollback)
-    CHECK(TuningFor(Game_PuzzleLeague).DelayFloor == InputDelayDefault && TuningFor(Game_PuzzleLeague).RollbackFrames == 3);
+    // Its own lag is 4 ticks: 3 ticks left to rollback, no delay floor
+    CHECK(TuningFor(Game_PuzzleLeague).DelayFloor == 0 && TuningFor(Game_PuzzleLeague).RollbackFrames == 3);
+    {
+        // 60 ms ping: one way 30 ms = 2 ticks, plus one, minus three = 0
+        std::vector<double> Pings(1, 60.0);
+        CHECK(SuggestedInputDelay(Pings, TuningFor(Game_PuzzleLeague)) == 0);
+        // 200 ms ping: 6 ticks one way, plus one, minus three = 4
+        Pings[0] = 200.0;
+        CHECK(SuggestedInputDelay(Pings, TuningFor(Game_PuzzleLeague)) == 4);
+    }
     CHECK(MaxPlayersForGame(Game_Stadium2) == 4 && MaxPlayersForGame(Game_Stadium1) == 4);
     // Minigame Master 64 (version 1): only its exact header is let in, and
     // the whole file is then checked against a SHA-256

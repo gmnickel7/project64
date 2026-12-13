@@ -99,6 +99,7 @@
     <ClCompile Include="N64System\Netplay\NetplayLink.cpp" />
     <ClCompile Include="N64System\Netplay\NetplayLoop.cpp" />
     <ClCompile Include="N64System\Netplay\NetplaySession.cpp" />
+    <ClCompile Include="N64System\Netplay\NetplaySave.cpp" />
     <ClCompile Include="N64System\Netplay\NetplayMatch.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
@@ -232,6 +233,7 @@
     <ClInclude Include="N64System\Netplay\NetplayLink.h" />
     <ClInclude Include="N64System\Netplay\NetplayLoop.h" />
     <ClInclude Include="N64System\Netplay\NetplaySession.h" />
+    <ClInclude Include="N64System\Netplay\NetplaySave.h" />
     <ClInclude Include="N64System\Netplay\NetplayDtls.h" />
     <ClInclude Include="N64System\Netplay\NetplayMatch.h" />
     <ClInclude Include="N64System\Netplay\NetplaySocket.h" />

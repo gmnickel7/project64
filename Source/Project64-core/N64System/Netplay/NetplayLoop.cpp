@@ -1682,6 +1682,10 @@ void CNetplayLoop::OnTickStart(uint32_t Buttons[4])
     m_Inputs.AddLocalInput(m_Tick, Pad);
     SendInputs();
     m_Inputs.InputsForTick(m_Tick, Buttons);
+    for (int Port = 0; Port < 4; Port++)
+    {
+        m_PressedTicks[Port] += Buttons[Port] != 0 ? 1 : 0;
+    }
 
     if ((m_LiveTick % TimeSyncInterval) == 0 && !Booting)
     {

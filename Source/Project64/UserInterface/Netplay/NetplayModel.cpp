@@ -855,8 +855,12 @@ GameTuning TuningFor(StadiumGame Game)
         Tuning.RollbackFrames = 4;
         break;
     case Game_MinigameMaster:
-        // Built on Stadium 2's engine. Default tuning until its own lag is
-        // measured the same way.
+        // Measured the same way on the test PC (8 presses in its menus):
+        // a press that moves a menu shows 5 or 6 ticks after it is read,
+        // never sooner than 5 (presses that start a screen change show
+        // after 23 to 30). Its engine is Stadium 2's, and so is its tuning.
+        Tuning.DelayFloor = 0;
+        Tuning.RollbackFrames = 4;
         break;
     default:
         break;

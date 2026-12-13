@@ -332,7 +332,7 @@ static void TestInputDelay()
         const GameTuning Stadium = TuningFor(Game_Stadium2);
         CHECK(TuningFor(Game_Stadium1).DelayFloor == 0 && Stadium.DelayFloor == 0 && Stadium.RollbackFrames == 4);
         CHECK(TuningFor(Game_NotStadium).DelayFloor == InputDelayDefault);
-        CHECK(TuningFor(Game_MinigameMaster).DelayFloor == InputDelayDefault && TuningFor(Game_MinigameMaster).RollbackFrames == 3);
+        CHECK(TuningFor(Game_MinigameMaster).DelayFloor == 0 && TuningFor(Game_MinigameMaster).RollbackFrames == 4);
         CHECK(SuggestedInputDelay(std::vector<double>(), Stadium) == 0);
         CHECK(SuggestedInputDelay(std::vector<double>(1, 5), Stadium) == 0);
         CHECK(SuggestedInputDelay(std::vector<double>(1, 63), Stadium) == 0);  // a two-home match

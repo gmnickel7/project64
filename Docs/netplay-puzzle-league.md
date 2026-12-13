@@ -27,6 +27,7 @@ A netplay match always starts with everything unlocked, whatever save the host h
 - How the game stores it: the 1 Mbit FlashRAM has eight slots of 0x4000 bytes; the game writes the next slot on each save and loads the one with the highest count. A slot starts with a header of 32-bit words: count at +0x00, magic `0xABCDEF00` at +0x10, unlock flags at +0x14 (8 = the five trainers are there; the game also sets +0x0C to 1 when it saves an unlock). The header has no checksum.
 - What netplay does (`NetplayPrepareSave` in `NetplaySave.cpp`, called by the host before the save is sent): every slot with the magic gets +0x0C = 1 and +0x14 = 8. A host with no save, or one the game would not load, gets the game's own freshly formatted save with those two set (rebuilt in code; the test pins its bytes). Only the copy in memory changes, so the host's file stays as it was, and the joiner receives the prepared copy like any save.
 - Checked on the test PC with save files prepared by hand the same way: both copies show every trainer, hash checks match.
+- Checked again with this code (63005f2), two copies: host with no save, host with a locked save, host with a two-slot save. Each time every trainer is there on both copies, all hash checks match, and the host's file is byte for byte what it was (or still absent).
 - The game's own code for this (both pads hold Z + L + R on Select Trainer) also works over netplay, and is not needed any more.
 
 ## Known flaw, left as it is (decided 2026-12-13)

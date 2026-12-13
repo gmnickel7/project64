@@ -866,8 +866,13 @@ GameTuning TuningFor(StadiumGame Game)
         Tuning.RollbackFrames = 4;
         break;
     case Game_PuzzleLeague:
-        // Not measured yet (how many ticks the game takes to show a press):
-        // the default tuning until it is
+        // Measured on the test PC in a 2P VS match (runs that differ by one
+        // press, a screenshot of every tick): a cursor move and a block swap
+        // both show 4 ticks after the tick they apply to, every time, and the
+        // game reads the pad on every tick. A rollback of up to 3 ticks is
+        // therefore never seen; no input delay unless the link needs more.
+        Tuning.DelayFloor = 0;
+        Tuning.RollbackFrames = 3;
         break;
     case Game_MinigameMaster:
         // Measured the same way on the test PC (8 presses in its menus):

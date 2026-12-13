@@ -130,7 +130,7 @@ CNetplayDriver::~CNetplayDriver()
                      (unsigned long long)m_Loop->Snapshots(), (unsigned long long)m_Loop->LiveTick()));
     LogLine(stdstr_f("pads,%llu,%llu,%llu,%llu,live ticks with any button held or stick moved: port 1 / 2 / 3 (port 4 %llu; this PC plays port %d)",
                      (unsigned long long)m_Loop->LiveTick(), (unsigned long long)m_Loop->PressedTicks(0), (unsigned long long)m_Loop->PressedTicks(1),
-                     (unsigned long long)m_Loop->PressedTicks(2), (unsigned long long)m_Loop->PressedTicks(3), m_Session->LocalPort() + 1));
+                     (unsigned long long)m_Loop->PressedTicks(2), (unsigned long long)m_Loop->PressedTicks(3), m_Session->IsHost() ? 1 : 2));
     // Every player gets the lag and timing rows, also one who closes the
     // game (the loop only writes the lag row when the session ends by itself)
     LogTiming(m_Loop->LiveTick());

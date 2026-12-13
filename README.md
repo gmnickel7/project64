@@ -8,8 +8,8 @@
 > It is a fork of [project64/project64](https://github.com/project64/project64); everything below this box is upstream Project64's own README.
 >
 > - **What it does:** two players (up to four in the test build) play Pokemon Stadium and Pokemon Stadium 2 online, with Slippi-style rollback netcode. Players type a connect code to find each other; the host is player 1 and the host's save is sent to the other players.
-> - **Download (Windows, 32-bit):** [2-player build](https://github.com/gmnickel7/project64/releases/download/netplay-latest/Project64-Netplay.zip) · [up to 4 players (test build)](https://github.com/gmnickel7/project64/releases/download/netplay-v2-latest/Project64-Netplay.zip). Unzip, start `Project64.exe` and read `Read me.txt`.
-> - **Source:** branches `rollback-prototype` (2 players) and `netplay-v2-4p` (up to 4). Netplay docs: [Docs/netplay.md](Docs/netplay.md).
+> - **Download (Windows, 32-bit):** [Project64-Netplay.zip](https://github.com/gmnickel7/project64/releases/download/netplay-latest/Project64-Netplay.zip), up to 4 players (a game can allow fewer). Unzip, start `Project64.exe` and read `Read me.txt`.
+> - **Source:** branch `netplay-v2-4p` (up to 4 players; the old 2-player-only branch `rollback-prototype` is retired). Netplay docs: [Docs/netplay.md](Docs/netplay.md).
 > - **[Code signing policy](CODE_SIGNING_POLICY.md)** · Free code signing provided by SignPath.io, certificate by SignPath Foundation.
 
 Project64 is a free and open-source emulator for the Nintendo 64 and Nintendo 64 Disk Drive written in C++ currently only for Windows (planned support for other platforms in the future).

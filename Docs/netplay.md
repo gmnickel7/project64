@@ -1,6 +1,6 @@
 # Rollback netplay (first version)
 
-Two players, host = player 1, joiner = player 2. Games: Pokemon Stadium 2, and Pokemon Stadium (v1.5, aimed at its minigames; see "Pokemon Stadium (v1.5)" below).
+Written for two players (host = player 1, joiner = player 2); everything here still holds. The netplay build now supports up to 4 players everywhere (branch `netplay-v2-4p`, see `netplay-4p.md`); a game can cap the lobby lower where it only makes sense for fewer players. The separate 2-player build (`rollback-prototype`) is retired. Games: Pokemon Stadium 2, and Pokemon Stadium (v1.5, aimed at its minigames; see "Pokemon Stadium (v1.5)" below).
 Code: `Source/Project64-core/N64System/Netplay/`. Spec: the "Rollback Netplay for Project64: Design v1" doc.
 
 ## How a game runs

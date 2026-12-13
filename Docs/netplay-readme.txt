@@ -1,55 +1,59 @@
-Rollback N64 - online Pokemon Stadium, Stadium 2 and Minigame Master 64, up to 4 players
-====================================================================
+Rollback N64 - play N64 games online with up to 4 players
+==========================================================
 
-Getting started
-1. Unzip this folder anywhere (for example your Documents folder): right-click
-   the zip, Extract All. Don't start Project64.exe from inside the zip.
-2. Start Project64.exe. It opens the netplay start screen.
-3. Type a nickname (3 to 16 letters or digits).
-4. Click "Choose games folder..." and pick the folder with your Pokemon
-   Stadium, Pokemon Stadium 2 or Minigame Master 64 (version 1) ROM (.z64, .n64
-   or .v64; zipped ROMs are not read), or use
-   "Open game file...". Both players need the same ROM.
-5. Set up your controller: the first time you Host or Join, the controller
-   window opens. Set each button, then save and close it. Change it later
-   in Settings > Controls.
+Games you can play
+- Pokemon Stadium (any release except the Japanese one)
+- Pokemon Stadium 2
+- Minigame Master 64 (version 1)
+Everyone in a match needs the exact same ROM file. The lobby tells you if
+someone's is different.
+
+Setting up (once)
+1. Download Project64-Netplay.zip:
+   https://github.com/gmnickel7/project64-rollback-netplay/releases/download/netplay-latest/Project64-Netplay.zip
+2. Right-click the zip, choose Extract All, and open the extracted folder.
+   Don't run Project64.exe from inside the zip.
+3. Start Project64.exe. If Windows says "Windows protected your PC", click
+   "More info", then "Run anyway". (The app isn't code-signed, so Windows
+   doesn't recognise it yet.)
+4. Type a nickname: 3 to 16 letters and digits, no spaces.
+5. Click "Choose games folder..." (or "Open game file...") and pick your
+   ROM (.z64, .n64 or .v64; zipped ROMs don't work). It is remembered for
+   next time.
+6. The first time you Host or Join, the controller window opens. Set each
+   button, then save and close it. You can change it later in Settings.
+7. If Windows asks whether Project64 may use the network, click
+   "Allow access".
 
 Playing
-- One player clicks Host. After a moment the lobby shows a connect code
-  like PKMN-4821. Send that code to the other player.
-- The other player clicks Join and types the code.
-- Both press Ready, then the host presses "Start game".
-- The lobby shows a security code (for example "Encrypted, code
-  3063-085A-65FF"). If you want to be sure nobody is in between, check that
-  both of you see the same code.
+1. One player clicks Host. The lobby shows a connect code like PKMN-4821.
+   Click Copy and send it to your friends.
+2. Everyone else clicks Join and types the code.
+3. Everyone clicks Ready, then the host clicks "Start game".
+The host is always Player 1. Everyone else becomes Player 2, 3 or 4 in the
+order they joined.
 
-Good to know
-- The first time you Host or Join, Windows may ask whether Project64 may
-  use the network. Click "Allow access".
-- Both players need the same version of the game (for example both the US
-  release). The lobby says so if they differ.
-- Up to 4 can play: the host is Player 1, and the others become Players 2,
-  3 and 4 in the order they joined. Everyone uses the same code. The host
-  can start as soon as everyone in the lobby is ready. The host's save file
-  is used for the match and is never changed by playing online.
-- With 3 or 4 players the host's lobby shows each player's link separately,
-  so it shows a security code only while one other player is there.
-- Pokemon Stadium 2 (US) skips its intro: every player's game goes straight
-  to the White City menu, where you pick a mode.
-- The player with the steadiest internet should host: everyone's buttons
-  pass through the host.
-- Settings > Netplay has "Hide my IP address from the other player". With it
-  on, the match goes through the connect-code server instead of straight
-  between you, which adds a little lag.
-- If the connect-code server can't be reached, the host's lobby also shows
-  an address the other player can type instead of a code (over the
-  internet, the host's UDP port 51064 must then be forwarded).
-- Both players use the GLideN64 graphics plugin; it is set up already.
+Tips
+- The player with the best, steadiest internet should host.
+- Input delay is picked for you from everyone's ping. The host can change
+  it in the lobby. Lower feels snappier; raise it by 1 if the game feels
+  jumpy.
+- The game starts in full screen. Switching to a window during a match
+  (Alt+Enter or Esc) pauses everyone for a moment, so it's best left alone.
+- Settings has your controller, sound and video setup. Sound settings
+  only change your own sound.
+- If a player other than the host drops out, the match keeps going. That
+  player can click "Rejoin the match you dropped from" on the start screen
+  to get back in while the match is still running. If the host drops out,
+  the match ends.
 
-Problems
-If something goes wrong, close the game window, then click "Save logs for
-a bug report" on the start screen. It puts a zip file on your Desktop with
-what happened on your side and on the connect-code server (no IP
-addresses). Both players should do this, then send the zip files with a
-short note to the host, or attach them to an issue at
+If something goes wrong
+You may see "Netplay ended" with a reason, for example a player stopped
+responding or the games "went out of sync (desync)". Lots of stuttering or
+a lobby that never connects are also worth reporting.
+
+To report it, close the game, then click "Save logs for a bug report" on
+the start screen. It saves a zip file on your Desktop. Ask every player to
+do the same, then attach the zip files and a short note on what happened
+to an issue at:
 https://github.com/gmnickel7/project64-rollback-netplay/issues

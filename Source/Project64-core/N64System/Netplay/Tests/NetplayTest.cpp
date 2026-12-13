@@ -2391,7 +2391,6 @@ static void TestPrepareSave()
     CHECK(NetplayPrepareSave("PUZZLE LEAGUE N64", Cut) && Cut.size() == 0x4020 && Cut[0x14] == 8);
 }
 
-
 // A game's memory patch goes in once, only over the exact stock words (NetplayRamPatch)
 struct PATCH_MEMORY
 {

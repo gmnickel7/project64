@@ -21,7 +21,6 @@ jobs:
       - name: Build and package
         shell: cmd
         run: Source\Script\package_netplay.cmd Project64-Netplay
-      # No code signing here: only netplay-v2-4p's published build is signed.
       - uses: actions/upload-artifact@v4
         with:
           name: Project64-Netplay

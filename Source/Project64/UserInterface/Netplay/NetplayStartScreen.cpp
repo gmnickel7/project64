@@ -210,7 +210,7 @@ void CNetplayStartScreen::SetStatus(const std::string & Text)
 
 void CNetplayStartScreen::ShowReportIssue(const std::string & What)
 {
-    SetStatus(What + " Please report an issue at <a href=\"" + Netplay::ReportIssueUrl + "\">github.com/gmnickel7/project64/issues</a>.");
+    SetStatus(What + " Please report an issue on <a href=\"" + Netplay::ReportIssueUrl + "\">our GitHub issues page</a>.");
 }
 
 void CNetplayStartScreen::RescanFolder()

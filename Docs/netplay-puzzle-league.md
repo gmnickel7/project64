@@ -29,5 +29,10 @@ A netplay match always starts with everything unlocked, whatever save the host h
 - Checked on the test PC with save files prepared by hand the same way: both copies show every trainer, hash checks match.
 - The game's own code for this (both pads hold Z + L + R on Select Trainer) also works over netplay, and is not needed any more.
 
+## Known flaw, left as it is (decided 2026-12-13)
+With GLideN64's color copy to RDRAM off (as the lobby asks), the transitions out of Game Settings and out of Select Trainer show a frame of the intro video for about a second: the game builds those transitions from a picture it expects in RDRAM. Matches are not affected, and both players see the same thing.
+- Tested on the test PC: `copyToRDRAM=1` with `rdramImageDitheringMode=0` fixes both transitions (`copyToRDRAM=2` changes what the game does and desyncs). The copied pixels then have to be left out of the desync hash: RDRAM 271180-28F17F, 351000-36CFFF, 385EC0-3AB6BF and 3B5000-3FFFFF in 2P VS (2D); other modes may use more. With that, a host with the copy on and a joiner with it off stayed in sync.
+- Not taken, because it costs smoothness (about 1 ms a frame, less even frame pacing, slower rollback replays) and is only proven in one mode.
+
 ## Not checked yet
 - How it feels with two people playing.

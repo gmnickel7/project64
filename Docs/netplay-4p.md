@@ -1,6 +1,6 @@
 # Rollback netplay for up to 4 players (v2)
 
-Branch `netplay-v2-4p`. Everything in `netplay.md` still holds; this file lists what changes with 3 or 4 players. With 2 players a game runs exactly as in the first version.
+Branch `netplay-v2-4p`, the main netplay line (it builds the public download; the old 2-player-only build is retired). Everything in `netplay.md` still holds; this file lists what changes with 3 or 4 players. With 2 players a game runs exactly as in the first version.
 
 ## Layout
 - Star: the host is player 1 and the hub. Each joiner (players 2-4) has one link, to the host, which carries everything that must arrive (lobby, save, confirmed inputs).

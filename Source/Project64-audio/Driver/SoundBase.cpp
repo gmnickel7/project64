@@ -44,6 +44,13 @@ bool SoundDriverBase::Initialize()
 
 void SoundDriverBase::AI_SetFrequency(uint32_t Frequency, uint32_t BufferSize)
 {
+    if (Frequency != 0 && Frequency == m_Frequency && BufferSize * 2 == m_SegmentBytes)
+    {
+        // Some games write the rate they already have at every scene change
+        // (seen in Minigame Master 64). Remaking the sound buffer for that
+        // throws away the queued sound and leaves a short gap: keep playing.
+        return;
+    }
     SetFrequency(Frequency, BufferSize);
     m_MaxBufferSize = (BufferSize * 8);
     if (m_MaxBufferSize > MAX_SIZE)

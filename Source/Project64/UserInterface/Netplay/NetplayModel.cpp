@@ -243,6 +243,10 @@ StadiumGame ClassifyStadium(const std::string & InternalName)
     {
         return Game_PuzzleLeague;
     }
+    if (InternalName == "MINIGAME MASTER 64")
+    {
+        return Game_MinigameMaster;
+    }
     return Game_NotStadium;
 }
 
@@ -253,7 +257,174 @@ bool IsNetplayGame(const RomHeaderInfo & Info)
     case Game_Stadium2: return true;
     case Game_Stadium1: return Info.CountryCode != 'J';
     case Game_PuzzleLeague: return true;
+    case Game_MinigameMaster:
+        // Version 1's header; the whole file is checked as well
+        return Info.Crc1 == 0x9568FAB7u && Info.Crc2 == 0x465128B5u && Info.CountryCode == 'E';
     default: return false;
+    }
+}
+
+const char * const MinigameMasterSha256 = "a002b63766e2bb13cd6c8d1c50df95ec4121a091d8e158c4182ca399bf18748b";
+const char * const NetplayGameNames = "Pokemon Stadium, Pokemon Stadium 2, Pokemon Puzzle League or Minigame Master 64";
+
+const char * FileSha256ForGame(StadiumGame Game)
+{
+    return Game == Game_MinigameMaster ? MinigameMasterSha256 : nullptr;
+}
+
+Sha256::Sha256() :
+    m_Buffered(0),
+    m_Length(0)
+{
+    static const uint32_t Start[8] = {0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au, 0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u};
+    memcpy(m_State, Start, sizeof(m_State));
+}
+
+static inline uint32_t Rotr32(uint32_t Value, int Bits)
+{
+    return (Value >> Bits) | (Value << (32 - Bits));
+}
+
+void Sha256::Block(const uint8_t * Data)
+{
+    static const uint32_t K[64] = {
+        0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u, 0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
+        0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u, 0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u,
+        0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu, 0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau,
+        0x983e5152u, 0xa831c66du, 0xb00327c8u, 0xbf597fc7u, 0xc6e00bf3u, 0xd5a79147u, 0x06ca6351u, 0x14292967u,
+        0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu, 0x53380d13u, 0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u,
+        0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u, 0xd192e819u, 0xd6990624u, 0xf40e3585u, 0x106aa070u,
+        0x19a4c116u, 0x1e376c08u, 0x2748774cu, 0x34b0bcb5u, 0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu, 0x682e6ff3u,
+        0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u, 0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u};
+    uint32_t W[64];
+    for (int i = 0; i < 16; i++)
+    {
+        W[i] = ((uint32_t)Data[i * 4] << 24) | ((uint32_t)Data[i * 4 + 1] << 16) | ((uint32_t)Data[i * 4 + 2] << 8) | Data[i * 4 + 3];
+    }
+    for (int i = 16; i < 64; i++)
+    {
+        uint32_t s0 = Rotr32(W[i - 15], 7) ^ Rotr32(W[i - 15], 18) ^ (W[i - 15] >> 3);
+        uint32_t s1 = Rotr32(W[i - 2], 17) ^ Rotr32(W[i - 2], 19) ^ (W[i - 2] >> 10);
+        W[i] = W[i - 16] + s0 + W[i - 7] + s1;
+    }
+    uint32_t a = m_State[0], b = m_State[1], c = m_State[2], d = m_State[3];
+    uint32_t e = m_State[4], f = m_State[5], g = m_State[6], h = m_State[7];
+    for (int i = 0; i < 64; i++)
+    {
+        uint32_t t1 = h + (Rotr32(e, 6) ^ Rotr32(e, 11) ^ Rotr32(e, 25)) + ((e & f) ^ (~e & g)) + K[i] + W[i];
+        uint32_t t2 = (Rotr32(a, 2) ^ Rotr32(a, 13) ^ Rotr32(a, 22)) + ((a & b) ^ (a & c) ^ (b & c));
+        h = g;
+        g = f;
+        f = e;
+        e = d + t1;
+        d = c;
+        c = b;
+        b = a;
+        a = t1 + t2;
+    }
+    m_State[0] += a;
+    m_State[1] += b;
+    m_State[2] += c;
+    m_State[3] += d;
+    m_State[4] += e;
+    m_State[5] += f;
+    m_State[6] += g;
+    m_State[7] += h;
+}
+
+void Sha256::Update(const uint8_t * Data, size_t Length)
+{
+    m_Length += Length;
+    while (Length > 0)
+    {
+        if (m_Buffered == 0 && Length >= 64)
+        {
+            Block(Data);
+            Data += 64;
+            Length -= 64;
+            continue;
+        }
+        size_t Take = 64 - m_Buffered;
+        if (Take > Length)
+        {
+            Take = Length;
+        }
+        memcpy(m_Buffer + m_Buffered, Data, Take);
+        m_Buffered += Take;
+        Data += Take;
+        Length -= Take;
+        if (m_Buffered == 64)
+        {
+            Block(m_Buffer);
+            m_Buffered = 0;
+        }
+    }
+}
+
+std::string Sha256::HexDigest()
+{
+    uint64_t Bits = m_Length * 8;
+    uint8_t Pad[72] = {0x80};
+    size_t PadLength = (m_Buffered < 56 ? 56 : 120) - m_Buffered;
+    for (int i = 0; i < 8; i++)
+    {
+        Pad[PadLength + i] = (uint8_t)(Bits >> (56 - i * 8));
+    }
+    Update(Pad, PadLength + 8);
+    std::string Hex;
+    for (int i = 0; i < 8; i++)
+    {
+        char Text[9];
+        snprintf(Text, sizeof(Text), "%08x", (unsigned)m_State[i]);
+        Hex += Text;
+    }
+    return Hex;
+}
+
+RomByteOrder DetectRomByteOrder(const uint8_t * Data, size_t Length)
+{
+    if (Length < 4)
+    {
+        return RomOrder_Unknown;
+    }
+    if (Data[0] == 0x80 && Data[1] == 0x37 && Data[2] == 0x12 && Data[3] == 0x40)
+    {
+        return RomOrder_Z64;
+    }
+    if (Data[0] == 0x37 && Data[1] == 0x80 && Data[2] == 0x40 && Data[3] == 0x12)
+    {
+        return RomOrder_V64;
+    }
+    if (Data[0] == 0x40 && Data[1] == 0x12 && Data[2] == 0x37 && Data[3] == 0x80)
+    {
+        return RomOrder_N64;
+    }
+    return RomOrder_Unknown;
+}
+
+void RomToZ64Order(uint8_t * Data, size_t Length, RomByteOrder Order)
+{
+    if (Order != RomOrder_V64 && Order != RomOrder_N64)
+    {
+        return;
+    }
+    for (size_t i = 0; i + 4 <= Length; i += 4)
+    {
+        uint8_t a = Data[i], b = Data[i + 1], c = Data[i + 2], d = Data[i + 3];
+        if (Order == RomOrder_V64)
+        {
+            Data[i] = b;
+            Data[i + 1] = a;
+            Data[i + 2] = d;
+            Data[i + 3] = c;
+        }
+        else
+        {
+            Data[i] = d;
+            Data[i + 1] = c;
+            Data[i + 2] = b;
+            Data[i + 3] = a;
+        }
     }
 }
 
@@ -264,6 +435,7 @@ const char * StadiumGameName(StadiumGame Game)
     case Game_Stadium1: return "Pokemon Stadium";
     case Game_Stadium2: return "Pokemon Stadium 2";
     case Game_PuzzleLeague: return "Pokemon Puzzle League";
+    case Game_MinigameMaster: return "Minigame Master 64";
     default: return "";
     }
 }
@@ -324,7 +496,8 @@ std::string RomDisplayName(const RomHeaderInfo & Info)
     {
         Name = "Pokemon Stadium Kin Gin";
     }
-    const char * Region = RegionTag(Info.CountryCode);
+    // A homebrew has one version for everyone: no region tag
+    const char * Region = Game == Game_MinigameMaster ? "" : RegionTag(Info.CountryCode);
     if (Region[0] != '\0')
     {
         Name += std::string(" (") + Region + ")";
@@ -695,6 +868,14 @@ GameTuning TuningFor(StadiumGame Game)
     case Game_PuzzleLeague:
         // Not measured yet (how many ticks the game takes to show a press):
         // the default tuning until it is
+        break;
+    case Game_MinigameMaster:
+        // Measured the same way on the test PC (8 presses in its menus):
+        // a press that moves a menu shows 5 or 6 ticks after it is read,
+        // never sooner than 5 (presses that start a screen change show
+        // after 23 to 30). Its engine is Stadium 2's, and so is its tuning.
+        Tuning.DelayFloor = 0;
+        Tuning.RollbackFrames = 4;
         break;
     default:
         break;

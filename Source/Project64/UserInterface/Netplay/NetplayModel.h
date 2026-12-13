@@ -81,6 +81,11 @@ enum StadiumGame
     // it shares this list because the list is "the games netplay offers".
     // Two players only (see MaxPlayersForGame).
     Game_PuzzleLeague = 3,
+    // Minigame Master 64 (version 1), a homebrew built on Pokemon Stadium 2.
+    // Not a Stadium game; it shares this list because the list is "the games
+    // netplay offers". Only the one known file is let in: see
+    // MinigameMasterSha256.
+    Game_MinigameMaster = 4,
 };
 
 struct RomHeaderInfo
@@ -97,7 +102,50 @@ StadiumGame ClassifyStadium(const std::string & InternalName);
 // Games netplay offers: Pokemon Stadium 2, and since v1.5 Pokemon Stadium
 // (aimed at its minigames). The Japanese "POKEMON STADIUM" (1998) is left out:
 // it saves to SRAM, and netplay only syncs the host's FlashRAM save.
+// Minigame Master 64 is let in by its exact header (name, CRCs, country);
+// the whole file must then also match FileSha256ForGame.
 bool IsNetplayGame(const RomHeaderInfo & Info);
+// Games let in by one exact file: the SHA-256 (lower-case hex) the whole
+// file must have, in .z64 byte order. Null for the games that are matched by
+// their header alone.
+const char * FileSha256ForGame(StadiumGame Game);
+// Minigame Master 64, version 1: 67,108,864 bytes,
+// SHA-1 d9aded7da0cd052e4af07743e70b1974bbb8dd98
+extern const char * const MinigameMasterSha256;
+// The games netplay offers, for messages: "Pokemon Stadium, Pokemon Stadium 2,
+// Pokemon Puzzle League or Minigame Master 64"
+extern const char * const NetplayGameNames;
+
+// SHA-256 of a file read in pieces
+class Sha256
+{
+public:
+    Sha256();
+    void Update(const uint8_t * Data, size_t Length);
+    // Lower-case hex; call once, after the last Update
+    std::string HexDigest();
+
+private:
+    void Block(const uint8_t * Data);
+
+    uint32_t m_State[8];
+    uint8_t m_Buffer[64];
+    size_t m_Buffered;
+    uint64_t m_Length;
+};
+
+// Byte order of a ROM file from its first four bytes
+enum RomByteOrder
+{
+    RomOrder_Unknown,
+    RomOrder_Z64, // big endian, as on the cartridge
+    RomOrder_V64, // every two bytes swapped
+    RomOrder_N64, // every four bytes reversed
+};
+RomByteOrder DetectRomByteOrder(const uint8_t * Data, size_t Length);
+// Turns a piece of a ROM file into .z64 order in place. The piece must start
+// at a multiple of 4 in the file; bytes past the last multiple of 4 are left.
+void RomToZ64Order(uint8_t * Data, size_t Length, RomByteOrder Order);
 const char * StadiumGameName(StadiumGame Game);
 // How many players a netplay game takes: 4, except Pokemon Puzzle League,
 // which is a two-player game (the host's lobby takes one joiner)

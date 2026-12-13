@@ -86,6 +86,63 @@ std::string NetplayGameFileHash(const std::string & Path)
     return stdstr_f("%016llX-%llu", (unsigned long long)Hash, (unsigned long long)Size);
 }
 
+static std::string FileSha256Z64(const std::string & Path)
+{
+    FILE * File = _wfopen(stdstr(Path).ToUTF16().c_str(), L"rb");
+    if (File == nullptr)
+    {
+        return "";
+    }
+    Netplay::Sha256 Hash;
+    Netplay::RomByteOrder Order = Netplay::RomOrder_Unknown;
+    std::vector<uint8_t> Buffer(1 << 20);
+    size_t Read;
+    bool First = true;
+    while ((Read = fread(Buffer.data(), 1, Buffer.size(), File)) > 0)
+    {
+        if (First)
+        {
+            Order = Netplay::DetectRomByteOrder(Buffer.data(), Read);
+            First = false;
+        }
+        Netplay::RomToZ64Order(Buffer.data(), Read, Order);
+        Hash.Update(Buffer.data(), Read);
+    }
+    fclose(File);
+    return Hash.HexDigest();
+}
+
+bool NetplayIsOfferedGame(const NetplayGameFile & Game)
+{
+    if (!Netplay::IsNetplayGame(Game.Header))
+    {
+        return false;
+    }
+    const char * Sha256 = Netplay::FileSha256ForGame(Game.Game);
+    if (Sha256 == nullptr)
+    {
+        return true;
+    }
+    // The folder is scanned again whenever the start screen comes back:
+    // only read the whole file again when it changed
+    WIN32_FILE_ATTRIBUTE_DATA Data;
+    if (!GetFileAttributesExW(stdstr(Game.Path).ToUTF16().c_str(), GetFileExInfoStandard, &Data))
+    {
+        return false;
+    }
+    std::string Stamp = stdstr_f("%s|%u:%u|%u:%u", Game.Path.c_str(), (unsigned)Data.nFileSizeHigh, (unsigned)Data.nFileSizeLow, (unsigned)Data.ftLastWriteTime.dwHighDateTime, (unsigned)Data.ftLastWriteTime.dwLowDateTime);
+    static std::string s_Stamp;
+    static bool s_Match = false;
+    if (Stamp != s_Stamp)
+    {
+        std::string Hash = FileSha256Z64(Game.Path);
+        s_Match = Hash == Sha256;
+        s_Stamp = Stamp;
+        NetplayLog("games: %s %s the known file (SHA-256 %s)", Game.DisplayName.c_str(), s_Match ? "is" : "is NOT", Hash.c_str());
+    }
+    return s_Match;
+}
+
 static std::string WithTrailingSlash(const std::string & Folder)
 {
     if (Folder.empty() || Folder[Folder.size() - 1] == '\\' || Folder[Folder.size() - 1] == '/')
@@ -116,7 +173,7 @@ NetplayGameList NetplayScanGameFolder(const std::string & Folder)
             continue;
         }
         NetplayGameFile Game;
-        if (NetplayReadGameFile(Base + stdstr().FromUTF16(FindData.cFileName), Game) && Netplay::IsNetplayGame(Game.Header))
+        if (NetplayReadGameFile(Base + stdstr().FromUTF16(FindData.cFileName), Game) && NetplayIsOfferedGame(Game))
         {
             Games.push_back(Game);
         }
@@ -559,7 +616,11 @@ void NetplayApplyPictureSetting()
     // depth copies, and the lobby (GfxSync) blocks netplay while color copies
     // are on, so they are turned off here, as GLideN64 already does for
     // Stadium 2.
-    std::string CustomIni = GlidenFolder() + "GLideN64.custom.ini";
+    //
+    // Minigame Master 64 is built on Stadium 2 and GLideN64 has no entry for
+    // it: it gets the same settings as GLideN64's own Stadium 2 entry.
+    std::string Folder = GlidenFolder();
+    std::string CustomIni = Folder + "GLideN64.custom.ini";
     if (!CPath(CustomIni).Exists())
     {
         return;
@@ -580,14 +641,38 @@ void NetplayApplyPictureSetting()
         // off. Not yet checked on a PC that the picture is right without them.
         {"PUZZLE%20LEAGUE%20N64", "frameBufferEmulation\\copyToRDRAM", "0"},
         {"PUZZLE%20LEAGUE%20N64", "frameBufferEmulation\\copyDepthToRDRAM", "0"},
+        {"MINIGAME%20MASTER%2064", "Good_Name", "Minigame Master 64"},
+        {"MINIGAME%20MASTER%2064", "frameBufferEmulation\\nativeResFactor", Picture},
+        {"MINIGAME%20MASTER%2064", "frameBufferEmulation\\copyToRDRAM", "0"},
+        {"MINIGAME%20MASTER%2064", "frameBufferEmulation\\copyDepthToRDRAM", "0"},
+        {"MINIGAME%20MASTER%2064", "frameBufferEmulation\\copyAuxToRDRAM", "0"},
+        {"MINIGAME%20MASTER%2064", "frameBufferEmulation\\copyFromRDRAM", "0"},
     };
     for (size_t i = 0; i < sizeof(Values) / sizeof(Values[0]); i++)
     {
-        char Value[16] = {0};
+        char Value[64] = {0};
         GetPrivateProfileStringA(Values[i].Section, Values[i].Key, "", Value, sizeof(Value), CustomIni.c_str());
         if (strcmp(Value, Values[i].Want) != 0 && WritePrivateProfileStringA(Values[i].Section, Values[i].Key, Values[i].Want, CustomIni.c_str()))
         {
             NetplayLog("GLideN64 per-game: [%s] %s=%s", Values[i].Section, Values[i].Key, Values[i].Want);
+        }
+    }
+
+    // The entries above only count while GLideN64's "Use per-game settings"
+    // is on (its default). A player who turned it off would be stopped by
+    // the lobby's graphics check, so it is put back on. GLideN64.ini only
+    // exists once the plugin has saved its settings; without the file the
+    // default (on) applies.
+    std::string MainIni = Folder + "GLideN64.ini";
+    if (CPath(MainIni).Exists())
+    {
+        char Profile[128] = {0}, Value[16] = {0};
+        GetPrivateProfileStringA("General", "profile", "User", Profile, sizeof(Profile), MainIni.c_str());
+        const char * Key = "generalEmulation\\enableCustomSettings";
+        GetPrivateProfileStringA(Profile, Key, "1", Value, sizeof(Value), MainIni.c_str());
+        if (atoi(Value) == 0 && WritePrivateProfileStringA(Profile, Key, "1", MainIni.c_str()))
+        {
+            NetplayLog("GLideN64: per-game settings were off, turned back on ([%s] %s=1)", Profile, Key);
         }
     }
 }

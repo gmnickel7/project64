@@ -11,6 +11,23 @@
 > - **Download (Windows, 32-bit):** [Project64-Netplay.zip](https://github.com/gmnickel7/project64-rollback-netplay/releases/download/netplay-latest/Project64-Netplay.zip), up to 4 players (a game can allow fewer). Unzip, start `Project64.exe` and read `Read me.txt`.
 > - **Source:** branch `netplay-v2-4p` (up to 4 players; the old 2-player-only branch `rollback-prototype` is retired). Netplay docs: [Docs/netplay.md](Docs/netplay.md).
 
+## Credits and support
+
+This netplay fork only exists because of the projects and research below. If you enjoy it, please support them.
+
+| Project | What it gave us | Support it |
+| --- | --- | --- |
+| [Project64](https://github.com/project64/project64) | The N64 emulator this fork is built on | [Support Project64](https://pj64-emu.com/support-project64.html) |
+| [Project Slippi](https://github.com/project-slippi) | The model for our rollback netcode, connect codes and lobby | [Donate to Slippi](https://slippi.gg/donate) |
+| [Dolphin](https://github.com/dolphin-emu/dolphin) | The emulator Slippi is built on, and a great example of emulator netplay | [dolphin-emu.org](https://dolphin-emu.org) |
+
+Research papers used as reference:
+
+- Yérom-David Bromberg, Jérémie Decouchant, Manon Sourisseau and François Taïani. [*Formalizing Rollback Netcodes for Robust and Real-Time Client-Server Architectures*](https://drops.dagstuhl.de/storage/00lipics/lipics-vol361-opodis2025/LIPIcs.OPODIS.2025.11/LIPIcs.OPODIS.2025.11.pdf). OPODIS 2025, LIPIcs vol. 361, article 11. [doi:10.4230/LIPIcs.OPODIS.2025.11](https://doi.org/10.4230/LIPIcs.OPODIS.2025.11)
+- Lior Diler, Sami Dalil and Marion Mota. [*Hybrid Prediction for Games' Rollback Netcode*](https://dl.acm.org/doi/fullHtml/10.1145/3532719.3543199). SIGGRAPH '22 Posters, ACM, 2022. [doi:10.1145/3532719.3543199](https://doi.org/10.1145/3532719.3543199)
+
+---
+
 Project64 is a free and open-source emulator for the Nintendo 64 and Nintendo 64 Disk Drive written in C++ currently only for Windows (planned support for other platforms in the future).
 
   * [Features](#features)

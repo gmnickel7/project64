@@ -70,8 +70,8 @@ jobs:
       # The netplay app is one build for up to 4 players (a game can cap its
       # lobby lower). Pushes to netplay-v2-4p replace both release links, so
       # old and new download links get the same newest build:
-      # https://github.com/gmnickel7/project64/releases/download/netplay-latest/Project64-Netplay.zip
-      # https://github.com/gmnickel7/project64/releases/download/netplay-v2-latest/Project64-Netplay.zip
+      # https://github.com/gmnickel7/project64-rollback-netplay/releases/download/netplay-latest/Project64-Netplay.zip
+      # https://github.com/gmnickel7/project64-rollback-netplay/releases/download/netplay-v2-latest/Project64-Netplay.zip
       # rollback-prototype (the retired 2-player-only line) publishes nothing.
       - name: Publish as the latest release
         if: github.event_name == 'push' && github.ref == 'refs/heads/netplay-v2-4p'
@@ -79,7 +79,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          notes="Online Pokemon Stadium 2 and Pokemon Stadium for up to 4 players on Windows. Everyone in a match needs this same build. Unzip, start Project64.exe and read Read me.txt. Built from ${GITHUB_SHA::7}. Code signing policy: https://github.com/gmnickel7/project64/blob/netplay-v2-4p/CODE_SIGNING_POLICY.md"
+          notes="Online Pokemon Stadium 2 and Pokemon Stadium for up to 4 players on Windows. Everyone in a match needs this same build. Unzip, start Project64.exe and read Read me.txt. Built from ${GITHUB_SHA::7}. Code signing policy: https://github.com/gmnickel7/project64-rollback-netplay/blob/netplay-v2-4p/CODE_SIGNING_POLICY.md"
           for tag in netplay-latest netplay-v2-latest; do
             gh release delete "$tag" --cleanup-tag --yes || true
             gh release create "$tag" Package/Project64-Netplay.zip \

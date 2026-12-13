@@ -7,7 +7,7 @@
 > **This fork adds online rollback netplay (Project64 Netplay, also called Rollback N64).**
 > It is a fork of [project64/project64](https://github.com/project64/project64); everything below this box is upstream Project64's own README.
 >
-> - **What it does:** up to four players play Pokemon Stadium and Pokemon Stadium 2 online, with rollback netcode. Players type a connect code to find each other; the host is player 1 and the host's save is sent to the other players.
+> - **What it does:** up to four players play Pokemon Stadium, Pokemon Stadium 2 and the homebrew Minigame Master 64 online, with rollback netcode. Players type a connect code to find each other; the host is player 1 and the host's save is sent to the other players.
 > - **Download (Windows, 32-bit):** [Project64-Netplay.zip](https://github.com/gmnickel7/project64-rollback-netplay/releases/download/netplay-latest/Project64-Netplay.zip), up to 4 players (a game can allow fewer). Unzip, start `Project64.exe` and read `Read me.txt`.
 > - **Source:** branch `netplay-v2-4p` (up to 4 players; the old 2-player-only branch `rollback-prototype` is retired). Netplay docs: [Docs/netplay.md](Docs/netplay.md).
 

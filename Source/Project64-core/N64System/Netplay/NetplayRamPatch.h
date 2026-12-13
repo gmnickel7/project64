@@ -11,6 +11,11 @@
 // build it was written for, and only after the game has loaded that code.
 // The ROM file is never touched.
 //
+// It also waits for the game to be running (Patch::Started). The boot code
+// copies the game's first megabyte into RDRAM and then checksums it over
+// the next VIs; a patch that went in between the two would fail that check
+// and the game would never start.
+//
 // Why this is safe for rollback netplay: the check and the write happen at
 // the same emulated moment on every player's PC (they depend on nothing
 // but RDRAM), and from then on the patch is ordinary game memory: it is
@@ -30,6 +35,7 @@ struct Patch
     const Word * Words; // Words[0] is looked at first to see if the patch is in
     size_t Count;
     uint64_t StockHash; // HashWords over the stock values of all Words, in order
+    Word Started;       // a word the game itself sets to this value once it is running
 };
 
 typedef bool (*ReadWord)(void * Context, uint32_t Address, uint32_t & Value);

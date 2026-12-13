@@ -12,6 +12,7 @@ const NetplayRamPatch::Patch PuzzleLeagueTrainers = {
     PuzzleLeagueTrainersWords,
     sizeof(PuzzleLeagueTrainersWords) / sizeof(PuzzleLeagueTrainersWords[0]),
     PuzzleLeagueTrainersStockHash,
+    {0x800BE658, 0x800CED70}, // __osPiDevMgr.cmdQueue, set by osCreatePiManager
 };
 } // namespace
 
@@ -45,6 +46,10 @@ Result Apply(const Patch & Patch, ReadWord Read, WriteWord Write, void * Context
     if (Value == Patch.Words[0].Value)
     {
         return Result_Present;
+    }
+    if (!Read(Context, Patch.Started.Address, Value) || Value != Patch.Started.Value)
+    {
+        return Result_NotReady;
     }
     uint64_t Hash = HashStart();
     for (size_t i = 0; i < Patch.Count; i++)

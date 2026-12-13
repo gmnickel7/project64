@@ -2433,13 +2433,14 @@ static void TestRamPatch()
     {
         Hash = NetplayRamPatch::HashWord(Hash, Stock[i]);
     }
-    NetplayRamPatch::Patch Patch = {Words, 3, Hash};
+    NetplayRamPatch::Patch Patch = {Words, 3, Hash, {0x80300000, 0x80123456}};
     CHECK(NetplayRamPatch::HashWord(NetplayRamPatch::HashStart(), 0x61626364) == 0xFC179F83EE0724DDULL); // FNV-1a of "abcd"
 
     // The game has not loaded its code yet: nothing is written
     PATCH_MEMORY Memory;
     Memory.Reads = Memory.Writes = 0;
     Memory.FailWriteAt = 0;
+    Memory.Words[0x80300000] = 0x80123456;
     Memory.Words[0x80001000] = 0;
     Memory.Words[0x80001004] = 0;
     Memory.Words[0x80200000] = 0;
@@ -2449,8 +2450,13 @@ static void TestRamPatch()
     Memory.Words[0x80001004] = Stock[1];
     Memory.Words[0x80200000] = Stock[2] ^ 0x100;
     CHECK(NetplayRamPatch::Apply(Patch, PATCH_MEMORY::Read, PATCH_MEMORY::Write, &Memory) == NetplayRamPatch::Result_NotReady && Memory.Writes == 0);
-    // Stock: it goes in, all of it
+    // Stock code, but the game is not running yet (the boot code is still
+    // checking what it loaded): still nothing
     Memory.Words[0x80200000] = Stock[2];
+    Memory.Words[0x80300000] = 0;
+    CHECK(NetplayRamPatch::Apply(Patch, PATCH_MEMORY::Read, PATCH_MEMORY::Write, &Memory) == NetplayRamPatch::Result_NotReady && Memory.Writes == 0);
+    // Running: it goes in, all of it
+    Memory.Words[0x80300000] = 0x80123456;
     CHECK(NetplayRamPatch::Apply(Patch, PATCH_MEMORY::Read, PATCH_MEMORY::Write, &Memory) == NetplayRamPatch::Result_Applied && Memory.Writes == 3);
     CHECK(Memory.Words[0x80001000] == 0x11111111 && Memory.Words[0x80001004] == 0x22222222 && Memory.Words[0x80200000] == 0x33333333);
     // After that each call is one read and no write
@@ -2467,8 +2473,9 @@ static void TestRamPatch()
     Small.FailWriteAt = 0;
     Small.Words[0x80001000] = Stock[0];
     Small.Words[0x80001004] = Stock[1];
+    Small.Words[0x80300000] = 0x80123456;
     CHECK(NetplayRamPatch::Apply(Patch, PATCH_MEMORY::Read, PATCH_MEMORY::Write, &Small) == NetplayRamPatch::Result_NotReady && Small.Writes == 0);
-    NetplayRamPatch::Patch Empty = {nullptr, 0, 0};
+    NetplayRamPatch::Patch Empty = {nullptr, 0, 0, {0, 0}};
     CHECK(NetplayRamPatch::Apply(Empty, PATCH_MEMORY::Read, PATCH_MEMORY::Write, &Memory) == NetplayRamPatch::Result_NotReady);
     CHECK(NetplayRamPatch::Apply(Patch, nullptr, PATCH_MEMORY::Write, &Memory) == NetplayRamPatch::Result_NotReady);
 
@@ -2481,7 +2488,7 @@ static void TestRamPatch()
     if (Shipped != nullptr)
     {
         std::map<uint32_t, int> Seen;
-        bool Sane = Shipped->Count > 0 && Shipped->StockHash != 0;
+        bool Sane = Shipped->Count > 0 && Shipped->StockHash != 0 && (Shipped->Started.Address & 3) == 0 && Shipped->Started.Address >= 0x80000400 && Shipped->Started.Address < 0x80400000 && Shipped->Started.Value != 0;
         for (size_t i = 0; i < Shipped->Count; i++)
         {
             uint32_t Address = Shipped->Words[i].Address;

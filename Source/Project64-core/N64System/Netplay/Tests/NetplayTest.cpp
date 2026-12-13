@@ -12,6 +12,7 @@
 #include "NetplayInputs.h"
 #include "NetplayLoop.h"
 #include "NetplayMatch.h"
+#include "NetplaySave.h"
 #include "NetplaySession.h"
 #include "NetplayWire.h"
 #include <algorithm>
@@ -2334,10 +2335,72 @@ static void TestRejoinLoop(uint32_t Delay, int Kind = 0)
     }
 }
 
+static uint32_t Fnv(const std::vector<uint8_t> & Data)
+{
+    uint32_t Hash = 0x811C9DC5u;
+    for (size_t i = 0; i < Data.size(); i++)
+    {
+        Hash = (Hash ^ Data[i]) * 0x01000193u;
+    }
+    return Hash;
+}
+
+// Pokemon Puzzle League always starts unlocked (NetplaySave)
+static void TestPrepareSave()
+{
+    printf("Save prepared per game\n");
+    // Another game: untouched, whatever is in it
+    std::vector<uint8_t> Other(NetplaySave::FlashSize, 0x5A), Before = Other;
+    CHECK(!NetplayPrepareSave("POKEMON STADIUM 2", Other) && Other == Before);
+    std::vector<uint8_t> None;
+    CHECK(!NetplayPrepareSave("POKEMON STADIUM 2", None) && None.empty());
+
+    // No save: the game's own fresh save, unlocked (the image proven on the
+    // test PC in two-copy runs; its bytes are pinned by this hash)
+    std::vector<uint8_t> Fresh;
+    CHECK(NetplayPrepareSave("PUZZLE LEAGUE N64", Fresh));
+    CHECK(Fresh.size() == NetplaySave::FlashSize && Fnv(Fresh) == 0xBC42F795u);
+    CHECK(NetplaySave::PuzzleSlotInUse(Fresh, 0) && !NetplaySave::PuzzleSlotInUse(Fresh, 1));
+    CHECK(Fresh[0x14] == 8 && Fresh[0x0C] == 1 && Fresh[0x3700] == 0xFF && Fresh[0x36FF] == 0);
+    // Already unlocked: nothing to do; the header's padded name works too
+    std::vector<uint8_t> Again = Fresh;
+    CHECK(!NetplayPrepareSave("PUZZLE LEAGUE N64   ", Again) && Again == Fresh);
+    // An erased chip, a short file and junk all count as no save
+    std::vector<uint8_t> Erased(NetplaySave::FlashSize, 0xFF), Short(100, 0), Junk(NetplaySave::FlashSize, 0x5A);
+    CHECK(NetplayPrepareSave("PUZZLE LEAGUE N64", Erased) && Erased == Fresh);
+    CHECK(NetplayPrepareSave("PUZZLE LEAGUE N64", Short) && Short == Fresh);
+    CHECK(NetplayPrepareSave("PUZZLE LEAGUE N64", Junk) && Junk == Fresh);
+
+    // A locked save with records in two slots (the game saved twice): both
+    // slots are unlocked and nothing else changes
+    std::vector<uint8_t> Locked = Fresh;
+    Locked[0x14] = 0;
+    Locked[0x0C] = 0;
+    Locked[0x900] = 0x77; // somebody's record
+    memcpy(&Locked[0x4000], &Locked[0], NetplaySave::PuzzleDataSize);
+    Locked[0x4000] = 2; // save count
+    std::vector<uint8_t> Expect = Locked;
+    Expect[0x14] = Expect[0x4014] = 8;
+    Expect[0x0C] = Expect[0x400C] = 1;
+    CHECK(NetplayPrepareSave("PUZZLE LEAGUE N64", Locked) && Locked == Expect);
+    CHECK(NetplaySave::PuzzleSlotInUse(Locked, 1) && !NetplaySave::PuzzleSlotInUse(Locked, 2) && !NetplaySave::PuzzleSlotInUse(Locked, 8) && !NetplaySave::PuzzleSlotInUse(Locked, -1));
+    // A file cut off inside slot 1: slot 0 is still unlocked, nothing is read past the end
+    std::vector<uint8_t> Cut(Expect.begin(), Expect.begin() + 0x4020);
+    Cut[0x14] = 0;
+    CHECK(NetplayPrepareSave("PUZZLE LEAGUE N64", Cut) && Cut.size() == 0x4020 && Cut[0x14] == 8);
+}
+
 int main(int argc, char ** argv)
 {
     bool Quick = argc > 1 && strcmp(argv[1], "quick") == 0;
     setvbuf(stdout, nullptr, _IOLBF, 0); // results show as they come, also into a file
+    if (argc > 1 && strcmp(argv[1], "save") == 0)
+    {
+        // Just the per-game save preparation (a second or so)
+        TestPrepareSave();
+        printf(g_Failures == 0 ? "Save checks passed\n" : "%d save check(s) FAILED\n", g_Failures);
+        return g_Failures == 0 ? 0 : 1;
+    }
     if (argc > 1 && strcmp(argv[1], "smooth") == 0)
     {
         // "smooth [players] [delay] [ticks]": the smoothness benchmark
@@ -2367,6 +2430,7 @@ int main(int argc, char ** argv)
         return g_Failures == 0 ? 0 : 1;
     }
     TestInputs();
+    TestPrepareSave();
     TestTapHold();
     TestHints();
     TestRejoinSession();

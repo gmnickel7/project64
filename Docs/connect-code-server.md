@@ -12,7 +12,7 @@ The server is a small UDP program (`Source/NetplayServer`). It only introduces p
 
      ```
      #!/bin/sh
-     curl -fsSL https://raw.githubusercontent.com/gmnickel7/project64/rollback-prototype/Source/NetplayServer/install.sh | sh
+     curl -fsSL https://raw.githubusercontent.com/gmnickel7/project64/netplay-v2-4p/Source/NetplayServer/install.sh | sh
      ```
    - Create. The script builds and starts the server a few minutes after the instance boots.
 3. Networking > Virtual cloud networks > (the new network) > Security > the default security list > Add ingress rule: source CIDR `0.0.0.0/0`, IP protocol UDP, destination port `51065`.
@@ -24,7 +24,7 @@ Caveat: Oracle can reclaim Always Free instances that stay nearly idle for 7 day
 
 ## Any other Linux server
 
-Ubuntu or Debian, as root: `curl -fsSL https://raw.githubusercontent.com/gmnickel7/project64/rollback-prototype/Source/NetplayServer/install.sh | sh`, then allow UDP port 51065 in the provider's firewall. `NETPLAY_PORT=... ` before `sh` picks another port.
+Ubuntu or Debian, as root: `curl -fsSL https://raw.githubusercontent.com/gmnickel7/project64/netplay-v2-4p/Source/NetplayServer/install.sh | sh`, then allow UDP port 51065 in the provider's firewall. `NETPLAY_PORT=... ` before `sh` picks another port.
 
 The server keeps nothing on disk and logs only codes, never player addresses (`journalctl -u rollback-n64-server`). Each line has the UTC time and the code: registered, joiner introduced (and whether both share an internet address), relay in use and its traffic when it ends, lookups for unknown codes, refusals. Players' "Save logs for a bug report" zips ask the server for its lines about their recent codes, so the server's side comes with every report; to read it on the server itself: `sudo journalctl -u rollback-n64-server --since today > server-log.txt`.
 

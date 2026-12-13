@@ -8,6 +8,8 @@ Games you can play
 - Minigame Master 64 (version 1)
 Everyone in a match needs the exact same ROM file. The lobby tells you if
 someone's is different.
+Pokemon Puzzle League always starts with every trainer unlocked. Your own
+save file is never changed.
 
 Setting up (once)
 1. Download Project64-Netplay.zip:

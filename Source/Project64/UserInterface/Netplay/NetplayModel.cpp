@@ -15,7 +15,7 @@ static std::string CrcText(uint32_t Crc1, uint32_t Crc2);
 
 const char * const LockedGfxPlugin = "GFX\\GLideN64\\GLideN64.dll";
 const char * const LockedGfxPluginName = "GLideN64";
-const char * const ReportIssueUrl = "https://github.com/gmnickel7/project64/issues";
+const char * const ReportIssueUrl = "https://github.com/gmnickel7/project64-rollback-netplay/issues";
 
 bool IsNicknameChar(char c)
 {

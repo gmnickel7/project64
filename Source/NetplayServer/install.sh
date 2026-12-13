@@ -1,11 +1,11 @@
 #!/bin/sh
 # Installs the Rollback N64 connect-code server on a fresh Ubuntu or Debian
 # server and keeps it running (systemd). Run as root, one line:
-#   curl -fsSL https://raw.githubusercontent.com/gmnickel7/project64/netplay-v2-4p/Source/NetplayServer/install.sh | sudo sh
+#   curl -fsSL https://raw.githubusercontent.com/gmnickel7/project64-rollback-netplay/netplay-v2-4p/Source/NetplayServer/install.sh | sudo sh
 # Running it again updates the server to the latest code. After this, a
 # reboot also updates it (from the same branch) before the server starts.
 set -e
-Repo=${NETPLAY_REPO:-https://github.com/gmnickel7/project64.git}
+Repo=${NETPLAY_REPO:-https://github.com/gmnickel7/project64-rollback-netplay.git}
 Branch=${NETPLAY_BRANCH:-netplay-v2-4p}
 Port=${NETPLAY_PORT:-51065}
 Dir=/opt/rollback-n64

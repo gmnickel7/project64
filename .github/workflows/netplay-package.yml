@@ -21,63 +21,12 @@ jobs:
       - name: Build and package
         shell: cmd
         run: Source\Script\package_netplay.cmd Project64-Netplay
-      # Code signing through SignPath (see CODE_SIGNING_POLICY.md). Off until
-      # the repository variables SIGNPATH_ORGANIZATION_ID and
-      # SIGNPATH_PROJECT_SLUG and the secret SIGNPATH_API_TOKEN exist; until
-      # then these steps are skipped and the zip stays unsigned. Only pushes
-      # are signed, never pull requests, and each request waits (up to an
-      # hour) for a manual approval on signpath.io.
-      - name: Upload the unsigned app for signing
-        id: upload-unsigned
-        if: github.event_name == 'push' && vars.SIGNPATH_ORGANIZATION_ID != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: Project64-Netplay-unsigned
-          path: Bin/NetplayPackage/
-          if-no-files-found: error
-      - name: Sign Project64.exe
-        if: steps.upload-unsigned.outcome == 'success'
-        uses: signpath/github-action-submit-signing-request@v3
-        with:
-          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
-          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
-          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
-          github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
-          wait-for-completion: true
-          wait-for-completion-timeout-in-seconds: 3600
-          output-artifact-directory: Bin/NetplaySigned
-      - name: Repack the zip with the signed app
-        if: steps.upload-unsigned.outcome == 'success'
-        shell: pwsh
-        run: |
-          # The signed artifact comes back unpacked; unzip it if it did not
-          $out = 'Bin/NetplaySigned'
-          if (-not (Get-ChildItem $out -Recurse -Filter Project64.exe)) {
-            Get-ChildItem $out -Filter *.zip | ForEach-Object { Expand-Archive $_.FullName -DestinationPath $out }
-          }
-          $exe = Get-ChildItem $out -Recurse -Filter Project64.exe | Select-Object -First 1
-          if (-not $exe) { throw "No Project64.exe in the signed artifact" }
-          Remove-Item Package/Project64-Netplay.zip
-          Compress-Archive -Path $exe.Directory.FullName -DestinationPath Package/Project64-Netplay.zip
-          $sig = Get-AuthenticodeSignature $exe.FullName
-          if ($sig.Status -ne 'Valid') { throw "Project64.exe is not signed: $($sig.Status)" }
+      # No code signing here: only netplay-v2-4p's published build is signed.
       - uses: actions/upload-artifact@v4
         with:
           name: Project64-Netplay
           path: Package/Project64-Netplay.zip
           if-no-files-found: error
-      # Pushes to rollback-prototype also replace the "netplay-latest" release,
-      # so this link always has the newest build:
-      # https://github.com/gmnickel7/project64/releases/download/netplay-latest/Project64-Netplay.zip
-      - name: Publish as the latest release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/rollback-prototype'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release delete netplay-latest --cleanup-tag --yes || true
-          gh release create netplay-latest Package/Project64-Netplay.zip \
-            --target "${GITHUB_SHA}" --prerelease \
-            --title "Rollback N64 (latest build)" \
-            --notes "Online 2-player Pokemon Stadium and Stadium 2 for Windows. Unzip, start Project64.exe and read Read me.txt. Built from ${GITHUB_SHA::7}. Code signing policy: https://github.com/gmnickel7/project64/blob/rollback-prototype/CODE_SIGNING_POLICY.md"
+      # This 2-player-only branch is retired: the download links
+      # (netplay-latest and netplay-v2-latest) are published from netplay-v2-4p,
+      # the one build for up to 4 players. Pushes here only build the zip.

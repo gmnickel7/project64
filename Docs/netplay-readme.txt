@@ -51,4 +51,4 @@ a bug report" on the start screen. It puts a zip file on your Desktop with
 what happened on your side and on the connect-code server (no IP
 addresses). Both players should do this, then send the zip files with a
 short note to the host, or attach them to an issue at
-https://github.com/gmnickel7/project64/issues
+https://github.com/gmnickel7/project64-rollback-netplay/issues

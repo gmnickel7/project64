@@ -123,6 +123,12 @@ public:
         return m_Rollbacks;
     }
     // Mispredictions on ticks where the game never read the pad: no rollback
+    // Live ticks on which each port's buttons (as used for that tick) were
+    // not all released; for checking a player's pad reaches the game
+    uint64_t PressedTicks(int Port) const
+    {
+        return Port >= 0 && Port < 4 ? m_PressedTicks[Port] : 0;
+    }
     uint64_t SkippedRollbacks() const
     {
         return m_SkippedRollbacks;
@@ -290,6 +296,7 @@ private:
     // Stats
     uint64_t m_Rollbacks;
     uint64_t m_SkippedRollbacks;
+    uint64_t m_PressedTicks[4] = {0, 0, 0, 0};
     uint64_t m_Snapshots;
     uint64_t m_RollbackTicks;
     uint64_t m_Stalls;

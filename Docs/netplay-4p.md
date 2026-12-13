@@ -73,6 +73,12 @@ A joiner whose game crashed or whose connection went away can get back into the 
 - Before the direct links, joiner-to-joiner inputs took two hops (through the host), so joiners rolled back far more than the host. `netplay_test smooth 4 2` (real time, rollbacks per minute; host / joiners): four homes at 60 ms ping 86 / 790-1020 before, 80 / 78-600 after; everyone on good internet 40 / 350-550 before, 0-40 for everyone after; everyone on Wi-Fi 646 / 950-1060 (depth 3.6) before, 544-702 for everyone (depth 1.5) after.
 - The host removes a joiner by clicking their name on a player card (Yes/No question). The joiner goes back to the start screen with "The host removed you from the lobby." and the slot opens again.
 
+## Minigame Master 64
+
+- A homebrew built on Pokemon Stadium 2 (header name `MINIGAME MASTER 64`, CRC 9568FAB7-465128B5, 64 MB). Netplay offers exactly one file, version 1: SHA-256 `a002b63766e2bb13cd6c8d1c50df95ec4121a091d8e158c4182ca399bf18748b` (SHA-1 `d9aded7da0cd052e4af07743e70b1974bbb8dd98`), checked over the whole file in .z64 byte order (`NetplayIsOfferedGame`; a .v64 or .n64 copy of the same file passes). Any other build of it is refused on the start screen. The ROM is not part of this repository.
+- Settings: its `Project64.rdb` entry copies Stadium 2 (U). GLideN64 has no entry for it, so the app writes one (`NetplayApplyPictureSetting`): all four frame buffer copies off, plus the lobby's Picture choice. If a player turned GLideN64's per-game settings off, the app turns them back on, for every netplay game.
+- 2 to 4 players. No boot script (that is Stadium 2 US only). Save: the host's FlashRAM, as in Stadium 2.
+
 ## Boot script (Pokemon Stadium 2, US)
 - Every player's game presses player 1's pad through the boot to the White City mode menu (A at tick 605 skips the intro, Start at 907, A at 1076 on the Game Pak Check, A at 1171 picks White City; each held 10 ticks). Mapped from a recording on the test PC.
 - The script's inputs are known everywhere, so ticks 1-1359 need no prediction: they run unpaced and draw 1 frame in 6. Time sync restarts at tick 1360, when the players' controllers take over.

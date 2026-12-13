@@ -5059,6 +5059,17 @@ Linking=Off
 RDRAM Size=8
 RSP-Mfc0Count=10
 
+[9568FAB7-465128B5-C:45]
+Good Name=Minigame Master 64 (v1)
+Internal Name=MINIGAME MASTER 64
+Status=Compatible
+32bit=1
+Culling=1
+Emulate Clear=1
+Linking=Off
+RDRAM Size=8
+RSP-Mfc0Count=10
+
 [EE4FD7C2-9CF1D938-C:4A]
 Good Name=Pokemon Stadium Kin Gin (J)
 Internal Name=POKEMON STADIUM G&S

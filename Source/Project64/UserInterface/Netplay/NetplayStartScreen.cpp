@@ -84,13 +84,14 @@ BOOL CNetplayStartScreen::OnInitDialog(CWindow /*Focus*/, LPARAM /*InitParam*/)
     SetIcon(Icon, FALSE);
 
     NetplayMoveOffscreen(m_hWnd);
-    NetplayApplyLockedGfxPlugin();
+    // The log first: the plugin and GLideN64 changes below are written to it
     static bool LogOpened = false;
     if (!LogOpened)
     {
         LogOpened = true;
         NetplayOpenEventLog(stdstr_f("version %s, %s, %s", VER_FILE_VERSION_STR, sizeof(void *) == 8 ? "64-bit" : "32-bit", WindowsVersion().c_str()));
     }
+    NetplayApplyLockedGfxPlugin();
     RefreshPlayingAs();
     LoadRememberedFile();
     RescanFolder();

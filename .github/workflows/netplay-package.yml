@@ -67,17 +67,6 @@ jobs:
           name: Project64-Netplay
           path: Package/Project64-Netplay.zip
           if-no-files-found: error
-      # Pushes to rollback-prototype also replace the "netplay-latest" release,
-      # so this link always has the newest build:
-      # https://github.com/gmnickel7/project64/releases/download/netplay-latest/Project64-Netplay.zip
-      - name: Publish as the latest release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/rollback-prototype'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release delete netplay-latest --cleanup-tag --yes || true
-          gh release create netplay-latest Package/Project64-Netplay.zip \
-            --target "${GITHUB_SHA}" --prerelease \
-            --title "Rollback N64 (latest build)" \
-            --notes "Online 2-player Pokemon Stadium and Stadium 2 for Windows. Unzip, start Project64.exe and read Read me.txt. Built from ${GITHUB_SHA::7}. Code signing policy: https://github.com/gmnickel7/project64/blob/rollback-prototype/CODE_SIGNING_POLICY.md"
+      # This 2-player-only branch is retired: the download links
+      # (netplay-latest and netplay-v2-latest) are published from netplay-v2-4p,
+      # the one build for up to 4 players. Pushes here only build the zip.

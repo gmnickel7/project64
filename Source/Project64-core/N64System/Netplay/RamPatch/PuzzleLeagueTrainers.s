@@ -10,6 +10,7 @@ eff:    .half   0, 1            # trainer each player really plays (0..16)
 tbl:    .half   0, 1            # trainer whose pick-screen tables are shown
 flag:   .byte   0, 0, 0, 0      # 1 = player switched to the hidden trainer
 orig:   .word   0, 0, 0, 0      # {glyph pointer, length} of the two stock names
+own16:  .word   0               # not 0: stubW put this 2P match on stage 16 (see there)
         .word   4
 altg:   .half   0x1807, 0x1801, 0x1812, 0x1819, 0, 0          # GARY, all capitals
         .word   6
@@ -198,5 +199,78 @@ c_common:
         beq     $t3, $t4, c_out
         li      $a3, 0xFFD700FF
 c_out:  j       SETCOLOR
+
+# ---- stub W: a 2P match is being set up ----------------------------------
+# Replaces the load of P1's cursor: v1 = trainer P1 plays. With trainer 16
+# on either side the match goes to stage 16, the one the game itself uses
+# for that trainer (his backdrop and music). own16 keeps the stage the menu
+# had picked, plus 1.
+        .globl  stubW, stubN, stubS
+stubW:  lui     $at, %hi(eff)
+        lh      $v1, %lo(eff)($at)
+        lh      $v0, %lo(eff+2)($at)
+        li      $at, 16
+        beq     $v1, $at, 1f
+        beq     $v0, $at, 1f
+        li      $v0, 0
+        b       2f
+1:      lui     $v0, %hi(GWORLD)
+        lw      $v0, %lo(GWORLD)($v0)
+        beq     $v0, $at, 3f            # a rematch: own16 is already right
+        addiu   $v0, $v0, 1
+        lui     $at, %hi(own16)
+        sw      $v0, %lo(own16)($at)
+        li      $v0, 16
+        lui     $at, %hi(GWORLD)
+        sw      $v0, %lo(GWORLD)($at)
+        b       3f
+2:      lui     $at, %hi(own16)
+        sw      $v0, %lo(own16)($at)
+3:      jr      $ra
+
+# ---- stub N: the game's own stage-16 match is being set up ---------------
+stubN:  lui     $at, %hi(own16)
+        sw      $zero, %lo(own16)($at)
+        j       NATIVE16
+
+# ---- stub S: v0 = the stage, for code that treats stage 16 as the game's
+# own special match (no best of three, fixed rematch, no menu backdrop).
+# A match that stubW put there is an ordinary 2P match, so this answers
+# with the stage the menu had picked.
+stubS:  lui     $at, %hi(own16)
+        lw      $v0, %lo(own16)($at)
+        beqz    $v0, 8f
+        lui     $at, %hi(GSELECT)
+        lw      $at, %lo(GSELECT)($at)
+        addiu   $at, $at, -0xA0         # the three 2P modes
+        beqz    $at, 9f
+        addiu   $at, $at, -0x14
+        beqz    $at, 9f
+        addiu   $at, $at, -0x14
+        beqz    $at, 9f
+8:      lui     $at, %hi(GWORLD)
+        lw      $v0, %lo(GWORLD)($at)
+        jr      $ra
+9:      addiu   $v0, $v0, -1
+        jr      $ra
+
+# ---- stub V: winner screen, which trainer won -----------------------------
+# Finishes the game's "stage / 100" (v1 and v0 hold the two halves) into s0.
+# That screen numbers its 16 pictures differently: 15 is trainer 16, and
+# trainer 15 has none of his own, so he gets the one of trainer 1.
+        .globl  stubV
+        .set    noreorder
+stubV:  subu    $s0, $v1, $v0
+        addiu   $v0, $s0, -15
+        bnez    $v0, 1f
+        addiu   $v0, $v0, -1
+        jr      $ra
+        li      $s0, 1
+1:      bnez    $v0, 2f
+        nop
+        li      $s0, 15
+2:      jr      $ra
+        nop
+        .set    reorder
         .globl  _end
 _end:

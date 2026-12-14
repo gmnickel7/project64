@@ -569,8 +569,8 @@ static std::string LoopbackAddress(uint16_t Port)
     return "127.0.0.1:" + std::to_string(Port);
 }
 
-// The server's limits against abuse must leave room for real players who
-// share one internet address (a household, or a carrier's shared address)
+// The server's limits against abuse, per internet address: sized for two
+// players in one home, each counted on its own
 static void TestServerLimits()
 {
     printf("Connect-code server limits\n");
@@ -606,7 +606,7 @@ static void TestServerLimits()
         Answer = r.Str();
         return Answered;
     };
-    // More lobbies from one address than a household would open, up to the cap
+    // Lobbies from one address, up to the cap
     std::vector<CUdpSocket> Hosts(NetplayMatch::MaxLobbiesPerAddress + 1);
     std::vector<std::string> Codes;
     std::string Text;
@@ -625,30 +625,18 @@ static void TestServerLimits()
         }
     }
     CHECK(Server.HostCount() == NetplayMatch::MaxLobbiesPerAddress);
-    // Lookups that find a lobby don't use up the wrong-guess limit: more
-    // joins than that limit, all from one address, all introduced
-    std::vector<CUdpSocket> Joiners(NetplayMatch::LookupsPerMinute + 10);
-    int Found = 0;
+    // Joins from one address, up to the relay cap; the next is refused as
+    // "full" without touching anyone else's
+    std::vector<CUdpSocket> Joiners(NetplayMatch::MaxRelaysPerAddress + 1);
     for (size_t i = 0; i < Joiners.size(); i++)
     {
         CHECK(Joiners[i].Open(0));
-        Found += Ask(Joiners[i], NetplayMatch::Pkt_Lookup, Codes[i % Codes.size()], Text) == NetplayMatch::Pkt_Found ? 1 : 0;
-    }
-    CHECK(Found == (int)Joiners.size());
-    CHECK(Server.RelayCount() == Joiners.size());
-    // Relays per address are capped too: the rest of the joins are refused
-    // as "full" without touching anyone else's
-    std::vector<CUdpSocket> More(NetplayMatch::MaxRelaysPerAddress);
-    int Full = 0;
-    for (size_t i = 0; i < More.size(); i++)
-    {
-        CHECK(More[i].Open(0));
-        (void)Ask(More[i], NetplayMatch::Pkt_Lookup, Codes[0], Text);
-        Full += Text.find("full") != std::string::npos ? 1 : 0;
+        int Answered = Ask(Joiners[i], NetplayMatch::Pkt_Lookup, Codes[i % Codes.size()], Text);
+        CHECK(i < NetplayMatch::MaxRelaysPerAddress ? Answered == NetplayMatch::Pkt_Found : (Answered == NetplayMatch::Pkt_Refused && Text.find("full") != std::string::npos));
     }
     CHECK(Server.RelayCount() == NetplayMatch::MaxRelaysPerAddress);
-    CHECK(Full == (int)(Joiners.size() + More.size()) - NetplayMatch::MaxRelaysPerAddress);
-    // Wrong guesses still run out, and then even a right code is refused
+    // Those joins didn't use up the wrong-guess limit: every guess is still
+    // answered. Then guesses run out, and even a right code is refused
     CUdpSocket Guesser;
     CHECK(Guesser.Open(0));
     int NotFound = 0;

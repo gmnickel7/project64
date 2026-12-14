@@ -39,10 +39,9 @@ Measured 2026-12-14 on a one-core Oracle Always Free VM (VM.Standard.A1.Flex, 1 
 | Players | Lobbies | Relayed traffic | Lost | Relay time (median / worst) | Server CPU |
 | --- | --- | --- | --- | --- | --- |
 | 30, mixed 2/3/4 | 10 | 2,400 packets/s, 3 Mbit/s each way | 0 of 143,998 | 0.06 / 3.4 ms | 2.7% of a core |
-| 30, all behind one address | 10 | same | 0 of 72,000 | 3.1 ms worst | 2.5% |
 | 30, double rate, 300-byte packets | 8 | 12.7 Mbit/s each way | 0 of 158,396 | 5.0 ms worst | 4.2% |
 | 120, mixed | 40 | 9,600 packets/s | 0 of 287,996 | 0.23 / 8.3 ms | 9.3% |
 
 To repeat it on a server: `sh Source/NetplayServer/build.sh stress`, start `./netplay-server 51066` (a port not open to the internet), then `./netplay-server-stress --port 51066 --players 30 --server-pid <pid>` (`--help` lists the options: lobby mix, packet rate and size, and whether players share addresses).
 
-Limits against abuse, per internet address (`NetplayMatch.h`): 32 open lobbies, 64 relays, 30 wrong code guesses a minute, 120 joins a minute, 120 bug-report log requests a minute; in all, 1024 lobbies and 1024 relays. Joins that find a lobby don't use up the wrong-guess limit, so many players behind one address (a household, or a carrier that shares addresses) can play at once.
+Limits against abuse, per internet address (`NetplayMatch.h`), sized for two players in one home: 8 open lobbies, 16 relays, 30 wrong code guesses a minute, 60 joins a minute, 60 bug-report log requests a minute; in all, 1024 lobbies and 1024 relays. Joins that find a lobby and log requests are counted apart from wrong guesses, so one player's joins never use up the other's.

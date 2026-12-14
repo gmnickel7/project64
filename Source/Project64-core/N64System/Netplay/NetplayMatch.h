@@ -32,19 +32,30 @@ enum
     // Host keepalive; also keeps the host's router mapping open
     KeepaliveMs = 5000,
     ForgetHostMs = 30000,
-    // Code guesses allowed per IP address per minute
+    // Per internet address per minute: wrong code guesses (lookups for a
+    // code that isn't open, or not shaped like a code), lookups that found a
+    // lobby, and bug-report log requests. Each is counted on its own, so
+    // several players behind one home router (or a carrier's shared
+    // address) can all join and fetch logs without using up each other's
+    // tries; only wrong guesses are held to the low limit.
     LookupsPerMinute = 30,
+    JoinsPerMinute = 120,
+    LogRequestsPerMinute = 120,
     // Relays: forgotten after this long without traffic; at most this many
+    // in all, and at most this many with a joiner at one internet address
     RelayIdleMs = 60000,
-    MaxRelays = 256,
+    MaxRelays = 1024,
+    MaxRelaysPerAddress = 64,
     // A joiner that hears nothing from the host directly for this long also
     // tries through the relay
     RelayAfterMs = 2500,
     // Limits that keep a flood of made-up packets from filling the
     // server's memory: open lobbies in all, open lobbies per internet
-    // address, and addresses whose guesses are counted
+    // address, and addresses whose guesses are counted. Per address is
+    // high enough for a carrier that puts many homes behind one address
+    // (carrier-grade NAT) to host a full server's worth of real lobbies.
     MaxLobbies = 1024,
-    MaxLobbiesPerAddress = 8,
+    MaxLobbiesPerAddress = 32,
     MaxTrackedAddresses = 65536,
 };
 
@@ -139,10 +150,15 @@ private:
         uint64_t ToJoiner, ToHost; // packets passed on
         uint64_t Bytes;
     };
-    struct GUESSES
+    // Events in the current one-minute window
+    struct RATE
     {
         double WindowStartUs;
         uint32_t Count;
+    };
+    struct GUESSES
+    {
+        RATE Misses, Joins, LogRequests;
         double LastVersionLogUs;
     };
 
@@ -154,6 +170,11 @@ private:
     void SendLog(const NetAddress & To, const std::string & Code);
     std::string NewCode();
     bool RoomForLobby(const NetAddress & From) const;
+    bool RoomForRelay(const NetAddress & Joiner) const;
+    // Counts one event; false once the window already holds Limit
+    static bool Allow(RATE & Rate, uint32_t Limit, double Now);
+    // True while the window already holds Limit (the next one is refused)
+    static bool OverLimit(const RATE & Rate, uint32_t Limit, double Now);
     // Null when too many addresses are being counted already
     GUESSES * GuessesFor(uint32_t Ip);
 

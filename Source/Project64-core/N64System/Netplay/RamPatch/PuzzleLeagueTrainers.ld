@@ -10,4 +10,7 @@ VOICE    = 0x8000541C;
 TRINPUT  = 0x80012A64;
 SHOWTEXT = 0x80027E80;
 SETCOLOR = 0x80029244;
+GWORLD   = 0x8019CF98;
+GSELECT  = 0x801F9CF8;
+NATIVE16 = 0x800189FC;
 SECTIONS { . = 0x800C8F50; .text : { *(.text) } /DISCARD/ : { *(.reginfo) *(.MIPS.abiflags) *(.pdr) *(.gnu.attributes) *(.mdebug*) } }

@@ -63,8 +63,26 @@ def main():
     imm(0x800144AC, lo(eff), 0x84845A10)
     imm(0x80014690, hi(eff + 2), 0x3C04800B)     # ... P2
     imm(0x80014694, lo(eff + 2), 0x84845A12)
-    imm(0x80018980, hi(eff), 0x3C03800B)         # match setup: trainer of P1
-    imm(0x80018984, lo(eff), 0x84635A10)
+    def word(address, new, expect):
+        assert stock(address) == expect, hex(address)
+        words.append((address, new))
+
+    call = lambda target: 0x0C000000 | ((target >> 2) & 0x3FFFFFF)
+    word(0x80018980, call(syms["stubW"]), 0x3C03800B)  # match setup: trainer of P1, and the stage
+    word(0x80018984, 0, 0x84635A10)
+    word(0x80018978, 0x08000000 | ((syms["stubN"] >> 2) & 0x3FFFFFF), 0x0800627F)  # the game's own stage-16 match
+    li_v1_16 = 0x24030010
+    word(0x8003AAB4, call(syms["stubS"]), 0x3C03801A)  # end of a round: which flow
+    word(0x8003AAB8, li_v1_16, 0x8C63CF98)
+    word(0x8001BEDC, call(syms["stubS"]), 0x3C03801A)  # back to the menus: how far
+    word(0x8001BEE0, 0, 0x8C63CF98)
+    word(0x8001BEE4, li_v1_16, 0x24020010)
+    word(0x80041F64, call(syms["stubS"]), 0x3C02801A)  # winner screen: which kind
+    word(0x80041F68, 0, 0x8C42CF98)
+    word(0x80041138, call(syms["stubV"]), 0x00071943)  # winner screen: whose picture and name
+    word(0x8004113C, 0x00071943, 0x00628023)
+    word(0x800140CC, call(syms["stubS"]), 0x3C02801A)  # Pokemon screen between rounds: backdrop
+    word(0x800140D0, 0, 0x8C42CF98)
     imm(0x80018998, hi(eff + 2), 0x3C03800B)     # ... P2
     imm(0x8001899C, lo(eff + 2), 0x84635A12)
     # The game's 2P name table misspells one picture file ("noqutext.bif")

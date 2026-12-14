@@ -190,6 +190,7 @@ private:
 
     void ExecuteCPU();
     void RefreshScreen();
+    void ApplyRamPatch();
     void DumpSyncErrors();
     void StartEmulation2(bool NewThread);
     bool SetActiveSystem(bool bActive = true);

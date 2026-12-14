@@ -77,7 +77,10 @@ enum StadiumGame
     Game_NotStadium = 0,
     Game_Stadium1 = 1,
     Game_Stadium2 = 2,
-    // 3 is kept for Pokemon Puzzle League (its own branch).
+    // v2.1: Pokemon Puzzle League ("PUZZLE LEAGUE N64"). Not a Stadium game;
+    // it shares this list because the list is "the games netplay offers".
+    // Two players only (see MaxPlayersForGame).
+    Game_PuzzleLeague = 3,
     // Minigame Master 64 (version 1), a homebrew built on Pokemon Stadium 2.
     // Not a Stadium game; it shares this list because the list is "the games
     // netplay offers". Only the one known file is let in: see
@@ -109,8 +112,8 @@ const char * FileSha256ForGame(StadiumGame Game);
 // Minigame Master 64, version 1: 67,108,864 bytes,
 // SHA-1 d9aded7da0cd052e4af07743e70b1974bbb8dd98
 extern const char * const MinigameMasterSha256;
-// The games netplay offers, for messages: "Pokemon Stadium, Pokemon Stadium 2
-// or Minigame Master 64"
+// The games netplay offers, for messages: "Pokemon Stadium, Pokemon Stadium 2,
+// Pokemon Puzzle League or Minigame Master 64"
 extern const char * const NetplayGameNames;
 
 // SHA-256 of a file read in pieces
@@ -144,6 +147,9 @@ RomByteOrder DetectRomByteOrder(const uint8_t * Data, size_t Length);
 // at a multiple of 4 in the file; bytes past the last multiple of 4 are left.
 void RomToZ64Order(uint8_t * Data, size_t Length, RomByteOrder Order);
 const char * StadiumGameName(StadiumGame Game);
+// How many players a netplay game takes: 4, except Pokemon Puzzle League,
+// which is a two-player game (the host's lobby takes one joiner)
+int MaxPlayersForGame(StadiumGame Game);
 bool HasRomExtension(const std::string & FileName);
 // "Pokemon Stadium 2 (U)" style name from the header, for the game dropdown.
 std::string RomDisplayName(const RomHeaderInfo & Info);

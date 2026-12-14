@@ -34,28 +34,25 @@ enum
     ForgetHostMs = 30000,
     // Per internet address per minute: wrong code guesses (lookups for a
     // code that isn't open, or not shaped like a code), lookups that found a
-    // lobby, and bug-report log requests. Each is counted on its own, so
-    // several players behind one home router (or a carrier's shared
-    // address) can all join and fetch logs without using up each other's
-    // tries; only wrong guesses are held to the low limit.
+    // lobby, and bug-report log requests. Each is counted on its own, so a
+    // player's joins and log requests don't use up the guesses of the
+    // other player in the same home (sized for two players per home).
     LookupsPerMinute = 30,
-    JoinsPerMinute = 120,
-    LogRequestsPerMinute = 120,
+    JoinsPerMinute = 60,
+    LogRequestsPerMinute = 60,
     // Relays: forgotten after this long without traffic; at most this many
     // in all, and at most this many with a joiner at one internet address
     RelayIdleMs = 60000,
     MaxRelays = 1024,
-    MaxRelaysPerAddress = 64,
+    MaxRelaysPerAddress = 16,
     // A joiner that hears nothing from the host directly for this long also
     // tries through the relay
     RelayAfterMs = 2500,
     // Limits that keep a flood of made-up packets from filling the
     // server's memory: open lobbies in all, open lobbies per internet
-    // address, and addresses whose guesses are counted. Per address is
-    // high enough for a carrier that puts many homes behind one address
-    // (carrier-grade NAT) to host a full server's worth of real lobbies.
+    // address, and addresses whose guesses are counted
     MaxLobbies = 1024,
-    MaxLobbiesPerAddress = 32,
+    MaxLobbiesPerAddress = 8,
     MaxTrackedAddresses = 65536,
 };
 

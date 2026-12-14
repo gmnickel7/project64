@@ -42,9 +42,11 @@ struct OPTIONS
     int Rate = 60;  // packets a second, each way, per host-joiner pair
     int Size = 160; // bytes of each relayed packet
     int Seconds = 60;
-    // one: every player from one address; lobby: one address per lobby
-    // (players of a lobby share a home); player: one address each
-    std::string Addresses = "lobby";
+    // home: two players per address (two players in one home, the most the
+    // server's per-address limits are sized for); player: one address
+    // each; lobby: one address per lobby; one: every player from one
+    // address (past 16 or so players the server refuses some, by design)
+    std::string Addresses = "home";
     int ServerPid = 0;
 };
 
@@ -102,9 +104,10 @@ std::string MakeFingerprint(int i)
 void Usage(const char * Name)
 {
     printf("usage: %s [--server ADDR] [--port N] [--players N] [--mix 2,3,4] [--rate PKT_PER_S]\n"
-           "          [--size BYTES] [--seconds N] [--addresses one|lobby|player] [--server-pid PID]\n"
+           "          [--size BYTES] [--seconds N] [--addresses home|player|lobby|one] [--server-pid PID]\n"
            "Lobby sizes cycle through --mix until --players are placed (the last lobby may be smaller).\n"
-           "--addresses other than 'one' need the server on this machine (127.x.x.x senders).\n",
+           "--addresses: home = two players per address (default). All but 'one' need the server on this\n"
+           "machine (127.x.x.x senders).\n",
            Name);
 }
 
@@ -235,6 +238,8 @@ int main(int argc, char ** argv)
             int n = (int)Players.size();
             if (o.Addresses == "one")
                 Player.Ip = 0;
+            else if (o.Addresses == "home")
+                Player.Ip = 0x7F000000u | (uint32_t)(10 + (n / 2) / 250) << 8 | (uint32_t)(1 + (n / 2) % 250);
             else if (o.Addresses == "player")
                 Player.Ip = 0x7F000000u | (uint32_t)(10 + n / 250) << 8 | (uint32_t)(1 + n % 250);
             else

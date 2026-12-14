@@ -111,6 +111,7 @@
     <ClCompile Include="library\psa_crypto_hash.c" />
     <ClCompile Include="library\psa_crypto_mac.c" />
     <ClCompile Include="library\psa_crypto_pake.c" />
+    <ClCompile Include="library\psa_crypto_random.c" />
     <ClCompile Include="library\psa_crypto_rsa.c" />
     <ClCompile Include="library\psa_crypto_se.c" />
     <ClCompile Include="library\psa_crypto_slot_management.c" />
@@ -200,6 +201,7 @@
     <ClInclude Include="library\psa_crypto_mac.h" />
     <ClInclude Include="library\psa_crypto_pake.h" />
     <ClInclude Include="library\psa_crypto_random_impl.h" />
+    <ClInclude Include="library\psa_crypto_random.h" />
     <ClInclude Include="library\psa_crypto_rsa.h" />
     <ClInclude Include="library\psa_crypto_se.h" />
     <ClInclude Include="library\psa_crypto_slot_management.h" />
@@ -226,6 +228,7 @@
     <ClInclude Include="include\mbedtls\camellia.h" />
     <ClInclude Include="include\mbedtls\ccm.h" />
     <ClInclude Include="include\mbedtls\chacha20.h" />
+    <ClInclude Include="library\chacha20_internal.h" />
     <ClInclude Include="include\mbedtls\chachapoly.h" />
     <ClInclude Include="include\mbedtls\check_config.h" />
     <ClInclude Include="include\mbedtls\cipher.h" />

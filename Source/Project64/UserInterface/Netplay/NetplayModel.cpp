@@ -239,6 +239,10 @@ StadiumGame ClassifyStadium(const std::string & InternalName)
     {
         return Game_Stadium1;
     }
+    if (InternalName == "PUZZLE LEAGUE N64")
+    {
+        return Game_PuzzleLeague;
+    }
     if (InternalName == "MINIGAME MASTER 64")
     {
         return Game_MinigameMaster;
@@ -252,6 +256,7 @@ bool IsNetplayGame(const RomHeaderInfo & Info)
     {
     case Game_Stadium2: return true;
     case Game_Stadium1: return Info.CountryCode != 'J';
+    case Game_PuzzleLeague: return true;
     case Game_MinigameMaster:
         // Version 1's header; the whole file is checked as well
         return Info.Crc1 == 0x9568FAB7u && Info.Crc2 == 0x465128B5u && Info.CountryCode == 'E';
@@ -260,7 +265,7 @@ bool IsNetplayGame(const RomHeaderInfo & Info)
 }
 
 const char * const MinigameMasterSha256 = "a002b63766e2bb13cd6c8d1c50df95ec4121a091d8e158c4182ca399bf18748b";
-const char * const NetplayGameNames = "Pokemon Stadium, Pokemon Stadium 2 or Minigame Master 64";
+const char * const NetplayGameNames = "Pokemon Stadium, Pokemon Stadium 2, Pokemon Puzzle League or Minigame Master 64";
 
 const char * FileSha256ForGame(StadiumGame Game)
 {
@@ -429,9 +434,15 @@ const char * StadiumGameName(StadiumGame Game)
     {
     case Game_Stadium1: return "Pokemon Stadium";
     case Game_Stadium2: return "Pokemon Stadium 2";
+    case Game_PuzzleLeague: return "Pokemon Puzzle League";
     case Game_MinigameMaster: return "Minigame Master 64";
     default: return "";
     }
+}
+
+int MaxPlayersForGame(StadiumGame Game)
+{
+    return Game == Game_PuzzleLeague ? 2 : (int)MaxPlayers;
 }
 
 bool HasRomExtension(const std::string & FileName)
@@ -853,6 +864,15 @@ GameTuning TuningFor(StadiumGame Game)
         // covers all of the network lag: no input delay, as on a console.
         Tuning.DelayFloor = 0;
         Tuning.RollbackFrames = 4;
+        break;
+    case Game_PuzzleLeague:
+        // Measured on the test PC in a 2P VS match (runs that differ by one
+        // press, a screenshot of every tick): a cursor move and a block swap
+        // both show 4 ticks after the tick they apply to, every time, and the
+        // game reads the pad on every tick. A rollback of up to 3 ticks is
+        // therefore never seen; no input delay unless the link needs more.
+        Tuning.DelayFloor = 0;
+        Tuning.RollbackFrames = 3;
         break;
     case Game_MinigameMaster:
         // Measured the same way on the test PC (8 presses in its menus):

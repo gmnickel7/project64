@@ -4,9 +4,12 @@ Rollback N64 - play N64 games online with up to 4 players
 Games you can play
 - Pokemon Stadium (any release except the Japanese one)
 - Pokemon Stadium 2
+- Pokemon Puzzle League (2 players only)
 - Minigame Master 64 (version 1)
 Everyone in a match needs the exact same ROM file. The lobby tells you if
 someone's is different.
+Pokemon Puzzle League always starts with every trainer unlocked. Your own
+save file is never changed.
 
 Setting up (once)
 1. Download Project64-Netplay.zip:

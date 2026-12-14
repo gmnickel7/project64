@@ -190,6 +190,36 @@ bool CMatchServer::RoomForLobby(const NetAddress & From) const
     return FromThere < MaxLobbiesPerAddress;
 }
 
+bool CMatchServer::RoomForRelay(const NetAddress & Joiner) const
+{
+    if (m_Relays.size() >= MaxRelays)
+    {
+        return false;
+    }
+    size_t FromThere = 0;
+    for (std::map<uint32_t, RELAY>::const_iterator i = m_Relays.begin(); i != m_Relays.end(); ++i)
+    {
+        FromThere += i->second.Joiner.Ip == Joiner.Ip ? 1 : 0;
+    }
+    return FromThere < MaxRelaysPerAddress;
+}
+
+bool CMatchServer::OverLimit(const RATE & Rate, uint32_t Limit, double Now)
+{
+    return Rate.Count >= Limit && Now - Rate.WindowStartUs <= 60000000.0;
+}
+
+bool CMatchServer::Allow(RATE & Rate, uint32_t Limit, double Now)
+{
+    if (Rate.Count == 0 || Now - Rate.WindowStartUs > 60000000.0)
+    {
+        Rate.WindowStartUs = Now;
+        Rate.Count = 0;
+    }
+    Rate.Count++;
+    return Rate.Count <= Limit;
+}
+
 CMatchServer::GUESSES * CMatchServer::GuessesFor(uint32_t Ip)
 {
     std::map<uint32_t, GUESSES>::iterator Found = m_Guesses.find(Ip);
@@ -244,7 +274,9 @@ void CMatchServer::Poll(int WaitMs)
         }
         for (std::map<uint32_t, GUESSES>::iterator i = m_Guesses.begin(); i != m_Guesses.end();)
         {
-            i = Now - i->second.WindowStartUs > 60000000.0 ? m_Guesses.erase(i) : ++i;
+            const GUESSES & Guesses = i->second;
+            bool Quiet = Now - Guesses.Misses.WindowStartUs > 60000000.0 && Now - Guesses.Joins.WindowStartUs > 60000000.0 && Now - Guesses.LogRequests.WindowStartUs > 60000000.0;
+            i = Quiet ? m_Guesses.erase(i) : ++i;
         }
     }
 }
@@ -385,15 +417,16 @@ void CMatchServer::Handle(const NetAddress & From, const uint8_t * Data, size_t 
             return;
         }
         GUESSES & Guesses = *Tracked;
-        if (Guesses.Count == 0 || Now - Guesses.WindowStartUs > 60000000.0)
-        {
-            Guesses.WindowStartUs = Now;
-            Guesses.Count = 0;
-        }
         bool Shaped = IsCodeShape(Code);
-        if (++Guesses.Count > LookupsPerMinute)
+        std::map<std::string, HOST>::iterator Found = Shaped ? m_Hosts.find(Code) : m_Hosts.end();
+        // Only wrong guesses use up the low limit (finding a code by
+        // guessing is what it stops); an address that ran out of guesses is
+        // refused for the rest of the minute, even with a right code
+        bool Miss = Found == m_Hosts.end();
+        if (Miss ? !Allow(Guesses.Misses, LookupsPerMinute, Now) : (OverLimit(Guesses.Misses, LookupsPerMinute, Now) || !Allow(Guesses.Joins, JoinsPerMinute, Now)))
         {
-            if (Guesses.Count == LookupsPerMinute + 1)
+            const RATE & Over = Miss || OverLimit(Guesses.Misses, LookupsPerMinute, Now) ? Guesses.Misses : Guesses.Joins;
+            if (Over.Count == (Miss ? LookupsPerMinute : JoinsPerMinute) + 1)
             {
                 Log(Shaped ? Code : std::string(), "too many code lookups from one address; refused " + (Shaped ? Code : std::string("a lookup")) + " and later tries for a minute");
             }
@@ -406,7 +439,6 @@ void CMatchServer::Handle(const NetAddress & From, const uint8_t * Data, size_t 
             Refuse(From, "That isn't a connect code. Check it with the host.");
             return;
         }
-        std::map<std::string, HOST>::iterator Found = m_Hosts.find(Code);
         std::vector<uint8_t> Packet;
         CNetWriter w(Packet);
         if (Found == m_Hosts.end())
@@ -421,7 +453,7 @@ void CMatchServer::Handle(const NetAddress & From, const uint8_t * Data, size_t 
         }
         const HOST & Host = Found->second;
         // A relay between the two, for routers that block direct packets
-        if (m_Relays.size() >= MaxRelays)
+        if (!RoomForRelay(From))
         {
             Log(Code, "lookup for " + Code + ": all relays busy");
             Refuse(From, "The connect-code server is full right now. Try again in a minute.");
@@ -476,13 +508,7 @@ void CMatchServer::Handle(const NetAddress & From, const uint8_t * Data, size_t 
         {
             return;
         }
-        GUESSES & Guesses = *Tracked;
-        if (Guesses.Count == 0 || Now - Guesses.WindowStartUs > 60000000.0)
-        {
-            Guesses.WindowStartUs = Now;
-            Guesses.Count = 0;
-        }
-        if (++Guesses.Count > LookupsPerMinute)
+        if (!Allow(Tracked->LogRequests, LogRequestsPerMinute, Now))
         {
             return;
         }

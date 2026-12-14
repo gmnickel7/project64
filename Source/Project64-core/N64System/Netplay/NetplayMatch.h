@@ -32,11 +32,19 @@ enum
     // Host keepalive; also keeps the host's router mapping open
     KeepaliveMs = 5000,
     ForgetHostMs = 30000,
-    // Code guesses allowed per IP address per minute
+    // Per internet address per minute: wrong code guesses (lookups for a
+    // code that isn't open, or not shaped like a code), lookups that found a
+    // lobby, and bug-report log requests. Each is counted on its own, so a
+    // player's joins and log requests don't use up the guesses of the
+    // other player in the same home (sized for two players per home).
     LookupsPerMinute = 30,
+    JoinsPerMinute = 60,
+    LogRequestsPerMinute = 60,
     // Relays: forgotten after this long without traffic; at most this many
+    // in all, and at most this many with a joiner at one internet address
     RelayIdleMs = 60000,
-    MaxRelays = 256,
+    MaxRelays = 1024,
+    MaxRelaysPerAddress = 16,
     // A joiner that hears nothing from the host directly for this long also
     // tries through the relay
     RelayAfterMs = 2500,
@@ -139,10 +147,15 @@ private:
         uint64_t ToJoiner, ToHost; // packets passed on
         uint64_t Bytes;
     };
-    struct GUESSES
+    // Events in the current one-minute window
+    struct RATE
     {
         double WindowStartUs;
         uint32_t Count;
+    };
+    struct GUESSES
+    {
+        RATE Misses, Joins, LogRequests;
         double LastVersionLogUs;
     };
 
@@ -154,6 +167,11 @@ private:
     void SendLog(const NetAddress & To, const std::string & Code);
     std::string NewCode();
     bool RoomForLobby(const NetAddress & From) const;
+    bool RoomForRelay(const NetAddress & Joiner) const;
+    // Counts one event; false once the window already holds Limit
+    static bool Allow(RATE & Rate, uint32_t Limit, double Now);
+    // True while the window already holds Limit (the next one is refused)
+    static bool OverLimit(const RATE & Rate, uint32_t Limit, double Now);
     // Null when too many addresses are being counted already
     GUESSES * GuessesFor(uint32_t Ip);
 

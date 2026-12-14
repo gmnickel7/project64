@@ -8,7 +8,6 @@
 using namespace NetplayMatch;
 
 CMatchServer::CMatchServer() :
-    m_Random(std::random_device()()),
     m_LastSweepUs(0)
 {
 }
@@ -177,6 +176,34 @@ std::string CMatchServer::NewCode()
     }
 }
 
+bool CMatchServer::RoomForLobby(const NetAddress & From) const
+{
+    if (m_Hosts.size() >= MaxLobbies)
+    {
+        return false;
+    }
+    size_t FromThere = 0;
+    for (std::map<std::string, HOST>::const_iterator i = m_Hosts.begin(); i != m_Hosts.end(); ++i)
+    {
+        FromThere += i->second.Public.Ip == From.Ip ? 1 : 0;
+    }
+    return FromThere < MaxLobbiesPerAddress;
+}
+
+CMatchServer::GUESSES * CMatchServer::GuessesFor(uint32_t Ip)
+{
+    std::map<uint32_t, GUESSES>::iterator Found = m_Guesses.find(Ip);
+    if (Found != m_Guesses.end())
+    {
+        return &Found->second;
+    }
+    if (m_Guesses.size() >= MaxTrackedAddresses)
+    {
+        return nullptr;
+    }
+    return &m_Guesses[Ip];
+}
+
 void CMatchServer::Poll(int WaitMs)
 {
     m_Socket.Wait(WaitMs);
@@ -233,7 +260,12 @@ void CMatchServer::Handle(const NetAddress & From, const uint8_t * Data, size_t 
     uint16_t PeerVersion = r.U16();
     if (PeerVersion != Version)
     {
-        GUESSES & Guesses = m_Guesses[From.Ip];
+        GUESSES * Tracked = GuessesFor(From.Ip);
+        if (Tracked == nullptr)
+        {
+            return;
+        }
+        GUESSES & Guesses = *Tracked;
         if (Guesses.LastVersionLogUs == 0 || Now - Guesses.LastVersionLogUs > 60000000.0)
         {
             Guesses.LastVersionLogUs = Now;
@@ -282,12 +314,24 @@ void CMatchServer::Handle(const NetAddress & From, const uint8_t * Data, size_t 
         // A keepalive keeps its code when the key matches (the address may
         // change if the host's router picks a new port). A code the server
         // doesn't know (it restarted) is taken back if it is free.
+        // The fingerprint alone doesn't prove it's the host: every joiner
+        // is told it. So a live code only follows its host to a new port on
+        // the same internet address; from anywhere else it's a new lobby.
         std::map<std::string, HOST>::iterator Found = m_Hosts.find(Code);
         bool IsNew = Found == m_Hosts.end();
-        if (!IsCodeShape(Code) || (!IsNew && Found->second.Fingerprint != Fingerprint))
+        if (!IsCodeShape(Code) || (!IsNew && (Found->second.Fingerprint != Fingerprint || Found->second.Public.Ip != From.Ip)))
+        {
+            Code = std::string();
+            IsNew = true;
+        }
+        if (IsNew && !RoomForLobby(From))
+        {
+            Refuse(From, "The connect-code server is full right now. Try again in a minute.");
+            return;
+        }
+        if (IsNew && Code.empty())
         {
             Code = NewCode();
-            IsNew = true;
         }
         if (IsNew)
         {
@@ -335,19 +379,31 @@ void CMatchServer::Handle(const NetAddress & From, const uint8_t * Data, size_t 
         {
             return;
         }
-        GUESSES & Guesses = m_Guesses[From.Ip];
+        GUESSES * Tracked = GuessesFor(From.Ip);
+        if (Tracked == nullptr)
+        {
+            return;
+        }
+        GUESSES & Guesses = *Tracked;
         if (Guesses.Count == 0 || Now - Guesses.WindowStartUs > 60000000.0)
         {
             Guesses.WindowStartUs = Now;
             Guesses.Count = 0;
         }
+        bool Shaped = IsCodeShape(Code);
         if (++Guesses.Count > LookupsPerMinute)
         {
             if (Guesses.Count == LookupsPerMinute + 1)
             {
-                Log(Code, "too many code lookups from one address; refused " + Code + " and later tries for a minute");
+                Log(Shaped ? Code : std::string(), "too many code lookups from one address; refused " + (Shaped ? Code : std::string("a lookup")) + " and later tries for a minute");
             }
             Refuse(From, "Too many tries. Wait a minute, then join again.");
+            return;
+        }
+        if (!Shaped)
+        {
+            // Nothing from the packet goes into the log unless it's a code
+            Refuse(From, "That isn't a connect code. Check it with the host.");
             return;
         }
         std::map<std::string, HOST>::iterator Found = m_Hosts.find(Code);
@@ -415,7 +471,12 @@ void CMatchServer::Handle(const NetAddress & From, const uint8_t * Data, size_t 
         {
             return;
         }
-        GUESSES & Guesses = m_Guesses[From.Ip];
+        GUESSES * Tracked = GuessesFor(From.Ip);
+        if (Tracked == nullptr)
+        {
+            return;
+        }
+        GUESSES & Guesses = *Tracked;
         if (Guesses.Count == 0 || Now - Guesses.WindowStartUs > 60000000.0)
         {
             Guesses.WindowStartUs = Now;

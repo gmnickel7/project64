@@ -23,7 +23,7 @@ Code: `Source/Project64-core/N64System/Netplay/`. Spec: the "Rollback Netplay fo
 
 ## Encryption
 
-- After the plain hello/welcome exchange, everything goes through DTLS 1.2 (Mbed TLS 3.6.5, vendored in `Source/3rdParty/mbedtls`, used under GPL-2.0-or-later). The host is the DTLS server. Cipher suites: ECDHE-ECDSA with ChaCha20-Poly1305 or AES-128-GCM. Protocol version 2; older builds are turned away with "different netplay version".
+- After the plain hello/welcome exchange, everything goes through DTLS 1.2 (Mbed TLS 3.6.8, vendored in `Source/3rdParty/mbedtls`, used under GPL-2.0-or-later). The host is the DTLS server. Cipher suites: ECDHE-ECDSA with ChaCha20-Poly1305 or AES-128-GCM. Protocol version 2; older builds are turned away with "different netplay version".
 - Each player makes a fresh P-256 key and self-signed certificate per session. There is no certificate authority yet: the lobby shows "Encrypted, code XXXX-XXXX-XXXX", made from both certificate fingerprints, and both players see the same code unless someone sits in between. The connect-code server will vouch for fingerprints later.
 - Unencrypted packets other than hello/welcome/busy are ignored; tampered or replayed records are dropped by DTLS. The netplay CSV logs the cipher suite and code (`secure` line).
 - A handshake that does not finish within the link timeout (10 s) closes the link.

@@ -1241,7 +1241,8 @@ void CNetplaySession::HandleGameReliable(const std::vector<uint8_t> & Message)
         {
             uint32_t Offset = r.U32();
             size_t Size = r.Remaining();
-            if (!r.Bad() && (size_t)Offset + Size <= m_SaveImage.size())
+            // Written so it can't wrap around on 32-bit builds
+            if (!r.Bad() && Offset <= m_SaveImage.size() && Size <= m_SaveImage.size() - Offset)
             {
                 r.Bytes(&m_SaveImage[Offset], Size);
             }
@@ -1278,7 +1279,8 @@ void CNetplaySession::HandleGameReliable(const std::vector<uint8_t> & Message)
         {
             uint32_t Offset = r.U32();
             size_t Size = r.Remaining();
-            if (!r.Bad() && (size_t)Offset + Size <= m_StateImage.size())
+            // Written so it can't wrap around on 32-bit builds
+            if (!r.Bad() && Offset <= m_StateImage.size() && Size <= m_StateImage.size() - Offset)
             {
                 r.Bytes(&m_StateImage[Offset], Size);
                 m_StateGot += Size;

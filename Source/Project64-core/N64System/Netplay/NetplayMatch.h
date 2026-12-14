@@ -40,6 +40,12 @@ enum
     // A joiner that hears nothing from the host directly for this long also
     // tries through the relay
     RelayAfterMs = 2500,
+    // Limits that keep a flood of made-up packets from filling the
+    // server's memory: open lobbies in all, open lobbies per internet
+    // address, and addresses whose guesses are counted
+    MaxLobbies = 1024,
+    MaxLobbiesPerAddress = 8,
+    MaxTrackedAddresses = 65536,
 };
 
 enum PacketType
@@ -147,12 +153,17 @@ private:
     void EndRelay(const RELAY & Relay, const char * Why, double Now);
     void SendLog(const NetAddress & To, const std::string & Code);
     std::string NewCode();
+    bool RoomForLobby(const NetAddress & From) const;
+    // Null when too many addresses are being counted already
+    GUESSES * GuessesFor(uint32_t Ip);
 
     CUdpSocket m_Socket;
     std::map<std::string, HOST> m_Hosts;
     std::map<uint32_t, GUESSES> m_Guesses;
     std::map<uint32_t, RELAY> m_Relays;
-    std::mt19937 m_Random;
+    // The system's secure random source: codes and relay tokens must not be
+    // predictable from earlier ones
+    std::random_device m_Random;
     std::vector<std::string> m_Log;
     // Code, stamped line, wall-clock time
     struct HISTORY

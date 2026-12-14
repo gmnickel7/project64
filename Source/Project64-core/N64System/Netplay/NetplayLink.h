@@ -111,6 +111,8 @@ public:
     // code, and can compare it to know nobody sits in between
     std::string SecurityCode();
     std::string PeerFingerprint();
+    // Our own key's fingerprint (what the connect-code server hands out)
+    std::string LocalFingerprint();
     std::string CipherSuite();
 
     // Silence longer than this closes the link ("connection lost")

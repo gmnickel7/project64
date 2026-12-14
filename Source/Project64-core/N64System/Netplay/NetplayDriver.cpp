@@ -2,8 +2,10 @@
 
 #include "NetplayDriver.h"
 #include "NetplayMatch.h"
+#include "NetplaySave.h"
 #include <Common/path.h>
 #include <Project64-core/3rdParty/zip.h>
+#include <Project64-core/N64System/N64Rom.h>
 #include <Project64-core/N64System/Rollback/RollbackSyncTest.h>
 #include <Project64-core/N64System/SaveType/FlashRam.h>
 #include <Project64-core/N64System/SystemGlobals.h>
@@ -200,6 +202,12 @@ void CNetplayDriver::SyncSave()
         if (!CFlashRam::ReadSaveFile(Image))
         {
             Image.clear(); // no save yet: both start with an erased chip
+        }
+        // Per game: Pokemon Puzzle League always starts with everything
+        // unlocked. Only this copy changes, never the host's file.
+        if (g_Rom != nullptr && NetplayPrepareSave(g_Rom->GetRomName(), Image))
+        {
+            LogLine(stdstr_f("save,0,%u,,,prepared for netplay: everything unlocked", (unsigned)Image.size()));
         }
         m_Session->SendSave(Image);
         LogLine(stdstr_f("save,0,%u,,,bytes sent", (unsigned)Image.size()));

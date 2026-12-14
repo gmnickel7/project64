@@ -12,6 +12,8 @@
 #include "NetplayInputs.h"
 #include "NetplayLoop.h"
 #include "NetplayMatch.h"
+#include "NetplayRamPatch.h"
+#include "NetplaySave.h"
 #include "NetplaySession.h"
 #include "NetplayWire.h"
 #include <algorithm>
@@ -2415,10 +2417,186 @@ static void TestRejoinLoop(uint32_t Delay, int Kind = 0)
     }
 }
 
+static uint32_t Fnv(const std::vector<uint8_t> & Data)
+{
+    uint32_t Hash = 0x811C9DC5u;
+    for (size_t i = 0; i < Data.size(); i++)
+    {
+        Hash = (Hash ^ Data[i]) * 0x01000193u;
+    }
+    return Hash;
+}
+
+// Pokemon Puzzle League always starts unlocked (NetplaySave)
+static void TestPrepareSave()
+{
+    printf("Save prepared per game\n");
+    // Another game: untouched, whatever is in it
+    std::vector<uint8_t> Other(NetplaySave::FlashSize, 0x5A), Before = Other;
+    CHECK(!NetplayPrepareSave("POKEMON STADIUM 2", Other) && Other == Before);
+    std::vector<uint8_t> None;
+    CHECK(!NetplayPrepareSave("POKEMON STADIUM 2", None) && None.empty());
+
+    // No save: the game's own fresh save, unlocked (the image proven on the
+    // test PC in two-copy runs; its bytes are pinned by this hash)
+    std::vector<uint8_t> Fresh;
+    CHECK(NetplayPrepareSave("PUZZLE LEAGUE N64", Fresh));
+    CHECK(Fresh.size() == NetplaySave::FlashSize && Fnv(Fresh) == 0xBC42F795u);
+    CHECK(NetplaySave::PuzzleSlotInUse(Fresh, 0) && !NetplaySave::PuzzleSlotInUse(Fresh, 1));
+    CHECK(Fresh[0x14] == 8 && Fresh[0x0C] == 1 && Fresh[0x3700] == 0xFF && Fresh[0x36FF] == 0);
+    // Already unlocked: nothing to do; the header's padded name works too
+    std::vector<uint8_t> Again = Fresh;
+    CHECK(!NetplayPrepareSave("PUZZLE LEAGUE N64   ", Again) && Again == Fresh);
+    // An erased chip, a short file and junk all count as no save
+    std::vector<uint8_t> Erased(NetplaySave::FlashSize, 0xFF), Short(100, 0), Junk(NetplaySave::FlashSize, 0x5A);
+    CHECK(NetplayPrepareSave("PUZZLE LEAGUE N64", Erased) && Erased == Fresh);
+    CHECK(NetplayPrepareSave("PUZZLE LEAGUE N64", Short) && Short == Fresh);
+    CHECK(NetplayPrepareSave("PUZZLE LEAGUE N64", Junk) && Junk == Fresh);
+
+    // A locked save with records in two slots (the game saved twice): both
+    // slots are unlocked and nothing else changes
+    std::vector<uint8_t> Locked = Fresh;
+    Locked[0x14] = 0;
+    Locked[0x0C] = 0;
+    Locked[0x900] = 0x77; // somebody's record
+    memcpy(&Locked[0x4000], &Locked[0], NetplaySave::PuzzleDataSize);
+    Locked[0x4000] = 2; // save count
+    std::vector<uint8_t> Expect = Locked;
+    Expect[0x14] = Expect[0x4014] = 8;
+    Expect[0x0C] = Expect[0x400C] = 1;
+    CHECK(NetplayPrepareSave("PUZZLE LEAGUE N64", Locked) && Locked == Expect);
+    CHECK(NetplaySave::PuzzleSlotInUse(Locked, 1) && !NetplaySave::PuzzleSlotInUse(Locked, 2) && !NetplaySave::PuzzleSlotInUse(Locked, 8) && !NetplaySave::PuzzleSlotInUse(Locked, -1));
+    // A file cut off inside slot 1: slot 0 is still unlocked, nothing is read past the end
+    std::vector<uint8_t> Cut(Expect.begin(), Expect.begin() + 0x4020);
+    Cut[0x14] = 0;
+    CHECK(NetplayPrepareSave("PUZZLE LEAGUE N64", Cut) && Cut.size() == 0x4020 && Cut[0x14] == 8);
+}
+
+// A game's memory patch goes in once, only over the exact stock words (NetplayRamPatch)
+struct PATCH_MEMORY
+{
+    std::map<uint32_t, uint32_t> Words;
+    int Reads, Writes;
+    uint32_t FailWriteAt;
+
+    static bool Read(void * Context, uint32_t Address, uint32_t & Value)
+    {
+        PATCH_MEMORY * Memory = (PATCH_MEMORY *)Context;
+        Memory->Reads++;
+        std::map<uint32_t, uint32_t>::iterator Found = Memory->Words.find(Address);
+        if (Found == Memory->Words.end())
+        {
+            return false;
+        }
+        Value = Found->second;
+        return true;
+    }
+    static bool Write(void * Context, uint32_t Address, uint32_t Value)
+    {
+        PATCH_MEMORY * Memory = (PATCH_MEMORY *)Context;
+        if (Address == Memory->FailWriteAt)
+        {
+            return false;
+        }
+        Memory->Writes++;
+        Memory->Words[Address] = Value;
+        return true;
+    }
+};
+
+static void TestRamPatch()
+{
+    printf("Game memory patch\n");
+    const NetplayRamPatch::Word Words[] = {{0x80001000, 0x11111111}, {0x80001004, 0x22222222}, {0x80200000, 0x33333333}};
+    const uint32_t Stock[] = {0xAAAA0001, 0xAAAA0002, 0xAAAA0003};
+    uint64_t Hash = NetplayRamPatch::HashStart();
+    for (int i = 0; i < 3; i++)
+    {
+        Hash = NetplayRamPatch::HashWord(Hash, Stock[i]);
+    }
+    NetplayRamPatch::Patch Patch = {Words, 3, Hash, {0x80300000, 0x80123456}};
+    CHECK(NetplayRamPatch::HashWord(NetplayRamPatch::HashStart(), 0x61626364) == 0xFC179F83EE0724DDULL); // FNV-1a of "abcd"
+
+    // The game has not loaded its code yet: nothing is written
+    PATCH_MEMORY Memory;
+    Memory.Reads = Memory.Writes = 0;
+    Memory.FailWriteAt = 0;
+    Memory.Words[0x80300000] = 0x80123456;
+    Memory.Words[0x80001000] = 0;
+    Memory.Words[0x80001004] = 0;
+    Memory.Words[0x80200000] = 0;
+    CHECK(NetplayRamPatch::Apply(Patch, PATCH_MEMORY::Read, PATCH_MEMORY::Write, &Memory) == NetplayRamPatch::Result_NotReady && Memory.Writes == 0);
+    // All but one word stock (another build of the game): still nothing
+    Memory.Words[0x80001000] = Stock[0];
+    Memory.Words[0x80001004] = Stock[1];
+    Memory.Words[0x80200000] = Stock[2] ^ 0x100;
+    CHECK(NetplayRamPatch::Apply(Patch, PATCH_MEMORY::Read, PATCH_MEMORY::Write, &Memory) == NetplayRamPatch::Result_NotReady && Memory.Writes == 0);
+    // Stock code, but the game is not running yet (the boot code is still
+    // checking what it loaded): still nothing
+    Memory.Words[0x80200000] = Stock[2];
+    Memory.Words[0x80300000] = 0;
+    CHECK(NetplayRamPatch::Apply(Patch, PATCH_MEMORY::Read, PATCH_MEMORY::Write, &Memory) == NetplayRamPatch::Result_NotReady && Memory.Writes == 0);
+    // Running: it goes in, all of it
+    Memory.Words[0x80300000] = 0x80123456;
+    CHECK(NetplayRamPatch::Apply(Patch, PATCH_MEMORY::Read, PATCH_MEMORY::Write, &Memory) == NetplayRamPatch::Result_Applied && Memory.Writes == 3);
+    CHECK(Memory.Words[0x80001000] == 0x11111111 && Memory.Words[0x80001004] == 0x22222222 && Memory.Words[0x80200000] == 0x33333333);
+    // After that each call is one read and no write
+    Memory.Reads = 0;
+    CHECK(NetplayRamPatch::Apply(Patch, PATCH_MEMORY::Read, PATCH_MEMORY::Write, &Memory) == NetplayRamPatch::Result_Present && Memory.Reads == 1 && Memory.Writes == 3);
+    // A rollback to before the patch: it goes in again
+    Memory.Words[0x80001000] = Stock[0];
+    Memory.Words[0x80001004] = Stock[1];
+    Memory.Words[0x80200000] = Stock[2];
+    CHECK(NetplayRamPatch::Apply(Patch, PATCH_MEMORY::Read, PATCH_MEMORY::Write, &Memory) == NetplayRamPatch::Result_Applied && Memory.Writes == 6);
+    // Memory that cannot be read (a word outside RDRAM): nothing happens
+    PATCH_MEMORY Small;
+    Small.Reads = Small.Writes = 0;
+    Small.FailWriteAt = 0;
+    Small.Words[0x80001000] = Stock[0];
+    Small.Words[0x80001004] = Stock[1];
+    Small.Words[0x80300000] = 0x80123456;
+    CHECK(NetplayRamPatch::Apply(Patch, PATCH_MEMORY::Read, PATCH_MEMORY::Write, &Small) == NetplayRamPatch::Result_NotReady && Small.Writes == 0);
+    NetplayRamPatch::Patch Empty = {nullptr, 0, 0, {0, 0}};
+    CHECK(NetplayRamPatch::Apply(Empty, PATCH_MEMORY::Read, PATCH_MEMORY::Write, &Memory) == NetplayRamPatch::Result_NotReady);
+    CHECK(NetplayRamPatch::Apply(Patch, nullptr, PATCH_MEMORY::Write, &Memory) == NetplayRamPatch::Result_NotReady);
+
+    // Which games have one, and that the shipped table is sane: word-aligned
+    // KSEG0 addresses inside 4 MB, no address twice
+    CHECK(NetplayRamPatch::ForGame("POKEMON STADIUM 2") == nullptr && NetplayRamPatch::ForGame("") == nullptr);
+    CHECK(NetplayRamPatch::ForGame("PUZZLE LEAGUE N64 2") == nullptr && NetplayRamPatch::ForGame("PUZZLE LEAGUE") == nullptr);
+    const NetplayRamPatch::Patch * Shipped = NetplayRamPatch::ForGame("PUZZLE LEAGUE N64");
+    CHECK(Shipped != nullptr && Shipped == NetplayRamPatch::ForGame("PUZZLE LEAGUE N64   "));
+    if (Shipped != nullptr)
+    {
+        std::map<uint32_t, int> Seen;
+        bool Sane = Shipped->Count > 0 && Shipped->StockHash != 0 && (Shipped->Started.Address & 3) == 0 && Shipped->Started.Address >= 0x80000400 && Shipped->Started.Address < 0x80400000 && Shipped->Started.Value != 0;
+        for (size_t i = 0; i < Shipped->Count; i++)
+        {
+            uint32_t Address = Shipped->Words[i].Address;
+            Sane = Sane && (Address & 3) == 0 && Address >= 0x80000400 && Address < 0x80400000 && Seen[Address]++ == 0;
+        }
+        CHECK(Sane);
+    }
+}
+
 int main(int argc, char ** argv)
 {
     bool Quick = argc > 1 && strcmp(argv[1], "quick") == 0;
     setvbuf(stdout, nullptr, _IOLBF, 0); // results show as they come, also into a file
+    if (argc > 1 && strcmp(argv[1], "patch") == 0)
+    {
+        // Just the game memory patch checks
+        TestRamPatch();
+        printf(g_Failures == 0 ? "Patch checks passed\n" : "%d patch check(s) FAILED\n", g_Failures);
+        return g_Failures == 0 ? 0 : 1;
+    }
+    if (argc > 1 && strcmp(argv[1], "save") == 0)
+    {
+        // Just the per-game save preparation (a second or so)
+        TestPrepareSave();
+        printf(g_Failures == 0 ? "Save checks passed\n" : "%d save check(s) FAILED\n", g_Failures);
+        return g_Failures == 0 ? 0 : 1;
+    }
     if (argc > 1 && strcmp(argv[1], "smooth") == 0)
     {
         // "smooth [players] [delay] [ticks]": the smoothness benchmark
@@ -2448,6 +2626,8 @@ int main(int argc, char ** argv)
         return g_Failures == 0 ? 0 : 1;
     }
     TestInputs();
+    TestPrepareSave();
+    TestRamPatch();
     TestTapHold();
     TestHints();
     TestRejoinSession();

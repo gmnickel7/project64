@@ -1,0 +1,86 @@
+# Security scan of the netplay code with GitHub CodeQL. Runs on every pull
+# request into netplay-v2-4p, on pushes to it and once a week (new checks
+# come out). A repository rule on netplay-v2-4p blocks merging while this
+# scan fails or finds a new high or critical security problem.
+#
+# Scanned: the netplay core (link, DTLS encryption, lobby, save and state
+# sync, inputs, rollback loop), the connect-code server and these
+# workflows. Upstream Project64 code and vendored libraries (Mbed TLS) are
+# built outside the scan, so they don't produce findings here; library
+# versions are kept up to date by hand.
+name: CodeQL
+
+on:
+  push:
+    branches: [netplay-v2-4p]
+  pull_request:
+    branches: [netplay-v2-4p]
+  schedule:
+    - cron: '17 9 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cpp:
+    name: CodeQL (C++)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Mbed TLS (not scanned)
+        run: |
+          Mbed=Source/3rdParty/mbedtls
+          mkdir -p "$RUNNER_TEMP/mbedtls"
+          for c in "$Mbed"/library/*.c; do
+            gcc -O1 -c -I"$Mbed/include" -I"$Mbed/library" "$c" -o "$RUNNER_TEMP/mbedtls/$(basename "$c" .c).o" &
+          done
+          wait
+          ar rcs "$RUNNER_TEMP/libmbedtls.a" "$RUNNER_TEMP"/mbedtls/*.o
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: c-cpp
+          build-mode: manual
+          queries: security-extended
+      - name: Build the netplay code and the connect-code server
+        run: |
+          Net=Source/Project64-core/N64System/Netplay
+          Work="$RUNNER_TEMP/netplay"
+          mkdir -p "$Work"
+          # The netplay files include "stdafx.h" from their own folder; use
+          # the tests' stand-in, as Tests/run_tests.sh does
+          for f in "$Net"/*.cpp "$Net"/*.h; do
+            ln -s "$PWD/$f" "$Work/$(basename "$f")"
+          done
+          ln -sf "$PWD/$Net/Tests/stdafx.h" "$Work/stdafx.h"
+          g++ -std=c++14 -O1 -pthread -I"$Work" -ISource/3rdParty/mbedtls/include \
+            "$Work"/NetplayDtls.cpp "$Work"/NetplayInputs.cpp "$Work"/NetplayLink.cpp "$Work"/NetplayMatch.cpp \
+            "$Work"/NetplayLoop.cpp "$Work"/NetplaySession.cpp "$Work"/NetplaySocket.cpp \
+            Source/NetplayServer/NetplayServer.cpp -c
+          g++ -std=c++14 -O1 -pthread -I"$Work" -ISource/3rdParty/mbedtls/include \
+            "$Net"/Tests/NetplayTest.cpp "$Work"/NetplayDtls.cpp "$Work"/NetplayInputs.cpp "$Work"/NetplayLink.cpp \
+            "$Work"/NetplayMatch.cpp "$Work"/NetplayLoop.cpp "$Work"/NetplaySession.cpp "$Work"/NetplaySocket.cpp \
+            "$RUNNER_TEMP/libmbedtls.a" -o "$RUNNER_TEMP/netplay_test"
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: /language:c-cpp
+
+  workflows:
+    name: CodeQL (workflows)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: actions
+          build-mode: none
+          queries: security-extended
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: /language:actions

@@ -15,14 +15,17 @@
 #include "NetplaySession.h"
 #include "NetplayWire.h"
 #include <algorithm>
+#include <arpa/inet.h>
 #include <atomic>
 #include <deque>
 #include <map>
 #include <math.h>
+#include <netinet/in.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <thread>
 #include <unistd.h>
 
@@ -149,6 +152,15 @@ static void TestTapHold()
 static void TestWire()
 {
     printf("Wire: input packets and player info round trip\n");
+    {
+        // A length near the top of size_t must not wrap around the bounds check
+        const uint8_t Small[4] = {3, 'a', 'b', 'c'};
+        CNetReader r(Small, sizeof(Small));
+        uint8_t Out[4];
+        CHECK(!r.Bytes(Out, (size_t)-2) && r.Bad());
+        CNetReader s(Small, 3);
+        CHECK(s.Str().empty() && s.Bad()); // says 3 bytes, has 2
+    }
     NetplayInputPacket In;
     NetplayPortInputs Run;
     Run.Port = 1;
@@ -349,6 +361,15 @@ static void TestDtls()
     CHECK(Server.PeerFingerprint() == Client.LocalFingerprint() && Client.PeerFingerprint() == Server.LocalFingerprint());
     CHECK(Server.LocalFingerprint() != Client.LocalFingerprint());
     printf("  %s, security code %s\n", Client.CipherSuite().c_str(), Client.SecurityCode().c_str());
+
+    // Mbed TLS 3.6.8 can resend the client's last handshake flight after the
+    // client is done; the server takes it without passing anything on
+    while (!ToServer.empty())
+    {
+        Server.Feed(ToServer.front().data(), ToServer.front().size(), Plain);
+        ToServer.pop_front();
+    }
+    CHECK(Plain.empty() && Server.Ready() && !Server.Failed());
 
     const uint8_t Message[] = {6, 1, 2, 3, 4, 0x80, 0x40};
     CHECK(Client.Send(Message, sizeof(Message)));
@@ -735,6 +756,66 @@ static void TestConnectCode()
     CHECK(ServerLog.find("relay for " + RelayCode + " in use") != std::string::npos);
     CHECK(ServerLog.find("== QQQQ-9999 ==\n(nothing logged") != std::string::npos);
     CHECK(ServerLog.find("127.0.0.1") == std::string::npos);
+    // Someone who joined once knows the host's code and key fingerprint;
+    // that must not let them take the code over from another address
+    {
+        CNetplaySession Owner(CNetplaySession::Role_Host);
+        CHECK(Owner.HostWithCode(0, ServerAddress));
+        std::string OwnerCode;
+        for (int i = 0; i < 500 && OwnerCode.empty(); i++)
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            OwnerCode = Owner.Link().ConnectCode();
+        }
+        int Other = socket(AF_INET, SOCK_DGRAM, 0);
+        sockaddr_in Bind = {};
+        Bind.sin_family = AF_INET;
+        Bind.sin_addr.s_addr = inet_addr("127.0.0.2"); // Linux answers on all of 127/8
+        if (Other >= 0 && bind(Other, (sockaddr *)&Bind, sizeof(Bind)) == 0)
+        {
+            std::vector<uint8_t> Packet;
+            CNetWriter w(Packet);
+            w.U8(NetplayMatch::Pkt_Register);
+            w.U16(NetplayMatch::Version);
+            w.Str(OwnerCode);
+            w.Str(Owner.Link().LocalFingerprint());
+            w.Str("");
+            sockaddr_in To = {};
+            To.sin_family = AF_INET;
+            To.sin_addr.s_addr = inet_addr("127.0.0.1");
+            To.sin_port = htons(Server.LocalPort());
+            sendto(Other, (const char *)Packet.data(), Packet.size(), 0, (sockaddr *)&To, sizeof(To));
+            timeval Wait = {2, 0};
+            setsockopt(Other, SOL_SOCKET, SO_RCVTIMEO, (const char *)&Wait, sizeof(Wait));
+            uint8_t Reply[1500];
+            ssize_t Got = recv(Other, (char *)Reply, sizeof(Reply), 0);
+            CHECK(Got > 3 && Reply[0] == NetplayMatch::Pkt_Registered);
+            if (Got > 3)
+            {
+                CNetReader r(Reply, (size_t)Got);
+                r.U8();
+                r.U16();
+                std::string Given = r.Str();
+                CHECK(!r.Bad() && Given != OwnerCode); // a new lobby, not the owner's
+            }
+            // Joiners with the code still reach the owner
+            CNetplaySession Friend(CNetplaySession::Role_Joiner);
+            CHECK(Friend.Link().JoinWithCode(ServerAddress, OwnerCode));
+            CHECK(WaitEvent(Friend, CNetplaySession::Ev_Connected, e));
+            CHECK(WaitEvent(Owner, CNetplaySession::Ev_Connected, e));
+            Friend.Leave("test over");
+        }
+        else
+        {
+            printf("  (skipped the takeover check: no second loopback address here)\n");
+        }
+        if (Other >= 0)
+        {
+            close(Other);
+        }
+        Owner.Leave("test over");
+    }
+
     NetAddress Nobody;
     NetParseAddress("127.0.0.1", Fake.LocalPort(), Nobody);
     CHECK(NetplayMatch::FetchServerLog(Nobody, Codes, 300).find("(no answer") != std::string::npos);

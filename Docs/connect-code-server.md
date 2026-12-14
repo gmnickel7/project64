@@ -1,6 +1,6 @@
 # Running the connect-code server
 
-The server is a small UDP program (`Source/NetplayServer`). It only introduces players to each other, so a free micro VM is plenty for a handful of players: each lobby costs a few hundred bytes every 5 seconds.
+The server is a small UDP program (`Source/NetplayServer`). It introduces players to each other (each lobby costs a few hundred bytes every 5 seconds) and relays game packets only for pairs whose routers block direct packets, so a free VM is plenty: see "How many players" below.
 
 ## Oracle Cloud Always Free (no SSH needed)
 
@@ -31,3 +31,17 @@ The server keeps nothing on disk and logs only codes, never player addresses (`j
 ## Windows, for local tests
 
 `msbuild Source\NetplayServer\NetplayServer.vcxproj /p:Configuration=Release /p:Platform=Win32 /p:SolutionDir=<repo root>\` builds `netplay-server.exe` (a console window; Ctrl+C stops it). Point both copies at `127.0.0.1` in Settings > Netplay.
+
+## How many players
+
+Measured 2026-12-14 on a one-core Oracle Always Free VM (VM.Standard.A1.Flex, 1 OCPU), with every player relayed through the server (the heaviest case; normally most pairs connect directly and cost the server nothing during play):
+
+| Players | Lobbies | Relayed traffic | Lost | Relay time (median / worst) | Server CPU |
+| --- | --- | --- | --- | --- | --- |
+| 30, mixed 2/3/4 | 10 | 2,400 packets/s, 3 Mbit/s each way | 0 of 143,998 | 0.06 / 3.4 ms | 2.7% of a core |
+| 30, double rate, 300-byte packets | 8 | 12.7 Mbit/s each way | 0 of 158,396 | 5.0 ms worst | 4.2% |
+| 120, mixed | 40 | 9,600 packets/s | 0 of 287,996 | 0.23 / 8.3 ms | 9.3% |
+
+To repeat it on a server: `sh Source/NetplayServer/build.sh stress`, start `./netplay-server 51066` (a port not open to the internet), then `./netplay-server-stress --port 51066 --players 30 --server-pid <pid>` (`--help` lists the options: lobby mix, packet rate and size, and whether players share addresses).
+
+Limits against abuse, per internet address (`NetplayMatch.h`), sized for two players in one home: 8 open lobbies, 16 relays, 30 wrong code guesses a minute, 60 joins a minute, 60 bug-report log requests a minute; in all, 1024 lobbies and 1024 relays. Joins that find a lobby and log requests are counted apart from wrong guesses, so one player's joins never use up the other's.

@@ -569,6 +569,90 @@ static std::string LoopbackAddress(uint16_t Port)
     return "127.0.0.1:" + std::to_string(Port);
 }
 
+// The server's limits against abuse, per internet address: sized for two
+// players in one home, each counted on its own
+static void TestServerLimits()
+{
+    printf("Connect-code server limits\n");
+    CMatchServer Server;
+    CHECK(Server.Open(0));
+    NetAddress ServerAddress;
+    NetParseAddress("127.0.0.1", Server.LocalPort(), ServerAddress);
+    // One request, then the first answer's type and (after the version) text
+    auto Ask = [&](CUdpSocket & Socket, uint8_t Type, const std::string & Code, std::string & Answer) -> int {
+        std::vector<uint8_t> Packet;
+        CNetWriter w(Packet);
+        w.U8(Type);
+        w.U16(NetplayMatch::Version);
+        w.Str(Code);
+        if (Type != NetplayMatch::Pkt_LogRequest)
+        {
+            w.Str(std::string(64, 'a'));
+            w.Str(std::string());
+            w.U8(0);
+        }
+        Socket.SendTo(ServerAddress, Packet.data(), Packet.size());
+        Server.Poll(50);
+        uint8_t Buffer[1500];
+        NetAddress From;
+        int Got = Socket.Wait(200) ? Socket.RecvFrom(From, Buffer, sizeof(Buffer)) : -1;
+        if (Got < 3)
+        {
+            return -1;
+        }
+        CNetReader r(Buffer, (size_t)Got);
+        int Answered = r.U8();
+        r.U16();
+        Answer = r.Str();
+        return Answered;
+    };
+    // Lobbies from one address, up to the cap
+    std::vector<CUdpSocket> Hosts(NetplayMatch::MaxLobbiesPerAddress + 1);
+    std::vector<std::string> Codes;
+    std::string Text;
+    for (size_t i = 0; i < Hosts.size(); i++)
+    {
+        CHECK(Hosts[i].Open(0));
+        int Answered = Ask(Hosts[i], NetplayMatch::Pkt_Register, std::string(), Text);
+        if (i < NetplayMatch::MaxLobbiesPerAddress)
+        {
+            CHECK(Answered == NetplayMatch::Pkt_Registered && Text.size() == 9);
+            Codes.push_back(Text);
+        }
+        else
+        {
+            CHECK(Answered == NetplayMatch::Pkt_Refused);
+        }
+    }
+    CHECK(Server.HostCount() == NetplayMatch::MaxLobbiesPerAddress);
+    // Joins from one address, up to the relay cap; the next is refused as
+    // "full" without touching anyone else's
+    std::vector<CUdpSocket> Joiners(NetplayMatch::MaxRelaysPerAddress + 1);
+    for (size_t i = 0; i < Joiners.size(); i++)
+    {
+        CHECK(Joiners[i].Open(0));
+        int Answered = Ask(Joiners[i], NetplayMatch::Pkt_Lookup, Codes[i % Codes.size()], Text);
+        CHECK(i < NetplayMatch::MaxRelaysPerAddress ? Answered == NetplayMatch::Pkt_Found : (Answered == NetplayMatch::Pkt_Refused && Text.find("full") != std::string::npos));
+    }
+    CHECK(Server.RelayCount() == NetplayMatch::MaxRelaysPerAddress);
+    // Those joins didn't use up the wrong-guess limit: every guess is still
+    // answered. Then guesses run out, and even a right code is refused
+    CUdpSocket Guesser;
+    CHECK(Guesser.Open(0));
+    int NotFound = 0;
+    for (int i = 0; i < NetplayMatch::LookupsPerMinute; i++)
+    {
+        char Guess[16];
+        snprintf(Guess, sizeof(Guess), "QQQQ-%04d", i);
+        NotFound += Ask(Guesser, NetplayMatch::Pkt_Lookup, Guess, Text) == NetplayMatch::Pkt_NotFound ? 1 : 0;
+    }
+    CHECK(NotFound == NetplayMatch::LookupsPerMinute);
+    CHECK(Ask(Guesser, NetplayMatch::Pkt_Lookup, "QQQQ-9999", Text) == NetplayMatch::Pkt_Refused && Text.find("Too many") != std::string::npos);
+    CHECK(Ask(Guesser, NetplayMatch::Pkt_Lookup, Codes[0], Text) == NetplayMatch::Pkt_Refused);
+    // Bug-report log requests are counted on their own
+    CHECK(Ask(Guesser, NetplayMatch::Pkt_LogRequest, Codes[0], Text) == NetplayMatch::Pkt_LogLines && Text == Codes[0]);
+}
+
 static void TestConnectCode()
 {
     printf("Connect code: host gets a code, joiner joins with it (directly, through the relay, with a hidden address), wrong codes and keys are refused\n");
@@ -2635,6 +2719,7 @@ int main(int argc, char ** argv)
     TestDtls();
     TestLinkAndLobby();
     TestConnectCode();
+    TestServerLimits();
     TestDeadLinkEnds();
     const Scenario Scenarios[] = {
         {"LAN", 2, 1, 0, 0, 3000, false},

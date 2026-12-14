@@ -95,7 +95,8 @@ public:
     }
     bool Bytes(void * Out, size_t Size)
     {
-        if (m_Pos + Size > m_Size)
+        // Compared this way so a huge Size can't wrap around
+        if (Size > Remaining())
         {
             m_Bad = true;
             return false;
@@ -107,7 +108,7 @@ public:
     std::string Str()
     {
         size_t Len = U8();
-        if (m_Pos + Len > m_Size)
+        if (Len > Remaining())
         {
             m_Bad = true;
             return std::string();

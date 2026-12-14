@@ -828,6 +828,12 @@ std::string CNetplayLink::SecurityCode()
     return m_Dtls && m_Dtls->Ready() ? m_Dtls->SecurityCode() : std::string();
 }
 
+std::string CNetplayLink::LocalFingerprint()
+{
+    std::lock_guard<std::recursive_mutex> Guard(m_Lock);
+    return m_Dtls ? m_Dtls->LocalFingerprint() : std::string();
+}
+
 std::string CNetplayLink::PeerFingerprint()
 {
     std::lock_guard<std::recursive_mutex> Guard(m_Lock);

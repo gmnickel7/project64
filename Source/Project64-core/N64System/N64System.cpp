@@ -13,6 +13,7 @@
 #include <Project64-core/N64System/N64Disk.h>
 #include <Project64-core/N64System/N64Rom.h>
 #include <Project64-core/N64System/Netplay/NetplayDriver.h>
+#include <Project64-core/N64System/Netplay/NetplayRamPatch.h>
 #include <Project64-core/N64System/Netplay/NetplaySession.h>
 #include <Project64-core/N64System/Rollback/ResearchTrace.h>
 #include <Project64-core/N64System/Rollback/RollbackSyncTest.h>
@@ -2380,6 +2381,54 @@ void CN64System::DelayedRelativeJump(uint64_t RelativeLocation)
     }
 }
 
+// A game's memory patch (NetplayRamPatch) goes in at the first VI at which
+// the game has its stock code loaded. Runs every VI, replayed ones too, and
+// reads nothing but RDRAM, so every player's PC does it at the same point.
+void CN64System::ApplyRamPatch()
+{
+    static const CN64Rom * s_Rom = nullptr;
+    static const NetplayRamPatch::Patch * s_Patch = nullptr;
+    if (s_Rom != g_Rom)
+    {
+        s_Rom = g_Rom;
+        s_Patch = g_Rom != nullptr ? NetplayRamPatch::ForGame(g_Rom->GetRomName()) : nullptr;
+    }
+    if (s_Patch == nullptr)
+    {
+        return;
+    }
+    struct ACCESS
+    {
+        static bool Read(void * Context, uint32_t Address, uint32_t & Value)
+        {
+            return ((CMipsMemoryVM *)Context)->MemoryValue32(Address, Value);
+        }
+        static bool Write(void * Context, uint32_t Address, uint32_t Value)
+        {
+            return ((CMipsMemoryVM *)Context)->UpdateMemoryValue32(Address, Value);
+        }
+    };
+    if (NetplayRamPatch::Apply(*s_Patch, ACCESS::Read, ACCESS::Write, &m_MMU_VM) != NetplayRamPatch::Result_Applied)
+    {
+        return;
+    }
+    if (m_Recomp != nullptr)
+    {
+        // Same as a cheat code changing an instruction: drop any compiled code in the pages written
+        uint32_t LastPage = 0;
+        for (size_t i = 0; i < s_Patch->Count; i++)
+        {
+            uint32_t Page = s_Patch->Words[i].Address & ~0xFFFu;
+            if (Page != LastPage)
+            {
+                m_Recomp->ClearRecompCode_Virt(Page, 0x1000, CRecompiler::Remove_Cheats);
+                LastPage = Page;
+            }
+        }
+    }
+    WriteTrace(TraceN64System, TraceInfo, "Game memory patch applied (%u words)", (uint32_t)s_Patch->Count);
+}
+
 void CN64System::RefreshScreen()
 {
     m_Plugins->RSP()->WaitForThread();
@@ -2424,6 +2473,7 @@ void CN64System::RefreshScreen()
     {
         ResearchTrace::Init();
         ResearchTrace::OnVi();
+        ApplyRamPatch();
     }
     // Netplay: the frame the game has just finished goes on screen now,
     // before the wait for the next tick's time (in OnViRefresh), so the

@@ -56,14 +56,11 @@ jobs:
             ln -s "$PWD/$f" "$Work/$(basename "$f")"
           done
           ln -sf "$PWD/$Net/Tests/stdafx.h" "$Work/stdafx.h"
-          g++ -std=c++14 -O1 -pthread -I"$Work" -ISource/3rdParty/mbedtls/include \
-            "$Work"/NetplayDtls.cpp "$Work"/NetplayInputs.cpp "$Work"/NetplayLink.cpp "$Work"/NetplayMatch.cpp \
-            "$Work"/NetplayLoop.cpp "$Work"/NetplaySession.cpp "$Work"/NetplaySocket.cpp \
-            Source/NetplayServer/NetplayServer.cpp -c
-          g++ -std=c++14 -O1 -pthread -I"$Work" -ISource/3rdParty/mbedtls/include \
-            "$Net"/Tests/NetplayTest.cpp "$Work"/NetplayDtls.cpp "$Work"/NetplayInputs.cpp "$Work"/NetplayLink.cpp \
-            "$Work"/NetplayMatch.cpp "$Work"/NetplayLoop.cpp "$Work"/NetplaySession.cpp "$Work"/NetplaySocket.cpp \
-            "$RUNNER_TEMP/libmbedtls.a" -o "$RUNNER_TEMP/netplay_test"
+          # Every netplay file but the driver, which needs the whole emulator
+          Sources=$(ls "$Work"/*.cpp | grep -v '/NetplayDriver\.cpp$')
+          g++ -std=c++14 -O1 -pthread -I"$Work" -I"$PWD/$Net" -ISource/3rdParty/mbedtls/include \
+            $Sources "$Net"/Tests/NetplayTest.cpp "$RUNNER_TEMP/libmbedtls.a" -o "$RUNNER_TEMP/netplay_test"
+          sh Source/NetplayServer/build.sh
       - uses: github/codeql-action/analyze@v4
         with:
           category: /language:c-cpp

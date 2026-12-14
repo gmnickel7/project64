@@ -274,3 +274,25 @@ stubV:  subu    $s0, $v1, $v0
         .set    reorder
         .globl  _end
 _end:
+
+# ---- stub F: the stage backdrop is about to be set up ---------------------
+# Lives in a second block: two of the game's own error strings, which only
+# ever go to osSyncPrintf (a no-op in the retail game).
+# in: a0 = the backdrop (uObjBg). The stage-16 picture has that trainer on
+# the right; when stubW put the match there and player 1 is trainer 16,
+# show it mirrored so he is on player 1's side.
+        .section .flip, "ax"
+        .globl  stubF
+stubF:  lui     $t0, %hi(own16)
+        lw      $t0, %lo(own16)($t0)
+        beqz    $t0, 1f
+        lui     $t0, %hi(eff)
+        lh      $t0, %lo(eff)($t0)
+        addiu   $t0, $t0, -16
+        bnez    $t0, 1f
+        li      $t0, 1                  # G_BG_FLAG_FLIPS
+        sh      $t0, 0x18($a0)          # imageFlip
+1:      j       BGINIT
+        .globl  _flipend
+_flipend:
+

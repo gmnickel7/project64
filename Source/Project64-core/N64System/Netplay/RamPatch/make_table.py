@@ -27,6 +27,8 @@ def main():
         os.path.join(HERE, NAME + ".s"), "-o", obj)
     run("mips-linux-gnu-ld", "-EB", "-T", os.path.join(HERE, NAME + ".ld"), obj, "-o", elf)
     run("mips-linux-gnu-objcopy", "-O", "binary", "-j", ".text", elf, binf)
+    flipf = os.path.join(work, NAME + ".flip.bin")
+    run("mips-linux-gnu-objcopy", "-O", "binary", "-j", ".flip", elf, flipf)
     syms = {}
     for line in subprocess.check_output(["mips-linux-gnu-nm", elf]).decode().splitlines():
         part = line.split()
@@ -34,6 +36,9 @@ def main():
             syms[part[2]] = int(part[0], 16)
     code = open(binf, "rb").read()
     assert len(code) % 4 == 0 and syms["_end"] <= 0x800C93FC, "routine no longer fits its block"
+    flip = open(flipf, "rb").read()
+    # second block: the two "ShowWinner: Internal error" strings, 0x800C5030-0x800C50A3
+    assert len(flip) % 4 == 0 and syms["stubF"] == 0x800C5030 and syms["_flipend"] <= 0x800C50A4
 
     stock = lambda a: struct.unpack(">I", rom[a - RAM_BASE + ROM_BASE:a - RAM_BASE + ROM_BASE + 4])[0]
     words = []  # (address, new word)
@@ -88,6 +93,9 @@ def main():
     # The game's 2P name table misspells one picture file ("noqutext.bif")
     assert stock(0x800C3910) == struct.unpack(">I", b"noqu")[0]
     words.append((0x800C3910, struct.unpack(">I", b"niqu")[0]))
+    jal(0x80048778, syms["stubF"], 0x8009B680)   # stage backdrop set up: mirror for trainer 16 on the left
+    for i in range(0, len(flip), 4):
+        words.append((syms["stubF"] + i, struct.unpack(">I", flip[i:i + 4])[0]))
     for i in range(0, len(code), 4):
         words.append((syms["_start"] + i, struct.unpack(">I", code[i:i + 4])[0]))
 

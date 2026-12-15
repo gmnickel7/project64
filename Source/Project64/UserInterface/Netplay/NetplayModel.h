@@ -110,7 +110,7 @@ bool IsNetplayGame(const RomHeaderInfo & Info);
 // their header alone.
 const char * FileSha256ForGame(StadiumGame Game);
 // Minigame Master 64, supported build: 67,108,864 bytes,
-// SHA-1 fca680e5828a8a56158de45a8be270f3947e14e8
+// SHA-1 58fa4b3afc402065779e672c1d366069f4c73e9c
 extern const char * const MinigameMasterSha256;
 // The games netplay offers, for messages: "Pokemon Stadium, Pokemon Stadium 2,
 // Pokemon Puzzle League or Minigame Master 64"

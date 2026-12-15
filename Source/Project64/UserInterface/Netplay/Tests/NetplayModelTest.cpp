@@ -149,15 +149,15 @@ static void TestRomHeader()
     // the whole file is then checked against a SHA-256
     RomHeaderInfo Mgm;
     Mgm.InternalName = "MINIGAME MASTER 64";
-    Mgm.Crc1 = 0x9568FAB7u;
-    Mgm.Crc2 = 0x465128B5u;
+    Mgm.Crc1 = 0x96503BA2u;
+    Mgm.Crc2 = 0x4814B65Bu;
     Mgm.CountryCode = 'E';
     CHECK(ClassifyStadium(Mgm.InternalName) == Game_MinigameMaster);
     CHECK(IsNetplayGame(Mgm));
     CHECK(RomDisplayName(Mgm) == "Minigame Master 64");
-    CHECK(RomIniKey(Mgm) == "9568FAB7-465128B5-C:45");
+    CHECK(RomIniKey(Mgm) == "96503BA2-4814B65B-C:45");
     CHECK(FileSha256ForGame(Game_MinigameMaster) == MinigameMasterSha256);
-    CHECK(std::string(MinigameMasterSha256) == "952b58612bd001cbf2ada15784e7ab7a3f2d81218548181ad6404819e5dc606f");
+    CHECK(std::string(MinigameMasterSha256) == "be651df04f4525f743ba7fd4410cab9969aba2a546714bd5ce4113e6a5d90015");
     CHECK(FileSha256ForGame(Game_Stadium2) == nullptr && FileSha256ForGame(Game_Stadium1) == nullptr);
     RomHeaderInfo MgmOther = Mgm;
     MgmOther.Crc2 ^= 1; // another build of it

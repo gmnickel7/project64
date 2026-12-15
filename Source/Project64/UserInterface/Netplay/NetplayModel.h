@@ -81,7 +81,7 @@ enum StadiumGame
     // it shares this list because the list is "the games netplay offers".
     // Two players only (see MaxPlayersForGame).
     Game_PuzzleLeague = 3,
-    // Minigame Master 64 (version 1), a homebrew built on Pokemon Stadium 2.
+    // Minigame Master 64 (current build), a homebrew built on Pokemon Stadium 2.
     // Not a Stadium game; it shares this list because the list is "the games
     // netplay offers". Only the one known file is let in: see
     // MinigameMasterSha256.
@@ -109,8 +109,8 @@ bool IsNetplayGame(const RomHeaderInfo & Info);
 // file must have, in .z64 byte order. Null for the games that are matched by
 // their header alone.
 const char * FileSha256ForGame(StadiumGame Game);
-// Minigame Master 64, version 1: 67,108,864 bytes,
-// SHA-1 d9aded7da0cd052e4af07743e70b1974bbb8dd98
+// Minigame Master 64, supported build: 67,108,864 bytes,
+// SHA-1 fca680e5828a8a56158de45a8be270f3947e14e8
 extern const char * const MinigameMasterSha256;
 // The games netplay offers, for messages: "Pokemon Stadium, Pokemon Stadium 2,
 // Pokemon Puzzle League or Minigame Master 64"

@@ -5060,7 +5060,7 @@ RDRAM Size=8
 RSP-Mfc0Count=10
 
 [9568FAB7-465128B5-C:45]
-Good Name=Minigame Master 64 (v1)
+Good Name=Minigame Master 64
 Internal Name=MINIGAME MASTER 64
 Status=Compatible
 32bit=1

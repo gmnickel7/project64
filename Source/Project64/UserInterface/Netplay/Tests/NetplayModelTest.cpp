@@ -145,7 +145,7 @@ static void TestRomHeader()
         CHECK(SuggestedInputDelay(Pings, TuningFor(Game_PuzzleLeague)) == 4);
     }
     CHECK(MaxPlayersForGame(Game_Stadium2) == 4 && MaxPlayersForGame(Game_Stadium1) == 4);
-    // Minigame Master 64 (version 1): only its exact header is let in, and
+    // Minigame Master 64 (current build): only its exact header is let in, and
     // the whole file is then checked against a SHA-256
     RomHeaderInfo Mgm;
     Mgm.InternalName = "MINIGAME MASTER 64";
@@ -157,7 +157,7 @@ static void TestRomHeader()
     CHECK(RomDisplayName(Mgm) == "Minigame Master 64");
     CHECK(RomIniKey(Mgm) == "9568FAB7-465128B5-C:45");
     CHECK(FileSha256ForGame(Game_MinigameMaster) == MinigameMasterSha256);
-    CHECK(std::string(MinigameMasterSha256) == "a002b63766e2bb13cd6c8d1c50df95ec4121a091d8e158c4182ca399bf18748b");
+    CHECK(std::string(MinigameMasterSha256) == "952b58612bd001cbf2ada15784e7ab7a3f2d81218548181ad6404819e5dc606f");
     CHECK(FileSha256ForGame(Game_Stadium2) == nullptr && FileSha256ForGame(Game_Stadium1) == nullptr);
     RomHeaderInfo MgmOther = Mgm;
     MgmOther.Crc2 ^= 1; // another build of it

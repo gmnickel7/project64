@@ -71,6 +71,16 @@ public:
     void PauseRSPThread(void);
     void ResumeRSPThread(void);
 
+    // Rollback: the plugin's own registers (what one task leaves behind for
+    // the next), always RollbackStateSize bytes. All zero when the plugin
+    // can't give them; loading such a block changes nothing.
+    enum
+    {
+        RollbackStateSize = 1024
+    };
+    void SaveRollbackState(uint8_t * Buffer);
+    void LoadRollbackState(const uint8_t * Buffer);
+
 private:
     CRSP_Plugin(const CRSP_Plugin &);
     CRSP_Plugin & operator=(const CRSP_Plugin &);
@@ -97,6 +107,7 @@ private:
     void(CALL * m_InitiateDebugger)(DEBUG_INFO DebugInfo);
     uint32_t(CALL * m_DoRspCycles)(uint32_t);
     void(CALL * m_SetRspCallbacks)(RSP_CALLBACKS * Callbacks);
+    uint32_t(CALL * m_RollbackState)(uint8_t * Buffer, uint32_t Size, int32_t Load);
 
     CPlugins * m_Plugins;
     CN64System * m_System;

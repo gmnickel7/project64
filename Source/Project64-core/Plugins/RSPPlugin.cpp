@@ -18,6 +18,7 @@ CMipsMemoryVM * CRSP_Plugin::m_CallbackMMU = nullptr;
 CRSP_Plugin::CRSP_Plugin(void) :
     m_DoRspCycles(nullptr),
     m_SetRspCallbacks(nullptr),
+    m_RollbackState(nullptr),
     m_EnableDebugging(nullptr),
     m_GetDebugInfo(nullptr),
     m_InitiateDebugger(nullptr),
@@ -49,6 +50,7 @@ bool CRSP_Plugin::LoadFunctions(void)
     m_InitiateDebugger = (void(CALL *)(DEBUG_INFO DebugInfo))DynamicLibraryGetProc(m_LibHandle, "InitiateRSPDebugger");
     m_EnableDebugging = (void(CALL *)(int32_t Enable))DynamicLibraryGetProc(m_LibHandle, "EnableDebugging");
     m_SetRspCallbacks = (void(CALL *)(RSP_CALLBACKS * Callbacks)) DynamicLibraryGetProc(m_LibHandle, "SetRspCallbacks");
+    m_RollbackState = (uint32_t(CALL *)(uint8_t *, uint32_t, int32_t))DynamicLibraryGetProc(m_LibHandle, "RspRollbackState");
 
     if (m_DoRspCycles == nullptr)
     {
@@ -427,6 +429,25 @@ void CRSP_Plugin::UpdateCallbacks(bool Threaded)
     m_CallbacksActive = Threaded;
 }
 
+void CRSP_Plugin::SaveRollbackState(uint8_t * Buffer)
+{
+    memset(Buffer, 0, RollbackStateSize);
+    if (m_RollbackState != nullptr && m_RollbackState(Buffer, RollbackStateSize, 0) == 0)
+    {
+        memset(Buffer, 0, RollbackStateSize);
+    }
+}
+
+void CRSP_Plugin::LoadRollbackState(const uint8_t * Buffer)
+{
+    if (m_RollbackState != nullptr)
+    {
+        // The plugin refuses a block that is not its own (all zero: saved
+        // without a plugin that can give its registers)
+        m_RollbackState(const_cast<uint8_t *>(Buffer), RollbackStateSize, 1);
+    }
+}
+
 bool CRSP_Plugin::MultiThreaded(void) const
 {
     if (g_GameSettings.cpuType == CPU_SyncCores)
@@ -658,6 +679,7 @@ void CRSP_Plugin::UnloadPluginDetails(void)
     memset(&m_RSPDebug, 0, sizeof(m_RSPDebug));
     m_DoRspCycles = nullptr;
     m_SetRspCallbacks = nullptr;
+    m_RollbackState = nullptr;
     m_EnableDebugging = nullptr;
     m_GetDebugInfo = nullptr;
     m_InitiateDebugger = nullptr;

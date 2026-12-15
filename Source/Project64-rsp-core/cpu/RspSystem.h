@@ -34,6 +34,12 @@ public:
     void Reset(RSP_INFO & Info);
     void RomClosed(void);
 
+    // The registers a task leaves behind for the next one (general, vector,
+    // accumulator, flags, divide state), as one block of bytes. Size is the
+    // room in Buffer; returns the bytes the block takes, or 0 if Buffer is
+    // too small or (loading) not a block of this build.
+    uint32_t RollbackState(uint8_t * Buffer, uint32_t Size, bool Load);
+
 #if defined(__i386__) || defined(_M_IX86)
     void RunRecompiler(void);
 #endif

@@ -44,7 +44,7 @@ Only these games are offered, and every player needs the same file:
 | Pokemon Stadium 2 | 2 to 4 |
 | Pokemon Stadium (any release except the Japanese one) | 2 to 4 |
 | Pokemon Puzzle League | 2 only |
-| Minigame Master 64 (version 1, checked by exact file) | 2 to 4 |
+| Minigame Master 64 (current build only, checked by exact file) | 2 to 4 |
 
 ## Requirements
 

@@ -14,6 +14,7 @@
 #include <string.h>
 
 CRSPSystem RSPSystem;
+extern UWORD32 Recp, RecpResult, SQroot, SQrootResult;
 
 CRSPSystem::CRSPSystem() :
     CHleTask(*this),
@@ -151,7 +152,7 @@ uint32_t CRSPSystem::RollbackState(uint8_t * Buffer, uint32_t Size, bool Load)
 {
     // Raw copies: the layout only has to match between copies of the same
     // build, which is all that ever exchange it
-    static const uint32_t Magic = 0x31505352; // 'RSP1'
+    static const uint32_t Magic = 0x32505352; // 'RSP2'
     struct Part
     {
         void * Data;
@@ -169,6 +170,11 @@ uint32_t CRSPSystem::RollbackState(uint8_t * Buffer, uint32_t Size, bool Load)
         {&m_Reg.m_VCCL, sizeof(m_Reg.m_VCCL)},
         {&m_Reg.m_VCCH, sizeof(m_Reg.m_VCCH)},
         {&m_Reg.m_VCE, sizeof(m_Reg.m_VCE)},
+        // The x86 recompiler's own copies of the divide state
+        {&Recp, sizeof(Recp)},
+        {&RecpResult, sizeof(RecpResult)},
+        {&SQroot, sizeof(SQroot)},
+        {&SQrootResult, sizeof(SQrootResult)},
     };
     uint32_t Needed = sizeof(Magic) + sizeof(uint32_t);
     for (size_t i = 0; i < sizeof(Parts) / sizeof(Parts[0]); i++)

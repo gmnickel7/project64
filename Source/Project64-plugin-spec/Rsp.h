@@ -108,3 +108,4 @@ EXPORT void InitiateRSP(RSP_INFO Rsp_Info, uint32_t * CycleCount);
 EXPORT void InitiateRSPDebugger(DEBUG_INFO Debug_Info);
 EXPORT void EnableDebugging(int Enabled);
 EXPORT void SetRspCallbacks(RSP_CALLBACKS * Callbacks);
+EXPORT uint32_t RspRollbackState(uint8_t * Buffer, uint32_t Size, int Load);

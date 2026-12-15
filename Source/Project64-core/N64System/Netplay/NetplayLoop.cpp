@@ -7,8 +7,10 @@
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <thread>
+#include <vector>
 
 namespace
 {
@@ -26,6 +28,43 @@ const uint64_t DroppedFillAhead = 30; // ticks of a dropped player's blank input
 // then the host gives it blank inputs and the others play on. A short wait
 // covers ordinary internet hiccups (the joiner's own presses then count).
 const double FillAfterMs = 300;
+
+// Ticks between desync checks. PJ64_NETPLAY_HASH_EVERY=1..30 (every player
+// the same) checks more often, to find the first tick two games differ at.
+static uint64_t HashInterval()
+{
+    static const uint64_t Interval = []() -> uint64_t {
+        const char * Every = getenv("PJ64_NETPLAY_HASH_EVERY");
+        int Value = Every != nullptr ? atoi(Every) : 0;
+        return Value >= 1 && Value < (int)CNetplaySession::HashIntervalTicks ? (uint64_t)Value : (uint64_t)CNetplaySession::HashIntervalTicks;
+    }();
+    return Interval;
+}
+
+// PJ64_NETPLAY_DUMP_TICKS="3309,3312" (tests): every player writes the game
+// state it checked at those ticks, like a desync dump, so two players'
+// states can be compared byte by byte (up to 3 ticks are kept).
+static bool DumpsTick(uint64_t Tick)
+{
+    static const std::vector<uint64_t> Ticks = []() {
+        std::vector<uint64_t> List;
+        const char * Text = getenv("PJ64_NETPLAY_DUMP_TICKS");
+        while (Text != nullptr && *Text != '\0')
+        {
+            char * End = nullptr;
+            uint64_t Value = strtoull(Text, &End, 10);
+            if (End == Text)
+            {
+                break;
+            }
+            List.push_back(Value);
+            Text = *End == ',' ? End + 1 : End;
+        }
+        return List;
+    }();
+    return std::find(Ticks.begin(), Ticks.end(), Tick) != Ticks.end();
+}
+
 const uint64_t FillLeadTicks = 4; // filled this far past what the host itself needs (the others run a tick or two apart)
 const uint64_t CatchUpTicks = 6;  // joiner: this far behind the host, run unpaced until level
 const double ResendWhileStalledUs = 8000;
@@ -68,7 +107,7 @@ CNetplayLoop::CNetplayLoop(INetplayMachine & Machine, const std::shared_ptr<CNet
     m_StartedTick(0),
     m_StartedTickUs(0),
     m_LastAdvantage(0),
-    m_NextHashTick(CNetplaySession::HashIntervalTicks),
+    m_NextHashTick(HashInterval()),
     m_LastHashTick(0),
     m_LastHash(0),
     m_Rollbacks(0),
@@ -839,7 +878,7 @@ void CNetplayLoop::TakeOverRunningGame()
     }
     m_Tick = m_LiveTick = m_LastSnapshotTick = Tick;
     m_Inputs.StartAt(Tick, Words);
-    m_NextHashTick = (Tick / CNetplaySession::HashIntervalTicks + 1) * CNetplaySession::HashIntervalTicks;
+    m_NextHashTick = (Tick / HashInterval() + 1) * HashInterval();
     m_LastHashTick = Tick;
     m_LastHash = Hash;
     m_LastHashedSnapshot = m_Ring[0].Data;
@@ -1368,7 +1407,7 @@ bool CNetplayLoop::ShouldSnapshot(uint64_t Tick)
     // pad, so snapshot those. Stadium reads every other VI, so the guess is
     // "same as two ticks ago". Never go more than two ticks without one, and
     // always keep the ticks the desync check hashes.
-    if ((Tick % CNetplaySession::HashIntervalTicks) == 0 || Tick < 3)
+    if ((Tick % HashInterval()) == 0 || Tick < 3)
     {
         return true;
     }
@@ -1835,7 +1874,7 @@ void CNetplayLoop::HashConfirmedTicks()
     while (m_NextHashTick <= Confirmed && m_NextHashTick <= m_Tick)
     {
         uint64_t Tick = m_NextHashTick;
-        m_NextHashTick += CNetplaySession::HashIntervalTicks;
+        m_NextHashTick += HashInterval();
         SNAPSHOT * Snap = FindSnapshot(Tick);
         if (Snap == nullptr)
         {
@@ -1846,6 +1885,11 @@ void CNetplayLoop::HashConfirmedTicks()
         m_LastHashTick = Tick;
         m_LastHash = Hash;
         m_LastHashedSnapshot = Snap->Data;
+        if (DumpsTick(Tick))
+        {
+            Log("dump,%llu,%016llX,,,state written for comparing (PJ64_NETPLAY_DUMP_TICKS)", (unsigned long long)Tick, (unsigned long long)Hash);
+            m_Machine.DumpDesync(Tick, Snap->Data);
+        }
     }
 }
 

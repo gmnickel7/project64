@@ -621,6 +621,20 @@ EXPORT void SetRspCallbacks(RSP_CALLBACKS * Callbacks)
     RspSetCallbacks(Callbacks);
 }
 
+/*
+Function: RspRollbackState
+Purpose: Copies the RSP's registers (the state one task leaves behind for
+the next) into Buffer, or loads them from it. Used for rollback snapshots
+and for handing a running game to another PC.
+Input: Buffer and its size in bytes; Load non-zero to load, zero to save
+Output: The bytes used, or 0 if the buffer is too small or holds no state
+of this build
+*/
+EXPORT uint32_t RspRollbackState(uint8_t * Buffer, uint32_t Size, int Load)
+{
+    return RSPSystem.RollbackState(Buffer, Size, Load != 0);
+}
+
 EXPORT void EnableDebugging(int Enabled)
 {
     CRSPSettings::EnableDebugging(Enabled != 0);

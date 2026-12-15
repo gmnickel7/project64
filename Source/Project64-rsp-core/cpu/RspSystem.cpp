@@ -11,8 +11,10 @@
 #include <Project64-rsp-core/cpu/RSPRegisters.h>
 #include <Project64-rsp-core/cpu/RspSystem.h>
 #include <Settings/Settings.h>
+#include <string.h>
 
 CRSPSystem RSPSystem;
+extern UWORD32 Recp, RecpResult, SQroot, SQrootResult;
 
 CRSPSystem::CRSPSystem() :
     CHleTask(*this),
@@ -144,6 +146,73 @@ void CRSPSystem::Reset(RSP_INFO & Info)
 
 void CRSPSystem::RomClosed(void)
 {
+}
+
+uint32_t CRSPSystem::RollbackState(uint8_t * Buffer, uint32_t Size, bool Load)
+{
+    // Raw copies: the layout only has to match between copies of the same
+    // build, which is all that ever exchange it
+    static const uint32_t Magic = 0x32505352; // 'RSP2'
+    struct Part
+    {
+        void * Data;
+        size_t Bytes;
+    };
+    const Part Parts[] = {
+        {m_Reg.m_GPR, sizeof(m_Reg.m_GPR)},
+        {&m_Reg.m_ACCUM, sizeof(m_Reg.m_ACCUM)},
+        {m_Reg.m_Vect, sizeof(m_Reg.m_Vect)},
+        {&m_Reg.m_Result, sizeof(m_Reg.m_Result)},
+        {&m_Reg.m_In, sizeof(m_Reg.m_In)},
+        {&m_Reg.m_High, sizeof(m_Reg.m_High)},
+        {&m_Reg.m_VCOL, sizeof(m_Reg.m_VCOL)},
+        {&m_Reg.m_VCOH, sizeof(m_Reg.m_VCOH)},
+        {&m_Reg.m_VCCL, sizeof(m_Reg.m_VCCL)},
+        {&m_Reg.m_VCCH, sizeof(m_Reg.m_VCCH)},
+        {&m_Reg.m_VCE, sizeof(m_Reg.m_VCE)},
+        // The x86 recompiler's own copies of the divide state
+        {&Recp, sizeof(Recp)},
+        {&RecpResult, sizeof(RecpResult)},
+        {&SQroot, sizeof(SQroot)},
+        {&SQrootResult, sizeof(SQrootResult)},
+    };
+    uint32_t Needed = sizeof(Magic) + sizeof(uint32_t);
+    for (size_t i = 0; i < sizeof(Parts) / sizeof(Parts[0]); i++)
+    {
+        Needed += (uint32_t)Parts[i].Bytes;
+    }
+    if (Buffer == nullptr || Size < Needed)
+    {
+        return 0;
+    }
+    if (Load)
+    {
+        uint32_t Header[2];
+        memcpy(Header, Buffer, sizeof(Header));
+        if (Header[0] != Magic || Header[1] != Needed)
+        {
+            return 0;
+        }
+    }
+    else
+    {
+        const uint32_t Header[2] = {Magic, Needed};
+        memcpy(Buffer, Header, sizeof(Header));
+    }
+    uint8_t * Pos = Buffer + sizeof(Magic) + sizeof(uint32_t);
+    for (size_t i = 0; i < sizeof(Parts) / sizeof(Parts[0]); i++)
+    {
+        if (Load)
+        {
+            memcpy(Parts[i].Data, Pos, Parts[i].Bytes);
+        }
+        else
+        {
+            memcpy(Pos, Parts[i].Data, Parts[i].Bytes);
+        }
+        Pos += Parts[i].Bytes;
+    }
+    return Needed;
 }
 
 #if defined(__i386__) || defined(_M_IX86)

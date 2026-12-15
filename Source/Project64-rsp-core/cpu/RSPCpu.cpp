@@ -7,6 +7,7 @@
 #include <Project64-rsp-core/cpu/RSPRegisters.h>
 #include <Project64-rsp-core/cpu/RspSystem.h>
 #include <memory>
+#include <stdlib.h>
 
 class RSPRegisterHandler;
 
@@ -115,7 +116,18 @@ static void RunRspTask(void)
     }
     CGuard Guard(g_CPUCriticalSection);
 #if defined(__i386__) || defined(_M_IX86)
-    if (CRSPSettings::CPUMethod() == RSPCpuMethod::Recompiler)
+    // The recompiler keeps the code it compiled for a microcode, looked up
+    // by a checksum of part of the code, so what a task computes can depend
+    // on which tasks this process ran before. Sound tasks (and graphics
+    // ones, when run here) are the bulk of the work and have shown the same
+    // results on every machine. The rare other kinds (picture decoding in
+    // Minigame Master 64 and Pokemon Stadium) go through the interpreter,
+    // whose result depends on nothing but the registers and memory: a
+    // machine that joins a running game then computes what the others do.
+    // PJ64_RSP_RECOMPILE_ALL=1 turns this off (tests).
+    static const bool RecompileAll = getenv("PJ64_RSP_RECOMPILE_ALL") != nullptr;
+    const uint32_t TaskType = *(uint32_t *)(RSPInfo.DMEM + 0xFC0);
+    if (CRSPSettings::CPUMethod() == RSPCpuMethod::Recompiler && (RecompileAll || TaskType == 1 || TaskType == 2))
     {
         RSPSystem.RunRecompiler();
     }

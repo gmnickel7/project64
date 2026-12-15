@@ -26,7 +26,8 @@
 // Not covered yet (see docs/rollback-prototype.md):
 //  - FlashRAM / SRAM / EEPROM / mempak contents (still file-backed)
 //  - Transfer Pak / Game Boy cart state (MBC banks, cart RAM, RTC)
-//  - Anything held inside the RSP, video and audio plugins
+//  - Anything held inside the video and audio plugins (the RSP plugin's
+//    registers are carried, its compiled code is not)
 
 static const uint32_t RollbackStateMagic = 0x31304252; // 'RB01'
 static const uint32_t RollbackPageSize = 0x1000;
@@ -173,6 +174,15 @@ bool CN64System::SaveStateToBuffer(std::vector<uint8_t> & Buffer, ROLLBACK_SECTI
     State.Write(m_MMU_VM.Imem(), 0x1000);
 
     ROLLBACK_SECTION_MARK(RollbackIgnoredSection);
+    // The RSP plugin's own registers. A task can read what the one before
+    // left in them (Minigame Master 64's picture decoder does), so they go
+    // back with every load, and a machine taking over a running game gets
+    // them too. Kept out of the compared part: they hold whatever dead
+    // values the plugin's code paths left, which the game's memory (compared
+    // in full) shows soon enough if they ever mattered.
+    uint8_t RspState[CRSP_Plugin::RollbackStateSize];
+    m_Plugins->RSP()->SaveRollbackState(RspState);
+    State.Write(RspState, sizeof(RspState));
     State.Value(m_Reg.AI_STATUS_REG);
     State.Value(m_Reg.m_AudioIntrReg);
     // Which RDRAM image this buffer holds (differs between players, so it
@@ -295,7 +305,9 @@ bool CN64System::LoadStateFromBuffer(const std::vector<uint8_t> & Buffer, uint32
     State.Read(m_MMU_VM.PifRam().PifRam(), 0x40);
     State.Read(m_MMU_VM.Dmem(), 0x1000);
     State.Read(m_MMU_VM.Imem(), 0x1000);
-    // Audio-plugin owned values (see SaveStateToBuffer)
+    // Plugin owned values (see SaveStateToBuffer)
+    uint8_t RspState[CRSP_Plugin::RollbackStateSize];
+    State.Read(RspState, sizeof(RspState));
     State.Value(m_Reg.AI_STATUS_REG);
     State.Value(m_Reg.m_AudioIntrReg);
     uint64_t Generation = 0; // the buffer's RDRAM image, only used when saving
@@ -311,6 +323,7 @@ bool CN64System::LoadStateFromBuffer(const std::vector<uint8_t> & Buffer, uint32
     {
         return false;
     }
+    m_Plugins->RSP()->LoadRollbackState(RspState);
     uint8_t * LiveRdram = m_MMU_VM.Rdram();
     static const bool AlwaysClear = getenv("PJ64_ROLLBACK_ALWAYS_CLEAR") != nullptr; // A/B timing only
     uint32_t Dirty = 0, Code = 0;

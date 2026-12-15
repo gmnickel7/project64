@@ -183,7 +183,9 @@ void CNetplayStartScreen::OnNicknameChange(UINT /*Code*/, int /*Id*/, CWindow Co
     NetplayTheme::SetTextColour(m_hWnd, IDC_NP_START_NICK_HINT, Valid || Filtered.empty() ? NetplayTheme::Colour_Muted : NetplayTheme::Colour_Warning);
     if (Valid)
     {
-        UISettingsSaveString(Netplay_Nickname, Filtered);
+        // Through NetplaySetNickname, so the copy kept for this run changes
+        // too; otherwise Settings and the box itself bring the old name back
+        NetplaySetNickname(Filtered);
     }
 }
 

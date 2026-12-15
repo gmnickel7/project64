@@ -259,12 +259,12 @@ bool IsNetplayGame(const RomHeaderInfo & Info)
     case Game_PuzzleLeague: return true;
     case Game_MinigameMaster:
         // The supported build's header; the whole file is checked as well
-        return Info.Crc1 == 0x9568FAB7u && Info.Crc2 == 0x465128B5u && Info.CountryCode == 'E';
+        return Info.Crc1 == 0x96503BA2u && Info.Crc2 == 0x4814B65Bu && Info.CountryCode == 'E';
     default: return false;
     }
 }
 
-const char * const MinigameMasterSha256 = "952b58612bd001cbf2ada15784e7ab7a3f2d81218548181ad6404819e5dc606f";
+const char * const MinigameMasterSha256 = "be651df04f4525f743ba7fd4410cab9969aba2a546714bd5ce4113e6a5d90015";
 const char * const NetplayGameNames = "Pokemon Stadium, Pokemon Stadium 2, Pokemon Puzzle League or Minigame Master 64";
 
 const char * FileSha256ForGame(StadiumGame Game)

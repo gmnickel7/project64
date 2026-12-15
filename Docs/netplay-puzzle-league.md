@@ -10,11 +10,11 @@ Built on `netplay-v2-4p` and kept in its own pull request until it has been run 
 - GLideN64 per-game: color and depth copies to RDRAM are turned off for `PUZZLE%20LEAGUE%20N64`, as the lobby's graphics check asks.
 - No boot script: both players see the intro and press through it themselves.
 
-## First run on the test PC (2026-12-10, 0876c90)
+## First run on the test PC (2026-12-10, 32532b5)
 - Two off-screen copies, 30 ms lag, delay 2, idle pads, 3 minutes: the lobby accepted the game on both, 356 hash checks matched on each side, 0 desyncs, 0 stalls. A third copy was told the lobby is full.
 - Idle pads mean no rollbacks happened, and the host had no save (0 bytes synced), so rollback under real input and the save type are still open.
 
-## Automated checks on the test PC (2026-12-13, 3ada194)
+## Automated checks on the test PC (2026-12-13, 333151d)
 - Scripted pads (`PJ64_NETPLAY_INPUT`, one recording per player) take both copies from boot into a 2P VS match and then move and swap with different fixed-seed inputs. 150 s at 30 ms simulated lag, delay 2: 299 hash checks matched on each side, 0 desyncs, 0 stalls; rollbacks about one tick deep (3 at most).
 - Audio in that run: no resampling, only cuts or repeats of 3 ms or less (about 250 ms in total over 135 s).
 - Save type: 1 Mbit FlashRAM (`PUZZLE LEAGUE N64.fla`), the kind netplay syncs. The game formats a blank chip on first boot. Host with that save, joiner with none: 131072 bytes sent and received, hash checks matched.
@@ -27,7 +27,7 @@ A netplay match always starts with everything unlocked, whatever save the host h
 - How the game stores it: the 1 Mbit FlashRAM has eight slots of 0x4000 bytes; the game writes the next slot on each save and loads the one with the highest count. A slot starts with a header of 32-bit words: count at +0x00, magic `0xABCDEF00` at +0x10, unlock flags at +0x14 (8 = the five trainers are there; the game also sets +0x0C to 1 when it saves an unlock). The header has no checksum.
 - What netplay does (`NetplayPrepareSave` in `NetplaySave.cpp`, called by the host before the save is sent): every slot with the magic gets +0x0C = 1 and +0x14 = 8. A host with no save, or one the game would not load, gets the game's own freshly formatted save with those two set (rebuilt in code; the test pins its bytes). Only the copy in memory changes, so the host's file stays as it was, and the joiner receives the prepared copy like any save.
 - Checked on the test PC with save files prepared by hand the same way: both copies show every trainer, hash checks match.
-- Checked again with this code (63005f2), two copies: host with no save, host with a locked save, host with a two-slot save. Each time every trainer is there on both copies, all hash checks match, and the host's file is byte for byte what it was (or still absent).
+- Checked again with this code (69f3413), two copies: host with no save, host with a locked save, host with a two-slot save. Each time every trainer is there on both copies, all hash checks match, and the host's file is byte for byte what it was (or still absent).
 - The game's own code for this (both pads hold Z + L + R on Select Trainer) also works over netplay, and is not needed any more.
 
 ## Known flaw, left as it is (decided 2026-12-13)

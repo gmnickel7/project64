@@ -7,8 +7,10 @@
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <thread>
+#include <vector>
 
 namespace
 {
@@ -37,6 +39,30 @@ static uint64_t HashInterval()
         return Value >= 1 && Value < (int)CNetplaySession::HashIntervalTicks ? (uint64_t)Value : (uint64_t)CNetplaySession::HashIntervalTicks;
     }();
     return Interval;
+}
+
+// PJ64_NETPLAY_DUMP_TICKS="3309,3312" (tests): every player writes the game
+// state it checked at those ticks, like a desync dump, so two players'
+// states can be compared byte by byte (up to 3 ticks are kept).
+static bool DumpsTick(uint64_t Tick)
+{
+    static const std::vector<uint64_t> Ticks = []() {
+        std::vector<uint64_t> List;
+        const char * Text = getenv("PJ64_NETPLAY_DUMP_TICKS");
+        while (Text != nullptr && *Text != '\0')
+        {
+            char * End = nullptr;
+            uint64_t Value = strtoull(Text, &End, 10);
+            if (End == Text)
+            {
+                break;
+            }
+            List.push_back(Value);
+            Text = *End == ',' ? End + 1 : End;
+        }
+        return List;
+    }();
+    return std::find(Ticks.begin(), Ticks.end(), Tick) != Ticks.end();
 }
 
 const uint64_t FillLeadTicks = 4; // filled this far past what the host itself needs (the others run a tick or two apart)
@@ -1859,6 +1885,11 @@ void CNetplayLoop::HashConfirmedTicks()
         m_LastHashTick = Tick;
         m_LastHash = Hash;
         m_LastHashedSnapshot = Snap->Data;
+        if (DumpsTick(Tick))
+        {
+            Log("dump,%llu,%016llX,,,state written for comparing (PJ64_NETPLAY_DUMP_TICKS)", (unsigned long long)Tick, (unsigned long long)Hash);
+            m_Machine.DumpDesync(Tick, Snap->Data);
+        }
     }
 }
 
